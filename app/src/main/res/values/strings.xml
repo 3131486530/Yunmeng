@@ -95,4 +95,12 @@
     <string name="reader_theme_paper">纸白</string>
     <string name="reader_theme_sepia">米黄</string>
     <string name="reader_theme_night">夜间</string>
+
+    <!-- 搜索 -->
+    <string name="search_title">搜索</string>
+    <string name="search_hint">搜索章节名或正文</string>
+    <string name="search_prompt">输入关键词，搜索全部作品的章节名与正文。</string>
+    <string name="search_empty">没有找到匹配的章节。</string>
+    <string name="search_result_count">共 %1$d 条结果</string>
+    <string name="action_search">搜索</string>
 </resources>

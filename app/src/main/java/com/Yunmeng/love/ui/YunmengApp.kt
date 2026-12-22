@@ -20,6 +20,7 @@ import androidx.navigation.navArgument
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
+import com.Yunmeng.love.feature.search.SearchScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
 import com.Yunmeng.love.feature.settings.SettingsScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
@@ -69,7 +70,18 @@ fun YunmengApp() {
             modifier = Modifier.padding(innerPadding),
         ) {
             composable(Routes.BOOKSHELF) {
-                BookshelfScreen(onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) })
+                BookshelfScreen(
+                    onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) },
+                    onSearch = { navController.navigate(Routes.SEARCH) },
+                )
+            }
+            composable(Routes.SEARCH) {
+                SearchScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenChapter = { novelId, chapterId ->
+                        navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                    },
+                )
             }
             composable(Routes.WORKSPACE) {
                 WorkspaceScreen(onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) })

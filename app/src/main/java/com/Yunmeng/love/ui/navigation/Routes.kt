@@ -13,6 +13,7 @@ object Routes {
     const val WORKSPACE = "workspace"
     const val READER = "reader"
     const val SETTINGS = "settings"
+    const val SEARCH = "search"
 
     const val READER_ROUTE = "reader/{novelId}"
     fun reader(novelId: Long) = "reader/$novelId"

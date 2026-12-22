@@ -40,4 +40,6 @@ interface ChapterDao {
 
     @Query("UPDATE chapters SET position = position - 1 WHERE novel_id = :novelId AND position > :position")
     suspend fun shiftPositionsAfter(novelId: Long, position: Int)
+    @Query("SELECT * FROM chapters WHERE title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%' ORDER BY updated_at DESC LIMIT :limit")
+    suspend fun search(keyword: String, limit: Int): List<ChapterEntity>
 }
