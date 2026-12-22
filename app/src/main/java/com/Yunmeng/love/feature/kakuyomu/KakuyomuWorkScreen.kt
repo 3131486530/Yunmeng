@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.kakuyomu
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,11 +20,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
@@ -41,6 +48,8 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,9 +59,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +80,7 @@ import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 private const val INTRO_FOLD_THRESHOLD = 240
 private const val INTRO_FOLDED_LINES = 8
 private const val INTRO_LINE_HEIGHT = 1.7f
+private const val CATALOG_FILTER_THRESHOLD = 12
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -203,9 +217,22 @@ private fun KakuyomuWorkContent(
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var descending by remember(detail.id) { mutableStateOf(true) }
-    val rows = remember(detail, descending) { buildCatalog(detail = detail, descending = descending) }
+    var descending by remember(detail.id) { mutableStateOf(false) }
+    var catalogQuery by remember(detail.id) { mutableStateOf("") }
+    var unreadOnly by remember(detail.id) { mutableStateOf(false) }
     val readUntil = computeReadUntil(detail = detail, progress = progress)
+    val resumeIndex = computeResumeIndex(detail = detail, progress = progress)
+    val hits = remember(detail, catalogQuery, unreadOnly, readUntil) {
+        computeCatalogHits(
+            detail = detail,
+            query = catalogQuery,
+            unreadOnly = unreadOnly,
+            readUntil = readUntil,
+        )
+    }
+    val rows = remember(detail, descending, hits) {
+        buildCatalog(detail = detail, descending = descending, hits = hits)
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
@@ -216,6 +243,16 @@ private fun KakuyomuWorkContent(
                 initialRank = initialRank,
                 progress = progress,
                 descending = descending,
+                resumeIndex = resumeIndex,
+                catalogQuery = catalogQuery,
+                onQueryChange = { catalogQuery = it },
+                unreadOnly = unreadOnly,
+                onToggleUnreadOnly = { unreadOnly = !unreadOnly },
+                hits = hits,
+                onClearFilters = {
+                    catalogQuery = ""
+                    unreadOnly = false
+                },
                 onToggleOrder = { descending = !descending },
                 onOpenEpisode = onOpenEpisode,
             )
@@ -226,6 +263,7 @@ private fun KakuyomuWorkContent(
                 is CatalogRow.Episode -> EpisodeRow(
                     episode = row.episode,
                     read = row.index in 0 until readUntil,
+                    resume = progress != null && row.episode.id == progress.episodeId,
                     onClick = { onOpenEpisode(detail.id, row.episode.id, row.episode.title) },
                 )
             }
@@ -240,14 +278,30 @@ private fun WorkHeader(
     initialRank: Int,
     progress: KakuyomuProgress?,
     descending: Boolean,
+    resumeIndex: Int,
+    catalogQuery: String,
+    onQueryChange: (String) -> Unit,
+    unreadOnly: Boolean,
+    onToggleUnreadOnly: () -> Unit,
+    hits: Set<Int>?,
+    onClearFilters: () -> Unit,
     onToggleOrder: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
 ) {
     var introExpanded by remember(detail.id) { mutableStateOf(false) }
-    val resumeIndex = computeResumeIndex(detail = detail, progress = progress)
     val total = detail.episodes.size
     val readUntil = computeReadUntil(detail = detail, progress = progress)
     val hasProgress = progress != null
+    // 筛选时计数换成命中数，让人知道还剩几条
+    val catalogCountText = when {
+        hits == null -> if (detail.chapters.size > 1) {
+            stringResource(R.string.kakuyomu_catalog_count_multi, detail.chapters.size, total)
+        } else {
+            stringResource(R.string.kakuyomu_catalog_count_single, total)
+        }
+        catalogQuery.isBlank() -> stringResource(R.string.kakuyomu_catalog_hits_unread, hits.size, total)
+        else -> stringResource(R.string.kakuyomu_catalog_hits_query, hits.size, total)
+    }
 
     Column(modifier = Modifier.padding(bottom = 4.dp)) {
         if (detail.catchphrase.isNotBlank()) {
@@ -368,38 +422,68 @@ private fun WorkHeader(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (detail.chapters.size > 1) {
-                    stringResource(R.string.kakuyomu_catalog_count_multi, detail.chapters.size, total)
-                } else {
-                    stringResource(R.string.kakuyomu_catalog_count_single, total)
-                },
+                text = catalogCountText,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onToggleOrder) {
-                Text(
-                    text = stringResource(
-                        if (descending) R.string.kakuyomu_order_desc else R.string.kakuyomu_order_asc,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            if (total > 1) {
+                TextButton(
+                    onClick = onToggleOrder,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (descending) {
+                            Icons.Filled.ArrowDownward
+                        } else {
+                            Icons.Filled.ArrowUpward
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(
+                            if (descending) R.string.kakuyomu_order_desc else R.string.kakuyomu_order_asc,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
         if (hasProgress && total > 1) {
-            LinearProgressIndicator(
-                progress = { readUntil.toFloat() / total.toFloat() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.kakuyomu_read_progress, readUntil, total),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LinearProgressIndicator(
+                    progress = { readUntil.toFloat() / total.toFloat() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.kakuyomu_read_progress, readUntil, total),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (total > CATALOG_FILTER_THRESHOLD) {
+            Spacer(modifier = Modifier.height(6.dp))
+            CatalogFilterBar(
+                total = total,
+                query = catalogQuery,
+                onQueryChange = onQueryChange,
+                unreadOnly = unreadOnly,
+                onToggleUnreadOnly = onToggleUnreadOnly,
+                hasFilters = hits != null,
+                showUnreadChip = readUntil > 0,
+                unreadCount = (total - readUntil).coerceAtLeast(0),
+                noHit = hits != null && hits.isEmpty(),
+                onClearFilters = onClearFilters,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -433,6 +517,7 @@ private fun ChapterHeader(title: String) {
 private fun EpisodeRow(
     episode: KakuyomuEpisode,
     read: Boolean,
+    resume: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
@@ -447,7 +532,7 @@ private fun EpisodeRow(
                 imageVector = Icons.Filled.Check,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.outline,
             )
             Spacer(modifier = Modifier.width(6.dp))
         }
@@ -455,6 +540,11 @@ private fun EpisodeRow(
             Text(
                 text = episode.title,
                 style = MaterialTheme.typography.bodyMedium,
+                color = if (read) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -466,6 +556,20 @@ private fun EpisodeRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (resume) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_last_read_badge),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
         }
         Icon(
             imageVector = Icons.Filled.ChevronRight,
@@ -492,27 +596,199 @@ private sealed interface CatalogRow {
  * 目录行：章节分组按顺序展开，话的下标始终按站点原始顺序算，
  * 排序只影响展示顺序，不影响已读判断与进度。
  */
-private fun buildCatalog(detail: KakuyomuWorkDetail, descending: Boolean): List<CatalogRow> {
-    val indexById = mutableMapOf<String, Int>()
-    var running = 0
+private fun buildCatalog(
+    detail: KakuyomuWorkDetail,
+    descending: Boolean,
+    hits: Set<Int>?,
+): List<CatalogRow> {
+    val chapterOf = mutableMapOf<Int, String>()
+    var cursor = 0
     detail.chapters.forEach { group ->
-        group.episodes.forEach { episode ->
-            indexById[episode.id] = running
-            running += 1
+        val title = group.title
+        group.episodes.forEach { _ ->
+            if (!title.isNullOrBlank()) chapterOf.putIfAbsent(cursor, title)
+            cursor += 1
         }
     }
-    val groups = if (descending) detail.chapters.asReversed() else detail.chapters
+    val order = if (descending) {
+        (detail.episodes.size - 1 downTo 0).toList()
+    } else {
+        (0 until detail.episodes.size).toList()
+    }
     val rows = mutableListOf<CatalogRow>()
-    groups.forEachIndexed { position, group ->
-        val episodes = if (descending) group.episodes.asReversed() else group.episodes
-        if (episodes.isEmpty()) return@forEachIndexed
-        val chapterIndex = if (descending) groups.size - 1 - position else position
-        if (!group.title.isNullOrBlank()) rows += CatalogRow.Chapter(title = group.title, chapterIndex = chapterIndex)
-        episodes.forEach { episode ->
-            rows += CatalogRow.Episode(episode = episode, index = indexById[episode.id] ?: -1)
+    // 筛选时同一章的命中话可能被中间的非命中话隔开，用集合保证每章标题只出现一次
+    val emittedChapters = mutableSetOf<String>()
+    var lastTitle: String? = null
+    order.forEach { index ->
+        if (hits != null && index !in hits) return@forEach
+        val title = chapterOf[index]
+        if (title != null) {
+            val show = if (hits == null) title != lastTitle else emittedChapters.add(title)
+            if (show) {
+                rows += CatalogRow.Chapter(title = title, chapterIndex = index)
+                lastTitle = title
+            }
         }
+        rows += CatalogRow.Episode(episode = detail.episodes[index], index = index)
     }
     return rows
+}
+
+/**
+ * 目录筛选命中的话下标；关键词与「只看未读」都没开时返回 null，表示不筛选。
+ * 关键词只比对话标题原文，已读范围按进度下标算，读到的那一话仍算未读。
+ */
+private fun computeCatalogHits(
+    detail: KakuyomuWorkDetail,
+    query: String,
+    unreadOnly: Boolean,
+    readUntil: Int,
+): Set<Int>? {
+    val keyword = query.trim().lowercase()
+    if (keyword.isEmpty() && !unreadOnly) return null
+    val hits = mutableSetOf<Int>()
+    detail.episodes.forEachIndexed { index, episode ->
+        if (unreadOnly && index < readUntil) return@forEachIndexed
+        if (keyword.isNotEmpty() && !episode.title.lowercase().contains(keyword)) return@forEachIndexed
+        hits += index
+    }
+    return hits
+}
+
+/** 目录筛选条：话数够多才出现，短篇没必要占位置。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CatalogFilterBar(
+    total: Int,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    unreadOnly: Boolean,
+    onToggleUnreadOnly: () -> Unit,
+    hasFilters: Boolean,
+    showUnreadChip: Boolean,
+    unreadCount: Int,
+    noHit: Boolean,
+    onClearFilters: () -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val trailingClear: (@Composable () -> Unit)? = if (query.isEmpty()) {
+        null
+    } else {
+        {
+            IconButton(onClick = { onQueryChange("") }) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.kakuyomu_catalog_clear_filter),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+    Column {
+        TextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.kakuyomu_catalog_filter_hint, total),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingIcon = trailingClear,
+            shape = RoundedCornerShape(10.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        )
+        if (showUnreadChip || noHit) {
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // 读到一半再翻目录，已读那一大段没必要占屏
+                if (showUnreadChip) {
+                    CatalogFilterChip(
+                        label = stringResource(R.string.kakuyomu_catalog_unread_chip, unreadCount),
+                        selected = unreadOnly,
+                        onClick = onToggleUnreadOnly,
+                    )
+                }
+                if (hasFilters) {
+                    CatalogFilterChip(
+                        label = stringResource(R.string.kakuyomu_catalog_clear_chip),
+                        selected = false,
+                        onClick = onClearFilters,
+                    )
+                }
+            }
+        }
+        if (noHit) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = when {
+                    query.isBlank() -> stringResource(R.string.kakuyomu_catalog_empty_all_read)
+                    unreadOnly -> stringResource(R.string.kakuyomu_catalog_empty_unread)
+                    else -> stringResource(R.string.kakuyomu_catalog_empty_query)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+    }
+}
+
+/** 目录筛选用的自绘 chip，与收藏页筛选条同一套观感。 */
+@Composable
+private fun CatalogFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            },
+        ),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
 }
 
 /** 已读话数：进度下标为 0 表示刚开第一话，夹在 0 与总话数之间。 */
