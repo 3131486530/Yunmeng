@@ -67,9 +67,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -100,6 +105,7 @@ fun KakuyomuWorkScreen(
     onBack: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    onOpenAuthor: (screenName: String, authorName: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -184,6 +190,7 @@ fun KakuyomuWorkScreen(
                 publications = publications,
                 onOpenEpisode = onOpenEpisode,
                 onOpenPublication = onOpenPublication,
+                onOpenAuthor = onOpenAuthor,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -230,6 +237,7 @@ private fun KakuyomuWorkContent(
     publications: List<KakuyomuPublication>,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    onOpenAuthor: (screenName: String, authorName: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var descending by remember(detail.id) { mutableStateOf(false) }
@@ -293,6 +301,7 @@ private fun KakuyomuWorkContent(
                 onOpenEpisode = onOpenEpisode,
                 publications = publications,
                 onOpenPublication = onOpenPublication,
+                onOpenAuthor = onOpenAuthor,
             )
         }
         items(items = rows, key = { row -> row.key }) { row ->
@@ -327,6 +336,7 @@ private fun WorkHeader(
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     publications: List<KakuyomuPublication>,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    onOpenAuthor: (screenName: String, authorName: String) -> Unit,
 ) {
     var introExpanded by remember(detail.id) { mutableStateOf(false) }
     val total = detail.episodes.size
@@ -352,15 +362,38 @@ private fun WorkHeader(
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
+        // 作者名可点进作者主页；取不到账号时退回纯文本，与旧版一致
+        val authorScreenName = detail.authorScreenName.trim()
+        val authorLinkColor = MaterialTheme.colorScheme.primary
         val meta = buildList {
-            if (initialRank > 0) add(stringResource(R.string.kakuyomu_rank, initialRank))
-            if (detail.authorName.isNotBlank()) add(detail.authorName)
-            if (detail.episodeCount > 0) add(stringResource(R.string.kakuyomu_episode_count, detail.episodeCount))
-            if (detail.characterCount > 0) add(stringResource(R.string.kakuyomu_char_count, detail.characterCount))
+            if (initialRank > 0) add(stringResource(R.string.kakuyomu_rank, initialRank) to false)
+            if (detail.authorName.isNotBlank()) add(detail.authorName to authorScreenName.isNotEmpty())
+            if (detail.episodeCount > 0) add(stringResource(R.string.kakuyomu_episode_count, detail.episodeCount) to false)
+            if (detail.characterCount > 0) add(stringResource(R.string.kakuyomu_char_count, detail.characterCount) to false)
         }
         if (meta.isNotEmpty()) {
+            val metaText = buildAnnotatedString {
+                meta.forEachIndexed { index, item ->
+                    if (index > 0) append(" · ")
+                    if (item.second) {
+                        withLink(
+                            LinkAnnotation.Clickable(
+                                tag = "author",
+                                styles = TextLinkStyles(style = SpanStyle(color = authorLinkColor)),
+                                linkInteractionListener = {
+                                    onOpenAuthor(authorScreenName, detail.authorName)
+                                },
+                            ),
+                        ) {
+                            append(item.first)
+                        }
+                    } else {
+                        append(item.first)
+                    }
+                }
+            }
             Text(
-                text = meta.joinToString(" · "),
+                text = metaText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

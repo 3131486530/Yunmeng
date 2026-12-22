@@ -485,6 +485,73 @@ object KakuyomuClient {
         return value.toString().trim()
     }
 
+    /**
+     * 作者主页：作者信息与作品列表都在同一个页面的 Apollo 缓存里，一次请求拿全。
+     */
+    suspend fun fetchAuthor(screenName: String): KakuyomuAuthor = withContext(Dispatchers.IO) {
+        val name = screenName.trim().removePrefix("/users/").removePrefix("@")
+        if (name.isEmpty()) throw KakuyomuException("作者主页地址为空")
+        parseAuthor(getText("/users/$name"), name)
+    }
+
+    /**
+     * 解析作者主页：按 screenName 认账号节点，作品列表挂在带参数的字段名下
+     * （如 `worksInLastEpisodePublishedOrder({"first":12})`），因此按前缀取。
+     */
+    private fun parseAuthor(html: String, screenName: String): KakuyomuAuthor {
+        val state = apolloStateOf(nextPageProps(html)) ?: throw KakuyomuException("作者主页解析失败")
+        var account: JSONObject? = null
+        val accountKeys = state.keys()
+        while (accountKeys.hasNext()) {
+            val key = accountKeys.next()
+            if (!key.startsWith("UserAccount:")) continue
+            val node = state.optJSONObject(key) ?: continue
+            val matched = node.text("screenName").removePrefix("@").equals(screenName, ignoreCase = true)
+            if (matched) {
+                account = node
+                break
+            }
+            if (account == null && node.text("screenName").isNotEmpty()) account = node
+        }
+        val node = account ?: throw KakuyomuException("找不到该作者")
+        var nodes: JSONArray? = null
+        val fieldKeys = node.keys()
+        while (fieldKeys.hasNext()) {
+            val field = fieldKeys.next()
+            if (!field.startsWith("worksInLastEpisodePublishedOrder")) continue
+            nodes = node.optJSONObject(field)?.optJSONArray("nodes")
+            break
+        }
+        val works = mutableListOf<KakuyomuAuthorWork>()
+        val seen = mutableSetOf<String>()
+        val workNodes = nodes ?: JSONArray()
+        for (index in 0 until workNodes.length()) {
+            val work = deref(state, workNodes.opt(index)) ?: continue
+            val id = work.text("id").ifEmpty { work.text("__ref").removePrefix("Work:") }
+            val title = work.text("title")
+            if (id.isEmpty() || title.isEmpty() || !seen.add(id)) continue
+            works.add(
+                KakuyomuAuthorWork(
+                    id = id,
+                    title = title,
+                    catchphrase = work.text("catchphrase"),
+                    serialStatusLabel = serialStatusLabelOf(work.text("serialStatus")),
+                    episodeCount = work.optInt("publicEpisodeCount"),
+                    characterCount = work.optInt("totalCharacterCount"),
+                    updatedAt = work.text("lastEpisodePublishedAt").ifEmpty { null },
+                ),
+            )
+        }
+        val totalWorks = node.optInt("totalPublicWorks")
+        return KakuyomuAuthor(
+            screenName = node.text("screenName").removePrefix("@").ifEmpty { screenName },
+            displayName = node.text("activityName").ifEmpty { node.text("name") }.ifEmpty { screenName },
+            profile = node.text("profileText"),
+            totalWorks = if (totalWorks > 0) totalWorks else works.size,
+            works = works,
+        )
+    }
+
     private fun getText(path: String): String {
         val request = Request.Builder()
             .url(BASE_URL + path)

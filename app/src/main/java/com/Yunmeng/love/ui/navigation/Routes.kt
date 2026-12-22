@@ -49,6 +49,11 @@ object Routes {
     const val KAKUYOMU_FAVORITES = "kakuyomu_favorites"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 
+    // 作者主页：列出该作者按最后更新倒序的公开作品
+    const val KAKUYOMU_AUTHOR_ROUTE = "kakuyomu_author/{screenName}?name={name}"
+    fun kakuyomuAuthor(screenName: String, authorName: String) =
+        "kakuyomu_author/${Uri.encode(screenName)}?name=${Uri.encode(authorName)}"
+
     // 书籍化作品详情：slug 是站点书籍标识，title 只用于加载期顶栏，取不到时留空
     const val KAKUYOMU_PUBLICATION_ROUTE = "kakuyomu_publication/{slug}?title={title}"
     fun kakuyomuPublication(slug: String, title: String) =

@@ -28,6 +28,7 @@ import androidx.navigation.navArgument
 import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuAuthorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
@@ -138,6 +139,30 @@ fun YunmengApp() {
                     },
                     onOpenPublication = { slug, title ->
                         navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                    },
+                    onOpenAuthor = { screenName, authorName ->
+                        navController.navigate(Routes.kakuyomuAuthor(screenName = screenName, authorName = authorName))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KAKUYOMU_AUTHOR_ROUTE,
+                arguments = listOf(
+                    navArgument("screenName") { type = NavType.StringType },
+                    navArgument("name") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                val screenName = entry.arguments?.getString("screenName").orEmpty()
+                KakuyomuAuthorScreen(
+                    screenName = screenName,
+                    initialName = entry.arguments?.getString("name").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { id, _ ->
+                        navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
                     },
                 )
             }
