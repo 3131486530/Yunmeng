@@ -65,8 +65,8 @@ private val KAKUYOMU_DEPARTMENT_TERMS: List<Pair<String, String>> = listOf(
     "現代ファンタジー" to "现代幻想",
     "ライト文芸" to "轻文艺",
     "キャラ文芸" to "角色文艺",
-    "女性主人公" to "女性主角",
-    "男性主人公" to "男性主角",
+    "女性主人公" to "女主角",
+    "男性主人公" to "男主角",
     "悪役令嬢" to "反派千金",
     "政略結婚" to "政治联姻",
     "プロ作家" to "职业作家",
@@ -135,7 +135,35 @@ fun kakuyomuContestDepartmentTextOf(value: String): String {
     if (text.isEmpty()) return ""
     KAKUYOMU_STATUS_LABELS[text]?.let { return it }
     KAKUYOMU_GENRE_LOOKUP[text.lowercase()]?.let { return it }
-    return kakuyomuTermTextOf(text)
+    return kakuyomuDepartmentSpacingOf(kakuyomuTermTextOf(text))
+}
+
+/**
+ * 作品标签转中文，口径与分类一致：先查题材表，再按术语表逐段替换。
+ *
+ * 标签是作者自己写的自由文本，整句往往翻译不通，所以只换能确定的词，认不出的原样保留。
+ */
+fun kakuyomuTagTextOf(value: String): String {
+    val text = value.trim()
+    if (text.isEmpty()) return ""
+    KAKUYOMU_GENRE_LOOKUP[text.lowercase()]?.let { return it }
+    return kakuyomuDepartmentSpacingOf(kakuyomuTermTextOf(text))
+}
+
+/** 部门名里的补充说明写成「【女性主人公】」，中文习惯是「异世界幻想·女主角」，这里统一一下。 */
+private val KAKUYOMU_DEPARTMENT_BRACKETS = Regex("""[【［\[]\s*(.*?)\s*[】］\]]""")
+
+/** 连续的分隔点合并成一个，避免出现「··」。 */
+private val KAKUYOMU_DEPARTMENT_DOTS = Regex("""[·・]{2,}""")
+
+private fun kakuyomuDepartmentSpacingOf(text: String): String {
+    if (text.isEmpty()) return ""
+    val merged = KAKUYOMU_DEPARTMENT_BRACKETS.replace(text) { match ->
+        val inner = match.groupValues[1].trim()
+        if (inner.isEmpty()) "" else "·$inner"
+    }
+    val unified = merged.replace('・', '·').replace('　', ' ')
+    return KAKUYOMU_DEPARTMENT_DOTS.replace(unified, "·").trim('·', ' ')
 }
 
 /** 从左到右按词表最长匹配逐段替换，没命中的字符原样带过去。 */

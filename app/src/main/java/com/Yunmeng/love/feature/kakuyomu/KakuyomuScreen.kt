@@ -667,9 +667,9 @@ private fun EntryShortcutRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         EntryShortcut(
-            icon = Icons.Filled.MenuBook,
-            label = stringResource(R.string.kakuyomu_publication_list_title),
-            onClick = onOpenPublications,
+            icon = Icons.Filled.Notifications,
+            label = stringResource(R.string.kakuyomu_user_event_list_title),
+            onClick = onOpenUserEvents,
             modifier = Modifier.weight(1f),
         )
         EntryShortcut(
@@ -679,9 +679,9 @@ private fun EntryShortcutRow(
             modifier = Modifier.weight(1f),
         )
         EntryShortcut(
-            icon = Icons.Filled.Notifications,
-            label = stringResource(R.string.kakuyomu_user_event_list_title),
-            onClick = onOpenUserEvents,
+            icon = Icons.Filled.MenuBook,
+            label = stringResource(R.string.kakuyomu_publication_list_title),
+            onClick = onOpenPublications,
             modifier = Modifier.weight(1f),
         )
         EntryShortcut(

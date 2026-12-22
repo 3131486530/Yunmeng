@@ -205,7 +205,7 @@
     <string name="kakuyomu_favorites_no_progress_hint">还没有阅读记录，先按收藏时间排列</string>
     <string name="kakuyomu_publications">书籍化作品</string>
     <string name="kakuyomu_publication_count">共 %1$d 本</string>
-    <string name="kakuyomu_publication_list_title">书籍化作品</string>
+    <string name="kakuyomu_publication_list_title">书籍化</string>
     <string name="kakuyomu_publication_list_entry_hint">按题材翻站点上的书籍化作品</string>
     <string name="kakuyomu_publication_list_search_hint">搜书名、作者、宣传语或书号</string>
     <string name="kakuyomu_publication_list_search_clear">清空</string>

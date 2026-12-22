@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -107,7 +108,7 @@ fun KakuyomuUserEventsScreen(
                     onKeywordChange = viewModel::setKeyword,
                     onClear = viewModel::clearKeyword,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = state.tab == KakuyomuUserEventTab.Opened,
@@ -137,14 +138,24 @@ fun KakuyomuUserEventsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = viewModel::refresh) {
+                    // 刷新入口收成紧凑样式，别让一个 48dp 的按钮白占一行
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = viewModel::refresh)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.kakuyomu_user_event_refresh))
+                        Text(
+                            text = stringResource(R.string.kakuyomu_user_event_refresh),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                 }
             }
@@ -666,36 +677,12 @@ private fun UserEventSearchField(
     onKeywordChange: (String) -> Unit,
     onClear: () -> Unit,
 ) {
-    OutlinedTextField(
+    // 与首页、赛事页同款 40dp 紧凑搜索框，固定区别再被吃掉一行高度
+    KakuyomuCompactSearchField(
         value = keyword,
         onValueChange = onKeywordChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = RoundedCornerShape(10.dp),
-        placeholder = {
-            Text(
-                text = stringResource(R.string.kakuyomu_user_event_search_hint),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-        },
-        trailingIcon = {
-            if (keyword.isNotEmpty()) {
-                IconButton(onClick = onClear) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.kakuyomu_user_event_search_clear),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        },
+        placeholder = stringResource(R.string.kakuyomu_user_event_search_hint),
+        onClear = onClear,
     )
 }
 

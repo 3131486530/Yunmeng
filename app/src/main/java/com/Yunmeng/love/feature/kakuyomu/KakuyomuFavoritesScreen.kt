@@ -255,25 +255,13 @@ fun KakuyomuFavoritesScreen(
                 .padding(innerPadding),
         ) {
             if (state.showSearch) {
-                OutlinedTextField(
+                // 与首页同款 40dp 紧凑搜索框，收藏列表的可滚区域不再被顶栏吃掉
+                KakuyomuCompactSearchField(
                     value = state.query,
                     onValueChange = viewModel::setQuery,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.kakuyomu_favorites_search_hint)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setQuery("") }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.kakuyomu_favorites_clear_search),
-                                )
-                            }
-                        }
-                    },
+                    placeholder = stringResource(R.string.kakuyomu_favorites_search_hint),
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                    onClear = { viewModel.setQuery("") },
                 )
             }
             SummaryRow(

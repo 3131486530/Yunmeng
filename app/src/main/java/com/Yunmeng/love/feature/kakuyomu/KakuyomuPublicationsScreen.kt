@@ -62,6 +62,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -151,8 +153,12 @@ fun KakuyomuPublicationsScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            GenreBar(selected = state.genre, onSelect = viewModel::setGenre)
-            KindBar(selected = state.kind, onSelect = viewModel::setKind)
+            GenreKindBar(
+                genre = state.genre,
+                onGenre = viewModel::setGenre,
+                kind = state.kind,
+                onKind = viewModel::setKind,
+            )
             SearchBlock(
                 draft = draft,
                 onDraftChange = { draft = it },
@@ -199,48 +205,48 @@ fun KakuyomuPublicationsScreen(
     }
 }
 
+/** 题材与介质并成一行：两行 chip 会把固定区撑高，封面墙就没地方滚了。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GenreBar(
-    selected: KakuyomuPublicationGenre,
-    onSelect: (KakuyomuPublicationGenre) -> Unit,
+private fun GenreKindBar(
+    genre: KakuyomuPublicationGenre,
+    onGenre: (KakuyomuPublicationGenre) -> Unit,
+    kind: KakuyomuPublicationKind?,
+    onKind: (KakuyomuPublicationKind?) -> Unit,
 ) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        listItems(KakuyomuPublicationGenre.entries.toList()) { genre ->
+        listItems(KakuyomuPublicationGenre.entries.toList()) { item ->
             FilterChip(
-                selected = genre == selected,
-                onClick = { onSelect(genre) },
-                label = { Text(genre.label) },
+                selected = item == genre,
+                onClick = { onGenre(item) },
+                label = { Text(item.label) },
             )
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun KindBar(
-    selected: KakuyomuPublicationKind?,
-    onSelect: (KakuyomuPublicationKind?) -> Unit,
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+        item {
+            // 题材与介质之间插一条竖线，滑到分界处看得出换组了
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+        }
         item {
             FilterChip(
-                selected = selected == null,
-                onClick = { onSelect(null) },
+                selected = kind == null,
+                onClick = { onKind(null) },
                 label = { Text(stringResource(R.string.kakuyomu_publication_list_kind_all)) },
             )
         }
-        listItems(KakuyomuPublicationKind.entries.toList()) { kind ->
+        listItems(KakuyomuPublicationKind.entries.toList()) { item ->
             FilterChip(
-                selected = kind == selected,
-                onClick = { onSelect(kind) },
-                label = { Text(kind.label) },
+                selected = item == kind,
+                onClick = { onKind(item) },
+                label = { Text(item.label) },
             )
         }
     }
@@ -257,40 +263,37 @@ private fun SearchBlock(
     onForgetHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        OutlinedTextField(
+    // 历史只在敲搜索时露出来，平时收起，把高度留给下面的封面墙
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        KakuyomuCompactSearchField(
             value = draft,
             onValueChange = onDraftChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.kakuyomu_publication_list_search_hint)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (draft.isNotEmpty()) {
-                    IconButton(onClick = onClear) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.kakuyomu_publication_list_search_clear))
-                    }
-                }
-            },
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit() }),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                imeAction = androidx.compose.ui.text.input.ImeAction.Search,
-            ),
+            placeholder = stringResource(R.string.kakuyomu_publication_list_search_hint),
+            modifier = Modifier.onFocusChanged { focused = it.isFocused || it.hasFocus },
+            onSubmit = onSubmit,
+            onClear = onClear,
         )
-        if (history.isNotEmpty()) {
+        if (focused && history.isNotEmpty()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.kakuyomu_publication_list_history_title),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onClearHistory) {
-                    Text(stringResource(R.string.kakuyomu_publication_list_history_clear))
-                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = stringResource(R.string.kakuyomu_publication_list_history_clear),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClearHistory)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listItems(history) { keyword ->
@@ -303,7 +306,7 @@ private fun SearchBlock(
                             modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(text = keyword, style = MaterialTheme.typography.labelMedium)
+                            Text(keyword, style = MaterialTheme.typography.labelMedium)
                             IconButton(onClick = { onForgetHistory(keyword) }, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(14.dp))
                             }
@@ -349,7 +352,7 @@ private fun FilterRow(
         )
         Box {
             // 月份只能在已加载的条目里挑：站点没有按月查询，翻得越多可选月份越多
-            IconButton(onClick = { monthMenu = true }) {
+            IconButton(onClick = { monthMenu = true }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = Icons.Filled.CalendarMonth,
                     contentDescription = stringResource(R.string.kakuyomu_publication_list_month_filter),
@@ -376,9 +379,16 @@ private fun FilterRow(
             }
         }
         if (filtered) {
-            TextButton(onClick = onClearFilters) {
-                Text(stringResource(R.string.kakuyomu_publication_list_clear_filter))
-            }
+            // 清筛选收成紧凑样式，避免 48dp 按钮把筛选行撑高
+            Text(
+                text = stringResource(R.string.kakuyomu_publication_list_clear_filter),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClearFilters)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
         }
     }
 }

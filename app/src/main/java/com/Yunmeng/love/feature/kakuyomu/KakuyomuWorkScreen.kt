@@ -85,6 +85,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
+import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
@@ -473,15 +474,18 @@ private fun WorkHeader(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 detail.tags.forEach { tag ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+                    val label = kakuyomuTagTextOf(tag)
+                    if (label.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -753,52 +757,14 @@ private fun CatalogFilterBar(
     onClearFilters: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
-    val trailingClear: (@Composable () -> Unit)? = if (query.isEmpty()) {
-        null
-    } else {
-        {
-            IconButton(onClick = { onQueryChange("") }) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.kakuyomu_catalog_clear_filter),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
     Column {
-        TextField(
+        // 目录页固定区同样只占一行 40dp，话数多的时候列表才够滚
+        KakuyomuCompactSearchField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.kakuyomu_catalog_filter_hint, total),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            trailingIcon = trailingClear,
-            shape = RoundedCornerShape(10.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            placeholder = stringResource(R.string.kakuyomu_catalog_filter_hint, total),
+            onSubmit = { focusManager.clearFocus() },
+            onClear = { onQueryChange("") },
         )
         if (showUnreadChip || noHit) {
             Spacer(modifier = Modifier.height(6.dp))
