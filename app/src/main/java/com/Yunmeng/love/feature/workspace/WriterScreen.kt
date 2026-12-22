@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -153,9 +153,10 @@ fun WriterScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(items = chapters, key = { it.id }) { chapter ->
+                itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     ChapterCard(
                         chapter = chapter,
+                        displayIndex = index + 1,
                         onClick = { onOpenChapter(chapter.id) },
                         onDelete = { pendingDelete = chapter },
                     )
@@ -228,6 +229,7 @@ fun WriterScreen(
 @Composable
 private fun ChapterCard(
     chapter: ChapterEntity,
+    displayIndex: Int,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -241,7 +243,7 @@ private fun ChapterCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = (chapter.position + 1).toString(),
+                text = displayIndex.toString(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 12.dp),

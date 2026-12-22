@@ -87,17 +87,18 @@ class BookshelfViewModel(
         }
     }
 
+    /** 把作品移入回收站：与旧版一致，删除先入回收站，由用户在回收站里彻底删除。 */
     fun deleteNovel(novel: NovelEntity) {
         viewModelScope.launch {
-            novelDao.deleteById(novel.id)
+            novelDao.moveToRecycleBin(id = novel.id, now = System.currentTimeMillis())
         }
     }
 
-    /** 批量删除选中作品，章节随外键级联删除。 */
+    /** 批量把选中作品移入回收站。 */
     fun deleteNovels(ids: Set<Long>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            ids.forEach { id -> novelDao.deleteById(id) }
+            novelDao.moveToRecycleBinBatch(ids = ids.toList(), now = System.currentTimeMillis())
         }
     }
 }

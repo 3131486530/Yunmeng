@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PushPin
@@ -109,6 +110,7 @@ private val GridSidePadding = 24.dp
 fun BookshelfScreen(
     onOpenNovel: (Long) -> Unit,
     onOpenStats: () -> Unit,
+    onOpenRecycle: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -164,7 +166,11 @@ fun BookshelfScreen(
                 },
             )
         } else {
-            BookshelfCornerBar(onOpenStats = onOpenStats, onOpenSettings = onOpenSettings)
+            BookshelfCornerBar(
+                onOpenStats = onOpenStats,
+                onOpenRecycle = onOpenRecycle,
+                onOpenSettings = onOpenSettings,
+            )
         }
 
         if (novels.isEmpty()) {
@@ -223,6 +229,7 @@ fun BookshelfScreen(
 @Composable
 private fun BookshelfCornerBar(
     onOpenStats: () -> Unit,
+    onOpenRecycle: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Row(
@@ -232,6 +239,14 @@ private fun BookshelfCornerBar(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        IconButton(onClick = onOpenRecycle, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = stringResource(R.string.recycle_title),
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         IconButton(onClick = onOpenStats, modifier = Modifier.size(40.dp)) {
             Icon(
                 imageVector = Icons.Filled.BarChart,

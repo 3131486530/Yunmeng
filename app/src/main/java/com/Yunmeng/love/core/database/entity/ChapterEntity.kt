@@ -22,6 +22,7 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["novel_id", "position"], unique = true),
         Index(value = ["novel_id"]),
+        Index(value = ["deleted_at"]),
     ],
 )
 data class ChapterEntity(
@@ -38,4 +39,11 @@ data class ChapterEntity(
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
+    /**
+     * 移入回收站的时间，0 表示章节仍在作品内。
+     * 移入回收站时 [position] 会被改写为负数，保证同一作品内唯一索引不被占用，
+     * 也让在架章节的排序不受影响。
+     */
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: Long = 0L,
 )

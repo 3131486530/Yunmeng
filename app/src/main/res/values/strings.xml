@@ -225,4 +225,25 @@
     <string name="kakuyomu_publication_source_episodes">共 %1$d 话</string>
     <string name="kakuyomu_publication_related">相关书籍</string>
     <string name="kakuyomu_cover_retry">封面加载失败，点按重试</string>
+
+    <!-- 回收站：对齐旧版 RecycleBinPage / RecycleBinToolbar / RecycleEmptyState -->
+    <string name="recycle_title">回收站</string>
+    <string name="recycle_empty_title">回收站是空的</string>
+    <string name="recycle_empty_desc">删除的作品与章节会先放进这里，随时可以恢复</string>
+    <string name="recycle_section_books">作品</string>
+    <string name="recycle_section_chapters">章节</string>
+    <string name="recycle_restore">恢复</string>
+    <string name="recycle_delete_permanently">彻底删除</string>
+    <string name="recycle_empty_action">清空</string>
+    <string name="recycle_empty_confirm_title">清空回收站</string>
+    <string name="recycle_empty_confirm_message">回收站内的作品与章节将被彻底删除，无法恢复。</string>
+    <string name="recycle_delete_confirm_title">彻底删除</string>
+    <string name="recycle_delete_confirm_message">「%1$s」将被永久删除，无法恢复。</string>
+    <string name="recycle_restore_done">已恢复</string>
+    <string name="recycle_delete_done">已彻底删除</string>
+    <string name="recycle_empty_done">回收站已清空</string>
+    <string name="recycle_restore_book_first">所属作品还在回收站，请先恢复作品</string>
+    <string name="recycle_op_failed">操作未完成，请重试</string>
+    <string name="recycle_book_meta">%1$d 章 · %2$d 字</string>
+    <string name="recycle_chapter_of">来自「%1$s」</string>
 </resources>

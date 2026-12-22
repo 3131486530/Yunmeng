@@ -15,7 +15,7 @@ import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 
 @Database(
     entities = [NovelEntity::class, ChapterEntity::class, ReadProgressEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -43,10 +43,28 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 -> v3：为作品与章节增加回收站标记列。
+         * 旧版 Flutter 用独立回收站目录 + 回收项表实现回收站，原生版正文在数据库内，
+         * 用 deleted_at = 0 表示在架，非 0 表示移入回收站的时间戳。
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `novels` ADD COLUMN `deleted_at` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `chapters` ADD COLUMN `deleted_at` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_novels_deleted_at` ON `novels` (`deleted_at`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_deleted_at` ON `chapters` (`deleted_at`)")
+            }
+        }
+
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

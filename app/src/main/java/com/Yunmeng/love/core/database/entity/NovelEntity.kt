@@ -13,6 +13,7 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["updated_at"]),
         Index(value = ["title"]),
+        Index(value = ["deleted_at"]),
     ],
 )
 data class NovelEntity(
@@ -33,4 +34,7 @@ data class NovelEntity(
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
+    /** 移入回收站的时间，0 表示仍在书架。对应旧版 RecycleBinModel.deletedAt。 */
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: Long = 0L,
 )

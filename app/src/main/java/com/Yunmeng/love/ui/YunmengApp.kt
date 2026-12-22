@@ -35,6 +35,7 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
+import com.Yunmeng.love.feature.recycle.RecycleBinScreen
 import com.Yunmeng.love.feature.search.SearchScreen
 import com.Yunmeng.love.feature.settings.SettingsScreen
 import com.Yunmeng.love.feature.stats.StatsScreen
@@ -98,6 +99,7 @@ fun YunmengApp() {
                 BookshelfScreen(
                     onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) },
                     onOpenStats = { navController.navigate(Routes.STATS) },
+                    onOpenRecycle = { navController.navigate(Routes.RECYCLE) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 )
             }
@@ -184,6 +186,9 @@ fun YunmengApp() {
             }
             composable(Routes.STATS) {
                 StatsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.RECYCLE) {
+                RecycleBinScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(onBack = { navController.popBackStack() })
