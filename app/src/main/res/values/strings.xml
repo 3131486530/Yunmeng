@@ -47,4 +47,8 @@
     <string name="settings_check_update">检查更新</string>
     <string name="settings_update_pending">更新检测会在接入发布渠道后启用。</string>
     <string name="settings_brand">云云梦梦 · 安卓原生版</string>
+    <string name="settings_update_checking">正在检查更新…</string>
+    <string name="settings_update_available">发现新版本 %1$s</string>
+    <string name="settings_update_latest">已是最新版本 %1$s</string>
+    <string name="settings_update_failed">检查失败：%1$s</string>
 </resources>

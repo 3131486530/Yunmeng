@@ -1,0 +1,70 @@
+name: Release Android
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish self-test APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.4'
+
+      - name: Assemble debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Rename artifact
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          APK_PATH=$(find app/build/outputs/apk -name '*.apk' | head -n 1)
+          echo "version=${VERSION_NAME}"
+          echo "apk=${APK_PATH}"
+          mkdir -p dist
+          cp "$APK_PATH" "dist/Yunmeng-${VERSION_NAME}-android-debug.apk"
+          ls -l dist
+
+      - name: Publish to android-debug release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG=android-debug
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "云云梦梦 自测版" \
+              --notes "安卓自测包，由 CI 自动构建并覆盖更新。"
+          fi
+          gh release upload "$TAG" dist/*.apk --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yunmeng-debug-apk
+          path: dist/*.apk
+          if-no-files-found: warn

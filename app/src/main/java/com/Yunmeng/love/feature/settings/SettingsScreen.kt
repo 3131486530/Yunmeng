@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -19,21 +21,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val pendingMessage = stringResource(R.string.settings_update_pending)
+    val viewModel: SettingsViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { SettingsViewModel(currentVersionName = BuildConfig.VERSION_NAME) }
+        },
+    )
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = modifier,
@@ -68,7 +77,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            text = BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -81,12 +90,55 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
-                        onClick = {
-                            Toast.makeText(context, pendingMessage, Toast.LENGTH_SHORT).show()
-                        },
-                    ) {
-                        Text(text = stringResource(R.string.settings_check_update))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = viewModel::checkForUpdate,
+                            enabled = updateState !is UpdateUiState.Checking,
+                        ) {
+                            Text(text = stringResource(R.string.settings_check_update))
+                        }
+                        if (updateState is UpdateUiState.Checking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+                    val statusText = when (val state = updateState) {
+                        is UpdateUiState.Idle -> null
+                        is UpdateUiState.Checking -> stringResource(R.string.settings_update_checking)
+                        is UpdateUiState.Available -> stringResource(
+                            R.string.settings_update_available,
+                            state.versionName,
+                        )
+
+                        is UpdateUiState.UpToDate -> stringResource(
+                            R.string.settings_update_latest,
+                            state.versionName,
+                        )
+
+                        is UpdateUiState.Failed -> stringResource(
+                            R.string.settings_update_failed,
+                            state.reason,
+                        )
+                    }
+                    if (statusText != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (updateState is UpdateUiState.Available) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = (updateState as UpdateUiState.Available).downloadUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
