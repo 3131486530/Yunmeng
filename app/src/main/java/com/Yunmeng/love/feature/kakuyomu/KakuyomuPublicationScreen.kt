@@ -204,9 +204,9 @@ private fun PublicationHeader(detail: KakuyomuPublicationDetail) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         KakuyomuCoverImage(
-            url = detail.coverUrl,
             width = 116.dp,
             cornerRadius = 8.dp,
+            tint = parseHexColor(detail.coverBackgroundColor),
             contentDescription = detail.title,
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -443,7 +443,7 @@ private fun RelatedTile(
             .clickable(onClick = onClick),
     ) {
         Box {
-            KakuyomuCoverImage(url = publication.coverUrl, width = 96.dp)
+            KakuyomuCoverImage(width = 96.dp)
             Box(modifier = Modifier.padding(4.dp)) {
                 KakuyomuPublicationKindBadge(kind = publication.kind)
             }

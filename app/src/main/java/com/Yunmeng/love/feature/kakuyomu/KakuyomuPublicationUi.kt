@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,13 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
@@ -43,16 +42,17 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 private const val COVER_ASPECT = 0.703f
 
 /**
- * 书籍化作品封面。
+ * 书籍封面占位。
  *
- * 站点偶尔不给封面地址，这时留一块占位底色，卡片高度不跟着跳。
+ * 工程里没有网络图片库（榜单与收藏页同样只用文字），这里按站点封面的比例留一块定高底色，
+ * 卡片高度不跟着跳；详情页可以传 [tint] 用站点给的封面底色。
  */
 @Composable
 fun KakuyomuCoverImage(
-    url: String,
     width: Dp,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 6.dp,
+    tint: Color? = null,
     contentDescription: String? = null,
 ) {
     Box(
@@ -60,16 +60,15 @@ fun KakuyomuCoverImage(
             .width(width)
             .aspectRatio(COVER_ASPECT)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .background(tint ?: MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
     ) {
-        if (url.isNotBlank()) {
-            AsyncImage(
-                model = url,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        Icon(
+            imageVector = Icons.Filled.MenuBook,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+            modifier = Modifier.fillMaxSize(0.42f),
+        )
     }
 }
 
@@ -153,7 +152,7 @@ private fun KakuyomuPublicationCard(
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        KakuyomuCoverImage(url = publication.coverUrl, width = 52.dp)
+        KakuyomuCoverImage(width = 52.dp)
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
