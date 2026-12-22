@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -56,7 +57,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,11 +80,16 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 private const val INTRO_FOLD_THRESHOLD = 240
 private const val INTRO_FOLDED_LINES = 8
 private const val INTRO_LINE_HEIGHT = 1.7f
 private const val CATALOG_FILTER_THRESHOLD = 12
+
+/** 目录自动定位时目标话在视口里的纵向位置，与旧版 ensureVisible 的 0.2 对齐 */
+private const val RESUME_ALIGN_RATIO = 0.2f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -240,8 +248,29 @@ private fun KakuyomuWorkContent(
     val rows = remember(detail, descending, hits) {
         buildCatalog(detail = detail, descending = descending, hits = hits)
     }
+    val listState = rememberLazyListState()
+    // 进页面后只自动定位一次；筛选状态下不滚动，此时用户找的是标题而不是上次读到哪
+    var resumeScrollDone by remember(detail.id) { mutableStateOf(false) }
+    val latestRows by rememberUpdatedState(rows)
+    LaunchedEffect(detail.id, resumeIndex, catalogQuery) {
+        if (resumeScrollDone) return@LaunchedEffect
+        val target = resumeIndex ?: return@LaunchedEffect
+        if (catalogQuery.isNotBlank()) return@LaunchedEffect
+        val rowIndex = latestRows.indexOfFirst { row ->
+            row is CatalogRow.Episode && row.index == target
+        }
+        if (rowIndex < 0) return@LaunchedEffect
+        // 等目录首帧量出视口高度，再把目标话放到视口上部
+        val viewport = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+        resumeScrollDone = true
+        listState.scrollToItem(
+            index = rowIndex + 1,
+            scrollOffset = -(viewport * RESUME_ALIGN_RATIO).roundToInt(),
+        )
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
     ) {
         item(key = "header") {

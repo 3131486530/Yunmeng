@@ -18,10 +18,6 @@
 # Room
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 
-# Hilt / Dagger generated components
--keep class dagger.hilt.** { *; }
--keep class javax.inject.** { *; }
-
 # OkHttp platform hooks referenced reflectively
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**

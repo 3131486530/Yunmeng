@@ -9,8 +9,8 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.reader.ReaderPreferences
 
 /**
- * 手动依赖容器。当前阶段以最小依赖链验证 KSP/Room 生成链路，
- * 后续功能模块扩张时再评估是否切换到 Hilt。
+ * 手动依赖容器。以最小依赖链承载 Room/KSP 生成链路，
+ * 依赖图规模扩大时再评估引入注解框架。
  */
 class AppContainer(context: Context) {
 
