@@ -333,6 +333,67 @@ object KakuyomuClient {
             parsePublicationDetail(html) ?: throw KakuyomuException(MESSAGE_PUBLICATION_MISSING)
         }
 
+    /**
+     * 书籍化作品列表：题材与介质都交给服务端筛，`totalCount` 才是该分类的真实件数。
+     *
+     * 分页沿用站点游标：`after` 是「已跳过件数」的 base64 串，翻第 N 页就传 (N-1)*40。
+     */
+    suspend fun fetchPublications(
+        genre: KakuyomuPublicationGenre = KakuyomuPublicationGenre.All,
+        kind: KakuyomuPublicationKind? = null,
+        page: Int = 1,
+    ): KakuyomuPublicationFeed = withContext(Dispatchers.IO) {
+        val safePage = if (page < 1) 1 else page
+        val cursor = ((safePage - 1) * PUBLICATION_PAGE_SIZE).toString()
+        val after = java.util.Base64.getEncoder().encodeToString(cursor.toByteArray(Charsets.UTF_8))
+        val args = mutableListOf<String>()
+        args.add("first: $PUBLICATION_PAGE_SIZE")
+        args.add("after: \"$after\"")
+        genre.graphqlValue?.let { args.add("genre: $it") }
+        // 介质筛也给服务端做，本地筛会把 totalCount 说成全部介质的件数
+        kind?.let { args.add("kind: ${it.value}") }
+        val query = "query { mediaFranchisedWorks(" + args.joinToString(", ") + ") {" +
+            " totalCount pageInfo { hasNextPage }" +
+            " nodes { slug kind title catchphrase releasedAt thumbnail { src } authors { name } }" +
+            " } }"
+        val data = postGraphql(query, JSONObject())
+        val connection = data.optJSONObject("mediaFranchisedWorks")
+            ?: throw KakuyomuException(MESSAGE_PUBLICATIONS_MISSING)
+        val nodes = connection.optJSONArray("nodes")
+        val list = mutableListOf<KakuyomuPublication>()
+        if (nodes != null) {
+            for (index in 0 until nodes.length()) {
+                toPublicationSummary(nodes.optJSONObject(index))?.let { list.add(it) }
+            }
+        }
+        val totalCount = connection.optInt("totalCount")
+        val hasNextPage = connection.optJSONObject("pageInfo")?.optBoolean("hasNextPage") == true
+        KakuyomuPublicationFeed(
+            publications = list,
+            page = safePage,
+            totalCount = if (totalCount > 0) totalCount else list.size,
+            hasNextPage = hasNextPage && list.isNotEmpty(),
+        )
+    }
+
+    /** 列表节点没有 id 字段，slug 本身就是详情页路径，直接当条目标识。 */
+    private fun toPublicationSummary(node: JSONObject?): KakuyomuPublication? {
+        if (node == null) return null
+        val slug = node.text("slug")
+        val title = node.text("title")
+        if (slug.isEmpty() || title.isEmpty()) return null
+        return KakuyomuPublication(
+            id = slug,
+            slug = slug,
+            kind = KakuyomuPublicationKind.of(node.text("kind")),
+            title = title,
+            catchphrase = node.text("catchphrase"),
+            coverUrl = node.optJSONObject("thumbnail")?.text("src"),
+            authors = publicationAuthorsOf(node.optJSONArray("authors")),
+            releasedAt = node.text("releasedAt"),
+        )
+    }
+
     private fun parseWorkPublications(html: String, workId: String): List<KakuyomuPublication> {
         val state = apolloStateOf(nextPageProps(html)) ?: return emptyList()
         val work = state.optJSONObject("Work:$workId") ?: run {
@@ -626,6 +687,8 @@ object KakuyomuClient {
     private const val MESSAGE_PUBLICATION_MISSING = "没有取到这本书的信息"
     private const val RELATED_LIMIT = 12
     private const val PUBLICATION_CACHE_SIZE = 40
+    private const val PUBLICATION_PAGE_SIZE = 40
+    private const val MESSAGE_PUBLICATIONS_MISSING = "没有取到书籍化作品，可能站点结构已调整"
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

@@ -35,6 +35,7 @@ private val Context.kakuyomuDataStore by preferencesDataStore(name = "kakuyomu_l
 private const val FAVORITES_KEY = "favorites"
 private const val SORT_KEY = "favorites.sort"
 private const val SEARCH_KEY = "search"
+private const val PUBLICATION_KEY = "publication"
 private const val PROGRESS_PREFIX = "progress."
 private const val SEPARATOR = "|"
 
@@ -171,6 +172,44 @@ class KakuyomuLocalStore(context: Context) {
         data.edit { cache -> cache[stringPreferencesKey(SEARCH_KEY)] = obj.toString() }
     }
 
+    /** 书籍化列表的筛选与展示方式：只在本机记，不参与云同步。 */
+    suspend fun readPublicationPrefs(): KakuyomuPublicationPrefs {
+        val raw = data.data.first()[stringPreferencesKey(PUBLICATION_KEY)]
+        if (raw.isNullOrBlank()) return KakuyomuPublicationPrefs()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return KakuyomuPublicationPrefs()
+        val history = mutableListOf<String>()
+        val array = obj.optJSONArray("history")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optString(index).trim()
+                if (item.isNotEmpty()) history.add(item)
+            }
+        }
+        return KakuyomuPublicationPrefs(
+            keyword = obj.optString("keyword"),
+            genre = obj.optString("genre"),
+            kind = obj.optString("kind"),
+            view = obj.optString("view"),
+            release = obj.optString("release"),
+            month = obj.optString("month"),
+            history = history,
+        )
+    }
+
+    suspend fun savePublicationPrefs(prefs: KakuyomuPublicationPrefs) {
+        val history = JSONArray()
+        prefs.history.forEach { history.put(it) }
+        val obj = JSONObject()
+            .put("keyword", prefs.keyword)
+            .put("genre", prefs.genre)
+            .put("kind", prefs.kind)
+            .put("view", prefs.view)
+            .put("release", prefs.release)
+            .put("month", prefs.month)
+            .put("history", history)
+        data.edit { cache -> cache[stringPreferencesKey(PUBLICATION_KEY)] = obj.toString() }
+    }
+
     private fun progressKey(workId: String) = stringPreferencesKey(PROGRESS_PREFIX + workId)
 
     /** 收藏列表的实时流：收藏页与入口卡片都靠它刷新，增删一次只读一遍盘。 */
@@ -240,3 +279,19 @@ class KakuyomuLocalStore(context: Context) {
         data.edit { prefs -> prefs[stringPreferencesKey(FAVORITES_KEY)] = array.toString() }
     }
 }
+
+/**
+ * 书籍化列表的筛选与展示方式。
+ *
+ * 字段都存站点取值或枚举名，认不出来的值在还原时回落到默认项，
+ * 站点以后调整分类也不会让页面起不来。
+ */
+data class KakuyomuPublicationPrefs(
+    val keyword: String = "",
+    val genre: String = "",
+    val kind: String = "",
+    val view: String = "",
+    val release: String = "",
+    val month: String = "",
+    val history: List<String> = emptyList(),
+)

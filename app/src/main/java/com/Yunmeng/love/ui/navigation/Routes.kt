@@ -47,6 +47,7 @@ object Routes {
     const val KAKUYOMU_EPISODE_ROUTE = "kakuyomu_episode/{workId}/{episodeId}"
 
     const val KAKUYOMU_FAVORITES = "kakuyomu_favorites"
+    const val KAKUYOMU_PUBLICATIONS = "kakuyomu_publications"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 
     // 作者作品页：列出该作者按最后更新倒序的公开作品；workId 是进来之前正在看的那部，用于从列表隐去

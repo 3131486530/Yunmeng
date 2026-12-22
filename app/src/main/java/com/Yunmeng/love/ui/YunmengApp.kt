@@ -32,6 +32,7 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuAuthorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
@@ -110,6 +111,15 @@ fun YunmengApp() {
                         navController.navigate(Routes.kakuyomuWork(workId = work.id, rank = work.rank))
                     },
                     onOpenFavorites = { navController.navigate(Routes.KAKUYOMU_FAVORITES) },
+                    onOpenPublications = { navController.navigate(Routes.KAKUYOMU_PUBLICATIONS) },
+                )
+            }
+            composable(Routes.KAKUYOMU_PUBLICATIONS) {
+                KakuyomuPublicationsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenPublication = { slug, title ->
+                        navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                    },
                 )
             }
             composable(Routes.KAKUYOMU_FAVORITES) {

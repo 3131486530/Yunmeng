@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +91,7 @@ fun KakuyomuScreen(
     modifier: Modifier = Modifier,
     onOpenWork: (KakuyomuWork) -> Unit = {},
     onOpenFavorites: () -> Unit = {},
+    onOpenPublications: () -> Unit = {},
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val viewModel: KakuyomuViewModel = viewModel(
@@ -124,6 +126,8 @@ fun KakuyomuScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(12.dp))
+                PublicationEntryCard(onClick = onOpenPublications)
+                Spacer(Modifier.height(8.dp))
                 val latestFavorite = remember(state.favorites) { state.favorites.maxByOrNull { it.savedAt } }
                 FavoriteEntryCard(
                     count = state.favorites.size,
@@ -675,6 +679,53 @@ private fun kakuyomuStatusColor(label: String): Color = when (label) {
     "休載中", "休载中" -> Color(0xFF9A5B00)
     "公開終了", "公开结束" -> Color(0xFF6B6B6B)
     else -> Color(0xFF7A7A7A)
+}
+
+/** 书籍化作品入口：站点按题材分的书籍化列表，与榜单、收藏都不是一回事。 */
+@Composable
+fun PublicationEntryCard(onClick: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MenuBook,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(8.dp).size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_publication_list_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.kakuyomu_publication_list_entry_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** 收藏入口：有收藏时顺带说最近收藏了哪本。 */

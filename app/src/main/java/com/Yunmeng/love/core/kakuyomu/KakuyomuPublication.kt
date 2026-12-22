@@ -10,18 +10,18 @@ import java.time.temporal.ChronoUnit
  *
  * 站点以后加了新类型也落到 Other，解析不因此失败，界面照旧能列出这本书。
  */
-enum class KakuyomuPublicationKind(val label: String) {
-    Novel("小说"),
-    Comic("漫画"),
-    Movie("影像"),
-    Other("书籍"),
+enum class KakuyomuPublicationKind(val value: String, val label: String) {
+    Novel("NOVEL", "小说"),
+    Comic("COMIC", "漫画"),
+    Movie("MOVIE", "影像"),
+    Other("OTHER", "书籍"),
     ;
 
     companion object {
         fun of(value: String?): KakuyomuPublicationKind {
             val text = value.orEmpty().trim().uppercase()
             if (text.isEmpty()) return Other
-            return entries.firstOrNull { it.name.uppercase() == text } ?: Other
+            return entries.firstOrNull { it.value == text } ?: Other
         }
     }
 }
@@ -158,3 +158,49 @@ data class KakuyomuPublicationDetail(
             if (author.role.isBlank()) author.name else "${author.name}（${author.role}）"
         }
 }
+
+/** 书籍化列表的题材：value 是站点分类页路径段，graphqlValue 是 Work_Genre 取值，全部题材不传。 */
+enum class KakuyomuPublicationGenre(
+    val value: String,
+    val graphqlValue: String?,
+    val label: String,
+) {
+    All("all", null, "全部题材"),
+    Fantasy("fantasy", "FANTASY", "异世界幻想"),
+    Action("action", "ACTION", "现代幻想"),
+    Sf("sf", "SF", "科幻"),
+    LoveStory("love_story", "LOVE_STORY", "恋爱"),
+    Romance("romance", "ROMANCE", "恋爱喜剧"),
+    Drama("drama", "DRAMA", "现代剧情"),
+    Horror("horror", "HORROR", "恐怖"),
+    Mystery("mystery", "MYSTERY", "悬疑"),
+    Nonfiction("nonfiction", "NONFICTION", "随笔·纪实"),
+    History("history", "HISTORY", "历史·时代·传奇"),
+    Criticism("criticism", "CRITICISM", "创作论·评论"),
+    Others("others", "OTHERS", "诗·童话·其他"),
+    Maho("maho", "MAHO", "魔法i乐园"),
+    FanFiction("fan_fiction", "FAN_FICTION", "二次创作"),
+    ;
+
+    companion object {
+        /** 认不出来的取值回落到全部题材，站点以后加分类也不会让页面起不来。 */
+        fun of(value: String?): KakuyomuPublicationGenre {
+            val text = value.orEmpty().trim().lowercase()
+            if (text.isEmpty()) return All
+            return entries.firstOrNull { it.value == text } ?: All
+        }
+    }
+}
+
+/**
+ * 书籍化列表一页的结果。
+ *
+ * [totalCount] 是站点给该题材（含介质）的真实件数，不是本页条数；
+ * 本地只加载了几十件，不能拿 `publications.size` 当分类总数。
+ */
+data class KakuyomuPublicationFeed(
+    val publications: List<KakuyomuPublication>,
+    val page: Int,
+    val totalCount: Int,
+    val hasNextPage: Boolean,
+)
