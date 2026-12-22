@@ -234,7 +234,6 @@
     <string name="kakuyomu_no_more">没有更多了</string>
     <string name="kakuyomu_read_badge">已读</string>
     <string name="kakuyomu_updated_prefix">更新 %1$s</string>
-    <string name="kakuyomu_episode_count">共%1$d话</string>
     <string name="kakuyomu_character_count">%1$d字</string>
     <string name="kakuyomu_favorites_entry_empty">还没收藏作品，作品页点星标即可收藏</string>
     <string name="kakuyomu_favorites_entry_count">已收藏 %1$d 部</string>
