@@ -38,7 +38,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,25 +82,16 @@ fun KakuyomuUserEventsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.kakuyomu_user_event_list_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                        )
-                    }
-                },
-            )
-        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_user_event_list_title),
+                onBack = onBack,
+            )
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 UserEventSearchField(
                     keyword = state.keyword,
@@ -237,105 +227,96 @@ fun KakuyomuUserEventDetailScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = state.title.ifEmpty { stringResource(R.string.kakuyomu_user_event_list_title) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                        )
-                    }
-                },
-            )
-        },
     ) { padding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            when {
-                state.loading -> item { UserEventLoadingRow() }
+            KakuyomuCompactTopBar(
+                title = state.title.ifEmpty { stringResource(R.string.kakuyomu_user_event_list_title) },
+                onBack = onBack,
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when {
+                    state.loading -> item { UserEventLoadingRow() }
 
-                state.error.isNotEmpty() -> item {
-                    UserEventErrorRow(message = state.error, onRetry = viewModel::retry)
-                }
+                    state.error.isNotEmpty() -> item {
+                        UserEventErrorRow(message = state.error, onRetry = viewModel::retry)
+                    }
 
-                state.isEmpty -> item {
-                    UserEventEmptyRow(
-                        title = stringResource(R.string.kakuyomu_user_event_detail_failed),
-                        hint = "",
-                    )
-                }
-
-                else -> {
-                    item {
-                        UserEventHeadCard(
-                            event = state.event,
-                            organizerName = state.detail?.organizerName.orEmpty(),
-                            createdNote = state.detail?.createdNote.orEmpty(),
+                    state.isEmpty -> item {
+                        UserEventEmptyRow(
+                            title = stringResource(R.string.kakuyomu_user_event_detail_failed),
+                            hint = "",
                         )
                     }
-                    val description = state.detail?.description.orEmpty()
-                    if (description.isNotEmpty()) {
+
+                    else -> {
                         item {
-                            UserEventTextSection(
-                                title = stringResource(R.string.kakuyomu_user_event_detail_description),
-                                body = description,
+                            UserEventHeadCard(
+                                event = state.event,
+                                organizerName = state.detail?.organizerName.orEmpty(),
+                                createdNote = state.detail?.createdNote.orEmpty(),
                             )
                         }
-                    }
-                    val howToApply = state.detail?.howToApply.orEmpty()
-                    if (howToApply.isNotEmpty()) {
+                        val description = state.detail?.description.orEmpty()
+                        if (description.isNotEmpty()) {
+                            item {
+                                UserEventTextSection(
+                                    title = stringResource(R.string.kakuyomu_user_event_detail_description),
+                                    body = description,
+                                )
+                            }
+                        }
+                        val howToApply = state.detail?.howToApply.orEmpty()
+                        if (howToApply.isNotEmpty()) {
+                            item {
+                                UserEventTextSection(
+                                    title = stringResource(R.string.kakuyomu_user_event_detail_how_to_apply),
+                                    body = howToApply,
+                                )
+                            }
+                        }
+                        val notices = state.detail?.notices.orEmpty()
+                        if (notices.isNotEmpty()) {
+                            item {
+                                UserEventNoticesSection(
+                                    title = stringResource(R.string.kakuyomu_user_event_detail_notices),
+                                    notices = notices,
+                                )
+                            }
+                        }
                         item {
-                            UserEventTextSection(
-                                title = stringResource(R.string.kakuyomu_user_event_detail_how_to_apply),
-                                body = howToApply,
+                            UserEventSectionTitle(
+                                title = stringResource(R.string.kakuyomu_user_event_detail_works),
+                                trailing = stringResource(
+                                    R.string.kakuyomu_user_event_detail_works_count,
+                                    state.works.size.toString(),
+                                ),
                             )
                         }
-                    }
-                    val notices = state.detail?.notices.orEmpty()
-                    if (notices.isNotEmpty()) {
-                        item {
-                            UserEventNoticesSection(
-                                title = stringResource(R.string.kakuyomu_user_event_detail_notices),
-                                notices = notices,
-                            )
-                        }
-                    }
-                    item {
-                        UserEventSectionTitle(
-                            title = stringResource(R.string.kakuyomu_user_event_detail_works),
-                            trailing = stringResource(
-                                R.string.kakuyomu_user_event_detail_works_count,
-                                state.works.size.toString(),
-                            ),
-                        )
-                    }
-                    if (state.works.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_user_event_detail_empty_works),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        items(items = state.works, key = { it.workId }) { work ->
-                            UserEventWorkCard(
-                                work = work,
-                                onClick = { onOpenWork(work.workId) },
-                            )
+                        if (state.works.isEmpty()) {
+                            item {
+                                Text(
+                                    text = stringResource(R.string.kakuyomu_user_event_detail_empty_works),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            items(items = state.works, key = { it.workId }) { work ->
+                                UserEventWorkCard(
+                                    work = work,
+                                    onClick = { onOpenWork(work.workId) },
+                                )
+                            }
                         }
                     }
                 }

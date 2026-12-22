@@ -51,7 +51,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -115,29 +114,6 @@ fun KakuyomuPublicationsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                title = { Text(stringResource(R.string.kakuyomu_publication_list_title)) },
-                actions = {
-                    IconButton(onClick = { viewModel.setView(if (wall) KakuyomuPublicationView.Compact else KakuyomuPublicationView.Wall) }) {
-                        Icon(
-                            imageVector = if (wall) Icons.Filled.ViewList else Icons.Filled.GridView,
-                            contentDescription = stringResource(
-                                if (wall) R.string.kakuyomu_publication_list_view_compact else R.string.kakuyomu_publication_list_view_wall,
-                            ),
-                        )
-                    }
-                    IconButton(onClick = viewModel::refresh, enabled = !state.refreshing && !state.loading) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null)
-                    }
-                },
-            )
-        },
         floatingActionButton = {
             if (showBackToTop) {
                 FloatingActionButton(
@@ -153,6 +129,37 @@ fun KakuyomuPublicationsScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_publication_list_title),
+                onBack = onBack,
+                actions = {
+                    IconButton(
+                        onClick = {
+                            viewModel.setView(if (wall) KakuyomuPublicationView.Compact else KakuyomuPublicationView.Wall)
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (wall) Icons.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = stringResource(
+                                if (wall) R.string.kakuyomu_publication_list_view_compact else R.string.kakuyomu_publication_list_view_wall,
+                            ),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = viewModel::refresh,
+                        enabled = !state.refreshing && !state.loading,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
             GenreKindBar(
                 genre = state.genre,
                 onGenre = viewModel::setGenre,
