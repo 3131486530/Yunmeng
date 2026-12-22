@@ -43,6 +43,8 @@ data class KakuyomuEpisodeContent(
     val text: String,
     val previous: KakuyomuEpisode? = null,
     val next: KakuyomuEpisode? = null,
+    /** 该话在整本目录里的下标，取不到时为 -1，用来记阅读进度。 */
+    val index: Int = -1,
 )
 
 /** 站点请求失败时抛出的异常，message 直接展示给用户。 */

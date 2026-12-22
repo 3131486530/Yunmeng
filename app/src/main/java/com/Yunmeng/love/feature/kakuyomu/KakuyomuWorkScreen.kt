@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,60 +17,57 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
+import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
+import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 
-/** 目录里的一行：章节标题行，或一话的条目行。 */
-private sealed interface CatalogRow {
-    data class Chapter(val title: String) : CatalogRow
-    data class Episode(val index: Int) : CatalogRow
-}
+private const val INTRO_FOLD_THRESHOLD = 240
+private const val INTRO_FOLDED_LINES = 8
+private const val INTRO_LINE_HEIGHT = 1.7f
 
-/**
- * 作品详情页：作品信息 + 完整章节目录。
- *
- * 布局对齐旧版 kakuyomu_work_page.dart：顶部简介区（口号、元信息、最近更新、
- * 阅读入口、简介折叠、标签），下方按章节分组的目录列表，点任意一话进入正文。
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KakuyomuWorkScreen(
@@ -79,18 +77,39 @@ fun KakuyomuWorkScreen(
     onBack: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: KakuyomuWorkViewModel = viewModel(factory = kakuyomuWorkViewModelFactory(workId)),
 ) {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val viewModel: KakuyomuWorkViewModel = viewModel(
+        factory = kakuyomuWorkViewModelFactory(workId = workId, store = application.container.kakuyomuLocal),
+    )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val title = when (val current = state) {
-        is KakuyomuWorkUiState.Content -> current.detail.title.ifBlank { initialTitle }
-        else -> initialTitle
+    val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val favorite by viewModel.favorite.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val favoritedHint = stringResource(R.string.kakuyomu_favorited_hint)
+    val unfavoritedHint = stringResource(R.string.kakuyomu_unfavorited_hint)
+    val undoLabel = stringResource(R.string.kakuyomu_undo)
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            val result = snackbarHostState.showSnackbar(
+                message = if (event.favorited) favoritedHint else unfavoritedHint,
+                actionLabel = if (event.favorited) null else undoLabel,
+            )
+            if (result == SnackbarResult.ActionPerformed) viewModel.undoFavoriteRemoval()
+        }
     }
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
+                    val title = when (val current = state) {
+                        is KakuyomuWorkUiState.Content -> current.detail.title.ifBlank { initialTitle }
+                        else -> initialTitle
+                    }
                     Text(
                         text = title.ifBlank { stringResource(R.string.kakuyomu_work_title) },
                         maxLines = 1,
@@ -105,57 +124,73 @@ fun KakuyomuWorkScreen(
                         )
                     }
                 },
-            )
-        },
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (val current = state) {
-                is KakuyomuWorkUiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                is KakuyomuWorkUiState.Failure -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CloudOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.outline,
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = stringResource(R.string.kakuyomu_work_failed),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = current.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(onClick = viewModel::load) {
-                            Text(stringResource(R.string.kakuyomu_retry))
+                actions = {
+                    if (state is KakuyomuWorkUiState.Content) {
+                        IconButton(onClick = viewModel::toggleFavorite) {
+                            Icon(
+                                imageVector = if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                contentDescription = stringResource(
+                                    if (favorite) R.string.kakuyomu_unfavorite else R.string.kakuyomu_favorite,
+                                ),
+                                modifier = Modifier.size(22.dp),
+                                tint = if (favorite) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
-                }
+                },
+            )
+        },
+    ) { padding ->
+        when (val current = state) {
+            is KakuyomuWorkUiState.Loading -> LoadingState(modifier = Modifier.padding(padding))
+            is KakuyomuWorkUiState.Failure -> FailureState(
+                message = current.message.ifBlank { stringResource(R.string.kakuyomu_work_failed) },
+                onRetry = viewModel::load,
+                modifier = Modifier.padding(padding),
+            )
+            is KakuyomuWorkUiState.Content -> KakuyomuWorkContent(
+                detail = current.detail,
+                initialRank = initialRank,
+                progress = progress,
+                onOpenEpisode = onOpenEpisode,
+                modifier = Modifier.padding(padding),
+            )
+        }
+    }
+}
 
-                is KakuyomuWorkUiState.Content -> {
-                    KakuyomuWorkContent(
-                        detail = current.detail,
-                        initialRank = initialRank,
-                        onOpenEpisode = onOpenEpisode,
-                    )
-                }
-            }
+@Composable
+private fun LoadingState(modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun FailureState(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(onClick = onRetry) {
+            Text(text = stringResource(R.string.kakuyomu_retry))
         }
     }
 }
@@ -164,113 +199,128 @@ fun KakuyomuWorkScreen(
 private fun KakuyomuWorkContent(
     detail: KakuyomuWorkDetail,
     initialRank: Int,
+    progress: KakuyomuProgress?,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var descending by rememberSaveable { mutableStateOf(false) }
-    var introExpanded by rememberSaveable { mutableStateOf(false) }
-    val rows = remember(detail, descending) { buildCatalog(detail, descending) }
-    val openEpisode: (KakuyomuEpisode) -> Unit = { episode ->
-        onOpenEpisode(detail.id, episode.id, episode.title)
-    }
+    var descending by remember(detail.id) { mutableStateOf(true) }
+    val rows = remember(detail, descending) { buildCatalog(detail = detail, descending = descending) }
+    val readUntil = computeReadUntil(detail = detail, progress = progress)
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
     ) {
-        item {
+        item(key = "header") {
             WorkHeader(
                 detail = detail,
                 initialRank = initialRank,
+                progress = progress,
                 descending = descending,
-                introExpanded = introExpanded,
-                onToggleIntro = { introExpanded = !introExpanded },
                 onToggleOrder = { descending = !descending },
-                onStartReading = { detail.episodes.firstOrNull()?.let(openEpisode) },
+                onOpenEpisode = onOpenEpisode,
             )
         }
-        itemsIndexed(items = rows, key = { index, row -> "${index}-${row}" }) { _, row ->
+        items(items = rows, key = { row -> row.key }) { row ->
             when (row) {
                 is CatalogRow.Chapter -> ChapterHeader(title = row.title)
-                is CatalogRow.Episode -> {
-                    val episode = detail.episodes[row.index]
-                    EpisodeRow(episode = episode, onClick = { openEpisode(episode) })
-                }
+                is CatalogRow.Episode -> EpisodeRow(
+                    episode = row.episode,
+                    read = row.index in 0 until readUntil,
+                    onClick = { onOpenEpisode(detail.id, row.episode.id, row.episode.title) },
+                )
             }
         }
     }
 }
 
-/** 简介区：口号、元信息、最近更新、阅读入口、简介折叠、标签、目录标题。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkHeader(
     detail: KakuyomuWorkDetail,
     initialRank: Int,
+    progress: KakuyomuProgress?,
     descending: Boolean,
-    introExpanded: Boolean,
-    onToggleIntro: () -> Unit,
     onToggleOrder: () -> Unit,
-    onStartReading: () -> Unit,
+    onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val metaStyle = MaterialTheme.typography.bodySmall
-    val metaColor = scheme.onSurfaceVariant
-    val updatedAt = formatKakuyomuDate(detail.updatedAt)
-    val foldable = detail.introduction.length > INTRO_FOLD_THRESHOLD
-    val folded = foldable && !introExpanded
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        if (detail.catchphrase.isNotEmpty()) {
+    var introExpanded by remember(detail.id) { mutableStateOf(false) }
+    val resumeIndex = computeResumeIndex(detail = detail, progress = progress)
+    val total = detail.episodes.size
+    val readUntil = computeReadUntil(detail = detail, progress = progress)
+    val hasProgress = progress != null
+
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        if (detail.catchphrase.isNotBlank()) {
             Text(
                 text = detail.catchphrase,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
         }
-        // 元信息：名次、作者、话数、字数，用「·」连成一行
         val meta = buildList {
             if (initialRank > 0) add(stringResource(R.string.kakuyomu_rank, initialRank))
-            if (detail.authorName.isNotEmpty()) add(detail.authorName)
-            add(stringResource(R.string.kakuyomu_episode_count, detail.episodeCount))
-            add(stringResource(R.string.kakuyomu_char_count, detail.characterCount))
+            if (detail.authorName.isNotBlank()) add(detail.authorName)
+            if (detail.episodeCount > 0) add(stringResource(R.string.kakuyomu_episode_count, detail.episodeCount))
+            if (detail.characterCount > 0) add(stringResource(R.string.kakuyomu_char_count, detail.characterCount))
         }
-        Text(
-            text = meta.joinToString(separator = " · "),
-            style = metaStyle,
-            color = metaColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (updatedAt.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Filled.Schedule,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = scheme.primary,
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.kakuyomu_recent_update, updatedAt),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        if (meta.isNotEmpty()) {
+            Text(
+                text = meta.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+        if (detail.updatedAt.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.kakuyomu_recent_update, formatKakuyomuDate(detail.updatedAt)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (total > 0) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasProgress && resumeIndex > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            val first = detail.episodes.first()
+                            onOpenEpisode(detail.id, first.id, first.title)
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.kakuyomu_start_from_beginning))
+                    }
+                }
+                Button(
+                    onClick = {
+                        val target = detail.episodes[resumeIndex]
+                        onOpenEpisode(detail.id, target.id, target.title)
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (hasProgress) {
+                            stringResource(R.string.kakuyomu_continue_reading, resumeIndex + 1)
+                        } else {
+                            stringResource(R.string.kakuyomu_start_reading)
+                        },
+                    )
+                }
             }
         }
-        if (detail.episodes.isNotEmpty()) {
+        if (detail.introduction.isNotBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
-            FilledTonalButton(onClick = onStartReading) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.kakuyomu_start_reading))
-            }
-        }
-        if (detail.introduction.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
+            val foldable = detail.introduction.length > INTRO_FOLD_THRESHOLD
+            val folded = foldable && !introExpanded
             Text(
                 text = detail.introduction,
                 style = MaterialTheme.typography.bodyMedium,
@@ -279,21 +329,13 @@ private fun WorkHeader(
                 overflow = if (folded) TextOverflow.Ellipsis else TextOverflow.Clip,
             )
             if (foldable) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onToggleIntro) {
-                        Icon(
-                            imageVector = if (introExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            stringResource(
-                                if (introExpanded) R.string.kakuyomu_intro_collapse
-                                else R.string.kakuyomu_intro_expand,
-                            ),
-                        )
-                    }
+                TextButton(onClick = { introExpanded = !introExpanded }) {
+                    Text(
+                        text = stringResource(
+                            if (introExpanded) R.string.kakuyomu_intro_collapse else R.string.kakuyomu_intro_expand,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -304,18 +346,20 @@ private fun WorkHeader(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 detail.tags.forEach { tag ->
-                    Text(
-                        text = tag,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSecondaryContainer,
-                        modifier = Modifier
-                            .background(scheme.secondaryContainer, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.kakuyomu_catalog),
@@ -325,55 +369,59 @@ private fun WorkHeader(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (detail.chapters.size > 1) {
-                    stringResource(
-                        R.string.kakuyomu_catalog_count_multi,
-                        detail.chapters.size,
-                        detail.episodes.size,
-                    )
+                    stringResource(R.string.kakuyomu_catalog_count_multi, detail.chapters.size, total)
                 } else {
-                    stringResource(R.string.kakuyomu_catalog_count_single, detail.episodes.size)
+                    stringResource(R.string.kakuyomu_catalog_count_single, total)
                 },
-                style = metaStyle,
-                color = metaColor,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(modifier = Modifier.weight(1f))
-            if (detail.episodes.size > 1) {
-                TextButton(onClick = onToggleOrder) {
-                    Icon(
-                        imageVector = Icons.Filled.SwapVert,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        stringResource(
-                            if (descending) R.string.kakuyomu_order_desc
-                            else R.string.kakuyomu_order_asc,
-                        ),
-                    )
-                }
+            TextButton(onClick = onToggleOrder) {
+                Text(
+                    text = stringResource(
+                        if (descending) R.string.kakuyomu_order_desc else R.string.kakuyomu_order_asc,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
+        if (hasProgress && total > 1) {
+            LinearProgressIndicator(
+                progress = { readUntil.toFloat() / total.toFloat() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.kakuyomu_read_progress, readUntil, total),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
     }
 }
 
-/** 章节标题行：左侧竖条 + 标题，与旧版一致。 */
 @Composable
 private fun ChapterHeader(title: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp, start = 2.dp),
+        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp, start = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
                 .height(14.dp)
-                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+                .background(MaterialTheme.colorScheme.primary),
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -381,17 +429,28 @@ private fun ChapterHeader(title: String) {
     }
 }
 
-/** 一话：标题与发布时间，点击进入正文。 */
 @Composable
-private fun EpisodeRow(episode: KakuyomuEpisode, onClick: () -> Unit) {
-    val publishedAt = formatKakuyomuDate(episode.publishedAt)
+private fun EpisodeRow(
+    episode: KakuyomuEpisode,
+    read: Boolean,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (read) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = episode.title,
@@ -399,17 +458,17 @@ private fun EpisodeRow(episode: KakuyomuEpisode, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (publishedAt.isNotEmpty()) {
+            if (episode.publishedAt.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = publishedAt,
+                    text = formatKakuyomuDate(episode.publishedAt),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            imageVector = Icons.Filled.ChevronRight,
             contentDescription = null,
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -417,43 +476,57 @@ private fun EpisodeRow(episode: KakuyomuEpisode, onClick: () -> Unit) {
     }
 }
 
+private sealed interface CatalogRow {
+    val key: String
+
+    data class Chapter(val title: String, val chapterIndex: Int) : CatalogRow {
+        override val key: String = "chapter-$chapterIndex"
+    }
+
+    data class Episode(val episode: KakuyomuEpisode, val index: Int) : CatalogRow {
+        override val key: String = "episode-$index-${episode.id}"
+    }
+}
+
 /**
- * 目录条目：把章节标题插到该章第一话前面。
- *
- * 倒序时章节标题出现在该章最后一话之前，两种情况读起来都是「章节标题 + 该章的话」。
+ * 目录行：章节分组按顺序展开，话的下标始终按站点原始顺序算，
+ * 排序只影响展示顺序，不影响已读判断与进度。
  */
 private fun buildCatalog(detail: KakuyomuWorkDetail, descending: Boolean): List<CatalogRow> {
-    val chapterOf = mutableMapOf<Int, String>()
-    var cursor = 0
+    val indexById = mutableMapOf<String, Int>()
+    var running = 0
     detail.chapters.forEach { group ->
-        group.episodes.forEach { _ ->
-            group.title?.let { title -> chapterOf.putIfAbsent(cursor, title) }
-            cursor++
+        group.episodes.forEach { episode ->
+            indexById[episode.id] = running
+            running += 1
         }
     }
-    val indices = if (descending) {
-        detail.episodes.indices.reversed().toList()
-    } else {
-        detail.episodes.indices.toList()
-    }
+    val groups = if (descending) detail.chapters.asReversed() else detail.chapters
     val rows = mutableListOf<CatalogRow>()
-    var lastTitle: String? = null
-    indices.forEach { index ->
-        val title = chapterOf[index]
-        if (title != null && title != lastTitle) {
-            rows += CatalogRow.Chapter(title)
-            lastTitle = title
+    groups.forEachIndexed { position, group ->
+        val episodes = if (descending) group.episodes.asReversed() else group.episodes
+        if (episodes.isEmpty()) return@forEachIndexed
+        val chapterIndex = if (descending) groups.size - 1 - position else position
+        if (!group.title.isNullOrBlank()) rows += CatalogRow.Chapter(title = group.title, chapterIndex = chapterIndex)
+        episodes.forEach { episode ->
+            rows += CatalogRow.Episode(episode = episode, index = indexById[episode.id] ?: -1)
         }
-        rows += CatalogRow.Episode(index)
     }
     return rows
 }
 
-/** 简介折叠阈值：字数超过这个值才出「展开全文」，与旧版一致。 */
-private const val INTRO_FOLD_THRESHOLD = 240
+/** 已读话数：进度下标为 0 表示刚开第一话，夹在 0 与总话数之间。 */
+private fun computeReadUntil(detail: KakuyomuWorkDetail, progress: KakuyomuProgress?): Int {
+    val total = detail.episodes.size
+    val index = progress?.index ?: return 0
+    if (index <= 0) return 0
+    return if (index >= total) total else index
+}
 
-/** 折叠后显示的行数。 */
-private const val INTRO_FOLDED_LINES = 8
-
-/** 简介行高倍数。 */
-private const val INTRO_LINE_HEIGHT = 1.7f
+/** 继续阅读的下标，没有进度时从第一话开始。 */
+private fun computeResumeIndex(detail: KakuyomuWorkDetail, progress: KakuyomuProgress?): Int {
+    val total = detail.episodes.size
+    if (total == 0) return 0
+    val index = progress?.index ?: return 0
+    return index.coerceIn(0, total - 1)
+}

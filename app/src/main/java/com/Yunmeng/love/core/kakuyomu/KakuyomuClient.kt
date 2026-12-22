@@ -160,6 +160,7 @@ object KakuyomuClient {
             text = text,
             previous = if (index > 0) episodes[index - 1] else null,
             next = if (index >= 0) episodes.getOrNull(index + 1) else null,
+            index = index,
         )
     }
 

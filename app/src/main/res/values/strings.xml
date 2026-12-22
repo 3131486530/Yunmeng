@@ -150,4 +150,12 @@
     <string name="kakuyomu_prev_episode">上一话</string>
     <string name="kakuyomu_next_episode">下一话</string>
     <string name="kakuyomu_back">返回</string>
+    <string name="kakuyomu_favorite">收藏</string>
+    <string name="kakuyomu_unfavorite">取消收藏</string>
+    <string name="kakuyomu_favorited_hint">已收藏</string>
+    <string name="kakuyomu_unfavorited_hint">已取消收藏</string>
+    <string name="kakuyomu_undo">撤销</string>
+    <string name="kakuyomu_continue_reading">继续阅读 · 第%1$d话</string>
+    <string name="kakuyomu_start_from_beginning">从头开始</string>
+    <string name="kakuyomu_read_progress">已读 %1$d / 共 %2$d 话</string>
 </resources>

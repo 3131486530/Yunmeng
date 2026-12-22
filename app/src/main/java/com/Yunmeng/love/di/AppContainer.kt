@@ -5,6 +5,7 @@ import com.Yunmeng.love.core.database.YunmengDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
+import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.reader.ReaderPreferences
 
 /**
@@ -24,4 +25,7 @@ class AppContainer(context: Context) {
     val readProgressDao: ReadProgressDao by lazy { database.readProgressDao() }
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
+
+    /** 轻小说的阅读进度与收藏，与站点请求分开管理。 */
+    val kakuyomuLocal: KakuyomuLocalStore by lazy { KakuyomuLocalStore(appContext) }
 }
