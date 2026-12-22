@@ -36,16 +36,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil3.compose.AsyncImage
+import com.Yunmeng.love.core.image.YunmengImageLoader
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 
 /** 封面宽高比，与站点书籍封面一致（约 0.703）。 */
 private const val COVER_ASPECT = 0.703f
 
 /**
- * 书籍封面占位。
+ * 书籍封面。
  *
- * 工程里没有网络图片库（榜单与收藏页同样只用文字），这里按站点封面的比例留一块定高底色，
- * 卡片高度不跟着跳；详情页可以传 [tint] 用站点给的封面底色。
+ * 给了 url 就按站点封面地址加载真图：加载期间露占位底色与书图标，成功后真图盖住；
+ * 失败才叠一层重试图标（retryable 时点一下重新请求）。没 url 时保持占位块，卡片高度不跳。
  */
 @Composable
 fun KakuyomuCoverImage(
@@ -53,23 +64,74 @@ fun KakuyomuCoverImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 6.dp,
     tint: Color? = null,
+    url: String? = null,
+    compact: Boolean = true,
+    retryable: Boolean = false,
     contentDescription: String? = null,
 ) {
+    val context = LocalContext.current
+    val imageLoader = remember(context) { YunmengImageLoader.get(context) }
+    val requestUrl = remember(url, compact) { coverRequestUrl(url = url, compact = compact) }
+    var attempt by remember(requestUrl) { mutableIntStateOf(0) }
+    var failed by remember(requestUrl) { mutableStateOf(false) }
+    val canRetry = retryable && requestUrl != null
     Box(
         modifier = modifier
             .width(width)
             .aspectRatio(COVER_ASPECT)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(tint ?: MaterialTheme.colorScheme.surfaceContainerHighest),
+            .background(tint ?: MaterialTheme.colorScheme.surfaceContainerHighest)
+            .then(
+                if (canRetry && failed) {
+                    Modifier.clickable {
+                        attempt += 1
+                        failed = false
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.Filled.MenuBook,
-            contentDescription = contentDescription,
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
             modifier = Modifier.fillMaxSize(0.42f),
         )
+        if (requestUrl != null) {
+            key(attempt) {
+                AsyncImage(
+                    model = requestUrl,
+                    imageLoader = imageLoader,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { failed = false },
+                    onError = { failed = true },
+                )
+            }
+        }
+        if (canRetry && failed) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = stringResource(R.string.kakuyomu_cover_retry),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
+}
+
+/**
+ * 小尺寸封面（列表、相关书籍）只值一张小图，kdkw 的 cover_1000 换成 cover_500，省一多半流量；
+ * 详情页主封面按原地址取大图。地址不像 http(s) 的一律当没有封面。
+ */
+private fun coverRequestUrl(url: String?, compact: Boolean): String? {
+    val trimmed = url?.trim().orEmpty()
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
+    if (!compact) return trimmed
+    return trimmed.replace("cover_1000", "cover_500")
 }
 
 /** 介质角标（小说 / 漫画 / 影像 / 书籍）。 */
@@ -152,7 +214,7 @@ private fun KakuyomuPublicationCard(
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        KakuyomuCoverImage(width = 52.dp)
+        KakuyomuCoverImage(width = 52.dp, url = publication.coverUrl)
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

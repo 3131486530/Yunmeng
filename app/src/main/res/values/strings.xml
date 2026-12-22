@@ -224,4 +224,5 @@
     <string name="kakuyomu_publication_source_read">阅读原作</string>
     <string name="kakuyomu_publication_source_episodes">共 %1$d 话</string>
     <string name="kakuyomu_publication_related">相关书籍</string>
+    <string name="kakuyomu_cover_retry">封面加载失败，点按重试</string>
 </resources>
