@@ -231,6 +231,7 @@ private fun ChapterCard(
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val untitledLabel = stringResource(R.string.novel_untitled)
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier

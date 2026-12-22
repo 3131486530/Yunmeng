@@ -57,7 +57,6 @@ fun WorkspaceScreen(
 
     val totalChapters = remember(novels) { novels.sumOf { it.chapterCount } }
     val totalWords = remember(novels) { novels.sumOf { it.wordCount } }
-    val untitledLabel = stringResource(R.string.novel_untitled)
 
     Scaffold(
         modifier = modifier,
@@ -140,6 +139,7 @@ private fun NovelEntry(
     novel: NovelEntity,
     onClick: () -> Unit,
 ) {
+    val untitledLabel = stringResource(R.string.novel_untitled)
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
