@@ -120,7 +120,7 @@ fun YunmengApp() {
                     initialTitle = "",
                     initialRank = rank,
                     onBack = { navController.popBackStack() },
-                    onOpenEpisode = { id, episodeId ->
+                    onOpenEpisode = { id, episodeId, _ ->
                         navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episodeId))
                     },
                 )
@@ -139,7 +139,7 @@ fun YunmengApp() {
                     episodeId = episodeId,
                     initialTitle = "",
                     onBack = { navController.popBackStack() },
-                    onOpenEpisode = { id, episode -> navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) },
+                    onOpenEpisode = { id, episode, _ -> navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) },
                 )
             }
             composable(Routes.STATS) {

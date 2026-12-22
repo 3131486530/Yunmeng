@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -83,7 +83,7 @@ fun KakuyomuWorkScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val title = when (val current = state) {
-        is KakuyomuWorkUiState.Success -> current.detail.title.ifBlank { initialTitle }
+        is KakuyomuWorkUiState.Content -> current.detail.title.ifBlank { initialTitle }
         else -> initialTitle
     }
     Scaffold(
@@ -148,7 +148,7 @@ fun KakuyomuWorkScreen(
                     }
                 }
 
-                is KakuyomuWorkUiState.Success -> {
+                is KakuyomuWorkUiState.Content -> {
                     KakuyomuWorkContent(
                         detail = current.detail,
                         initialRank = initialRank,
@@ -261,7 +261,7 @@ private fun WorkHeader(
             Spacer(modifier = Modifier.height(12.dp))
             FilledTonalButton(onClick = onStartReading) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.PlayArrow,
+                    imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                 )
