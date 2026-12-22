@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.Yunmeng.love"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.Yunmeng.love"
