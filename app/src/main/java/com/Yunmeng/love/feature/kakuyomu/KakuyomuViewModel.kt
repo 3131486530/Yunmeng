@@ -239,7 +239,13 @@ class KakuyomuViewModel(private val store: KakuyomuLocalStore) : ViewModel() {
             hideRead = snapshot.hideRead,
             history = snapshot.history,
         )
-        viewModelScope.launch { runCatching { store.saveSearchPrefs(prefs) } }
+        viewModelScope.launch {
+            try {
+                store.saveSearchPrefs(prefs)
+            } catch (_: Exception) {
+                // 偏好写入失败不影响当前浏览
+            }
+        }
     }
 
     private fun remember(keyword: String, history: List<String>): List<String> =
