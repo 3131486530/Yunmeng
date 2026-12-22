@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_background_light">#FFFBF9F7</color>
+    <color name="brand_background_dark">#FF12100F</color>
+    <color name="brand_primary">#FF5B6BD6</color>
+    <color name="brand_moon">#FFF2C94C</color>
+    <color name="brand_cloud">#FFE9EDF7</color>
+    <color name="ic_launcher_background">#FF1E2138</color>
+</resources>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 月亮：外圆挖去偏移内圆，形成月牙 -->
+    <path
+        android:fillColor="#F2C94C"
+        android:fillType="evenOdd"
+        android:pathData="M60,32a16,16 0 1,0 0,32a16,16 0 1,0 0,-32zM53,36a13,13 0 1,0 0,26a13,13 0 1,0 0,-26z" />
+
+    <!-- 星：像素风格四角星 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M76,40h3v3h3v3h-3v3h-3v-3h-3v-3h3z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.75"
+        android:pathData="M36,36h2v2h2v2h-2v2h-2v-2h-2v-2h2z" />
+
+    <!-- 云：三段圆弧构成的堆叠云朵 -->
+    <path
+        android:fillColor="#E9EDF7"
+        android:pathData="M32,74h40a9,9 0 0,0 1,-18a14,14 0 0,0 -26,-4a9,9 0 0,0 -15,22z" />
+    <path
+        android:fillColor="#C9D3EC"
+        android:fillAlpha="0.55"
+        android:pathData="M34,74h36v3h-36z" />
+</vector>
