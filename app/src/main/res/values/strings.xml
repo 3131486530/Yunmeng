@@ -25,13 +25,33 @@
     <string name="dialog_new_novel_author_hint">作者（可选）</string>
     <string name="action_confirm">确定</string>
     <string name="action_cancel">取消</string>
+    <string name="action_delete">删除</string>
+    <string name="action_back">返回</string>
 
     <string name="workspace_title">工作区</string>
     <string name="workspace_stat_novels">作品</string>
     <string name="workspace_stat_chapters">章节</string>
+    <string name="workspace_stat_words">总字数</string>
     <string name="workspace_entry_bookshelf">前往书架</string>
     <string name="workspace_entry_reader">进入阅读</string>
+    <string name="workspace_entry_write">去写作</string>
+    <string name="workspace_empty_desc">书架里还没有作品，先到书架新建一部，再回来写作。</string>
     <string name="workspace_placeholder">大纲、角色卡、伏笔追踪等写作工具将在后续版本接入，当前版本先打通书架与章节的基础链路。</string>
+
+    <string name="writer_new_chapter">新建章节</string>
+    <string name="writer_chapter_title_hint">章节名</string>
+    <string name="writer_empty_title">还没有章节</string>
+    <string name="writer_empty_desc">点击右下角按钮新建第一章。</string>
+    <string name="writer_chapter_meta">%1$d 字 · %2$s</string>
+    <string name="writer_delete_chapter">删除章节</string>
+    <string name="writer_delete_chapter_message">将删除「%1$s」，删除后无法恢复。</string>
+
+    <string name="editor_title">正文</string>
+    <string name="editor_placeholder">开始写作…</string>
+    <string name="editor_word_count">%1$d 字</string>
+    <string name="editor_status_pending">未保存</string>
+    <string name="editor_status_saving">保存中…</string>
+    <string name="editor_status_saved">已保存</string>
 
     <string name="reader_title">阅读</string>
     <string name="reader_pick_novel">选择要阅读的作品</string>

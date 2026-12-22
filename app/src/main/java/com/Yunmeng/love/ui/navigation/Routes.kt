@@ -16,6 +16,12 @@ object Routes {
 
     const val READER_ROUTE = "reader/{novelId}"
     fun reader(novelId: Long) = "reader/$novelId"
+
+    const val WRITER_ROUTE = "writer/{novelId}"
+    fun writer(novelId: Long) = "writer/$novelId"
+
+    const val EDITOR_ROUTE = "editor/{novelId}/{chapterId}"
+    fun editor(novelId: Long, chapterId: Long) = "editor/$novelId/$chapterId"
 }
 
 enum class TopLevelDestination(

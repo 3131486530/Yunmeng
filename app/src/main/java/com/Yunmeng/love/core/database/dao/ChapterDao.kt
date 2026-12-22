@@ -31,4 +31,13 @@ interface ChapterDao {
 
     @Query("SELECT COUNT(*) FROM chapters WHERE novel_id = :novelId")
     suspend fun countOf(novelId: Long): Int
+
+    @Query("SELECT COALESCE(SUM(word_count), 0) FROM chapters WHERE novel_id = :novelId")
+    suspend fun totalWordCount(novelId: Long): Int
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM chapters WHERE novel_id = :novelId")
+    suspend fun maxPosition(novelId: Long): Int
+
+    @Query("UPDATE chapters SET position = position - 1 WHERE novel_id = :novelId AND position > :position")
+    suspend fun shiftPositionsAfter(novelId: Long, position: Int)
 }

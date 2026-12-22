@@ -18,10 +18,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
+import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
 import com.Yunmeng.love.feature.settings.SettingsScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
+import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
 
@@ -30,31 +32,33 @@ fun YunmengApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val currentBaseRoute = currentRoute?.substringBefore('/')
+    val showBottomBar = TopLevelDestination.entries.any { it.route == currentBaseRoute }
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                TopLevelDestination.entries.forEach { destination ->
-                    val selected = currentRoute?.substringBefore('/') == destination.route
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            if (showBottomBar) {
+                NavigationBar {
+                    TopLevelDestination.entries.forEach { destination ->
+                        NavigationBarItem(
+                            selected = currentBaseRoute == destination.route,
+                            onClick = {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { Text(text = stringResource(destination.labelResId)) },
-                    )
+                            },
+                            icon = {
+                                Icon(imageVector = destination.icon, contentDescription = null)
+                            },
+                            label = {
+                                Text(text = stringResource(destination.labelResId))
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -65,28 +69,13 @@ fun YunmengApp() {
             modifier = Modifier.padding(innerPadding),
         ) {
             composable(Routes.BOOKSHELF) {
-                BookshelfScreen(
-                    onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) },
-                )
+                BookshelfScreen(onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) })
             }
             composable(Routes.WORKSPACE) {
-                WorkspaceScreen(
-                    onGoBookshelf = {
-                        navController.navigate(Routes.BOOKSHELF) {
-                            launchSingleTop = true
-                        }
-                    },
-                    onGoReader = {
-                        navController.navigate(Routes.READER) {
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                WorkspaceScreen(onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) })
             }
             composable(Routes.READER) {
-                ReaderScreen(
-                    onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) },
-                )
+                ReaderScreen(onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) })
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen()
@@ -95,9 +84,38 @@ fun YunmengApp() {
                 route = Routes.READER_ROUTE,
                 arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
             ) { entry ->
-                val novelId = entry.arguments?.getLong("novelId") ?: 0L
                 ReadingScreen(
-                    novelId = novelId,
+                    novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = Routes.WRITER_ROUTE,
+                arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
+            ) { entry ->
+                WriterScreen(
+                    novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                    onBack = { navController.popBackStack() },
+                    onOpenChapter = { chapterId ->
+                        navController.navigate(
+                            Routes.editor(
+                                novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                                chapterId = chapterId,
+                            ),
+                        )
+                    },
+                )
+            }
+            composable(
+                route = Routes.EDITOR_ROUTE,
+                arguments = listOf(
+                    navArgument("novelId") { type = NavType.LongType },
+                    navArgument("chapterId") { type = NavType.LongType },
+                ),
+            ) { entry ->
+                EditorScreen(
+                    novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                    chapterId = entry.arguments?.getLong("chapterId") ?: 0L,
                     onBack = { navController.popBackStack() },
                 )
             }
