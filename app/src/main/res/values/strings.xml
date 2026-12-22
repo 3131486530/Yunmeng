@@ -1,4 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">云云梦梦</string>
+
+    <string name="nav_bookshelf">书架</string>
+    <string name="nav_workspace">工作区</string>
+    <string name="nav_reader">阅读</string>
+    <string name="nav_settings">设置</string>
+
+    <string name="bookshelf_title">书架</string>
+    <string name="bookshelf_new_novel">新建作品</string>
+    <string name="bookshelf_empty_title">书架还空着</string>
+    <string name="bookshelf_empty_desc">新建一部作品，从这里开始写你的故事。</string>
+    <string name="bookshelf_pin">置顶</string>
+    <string name="bookshelf_unpin">取消置顶</string>
+    <string name="bookshelf_delete">删除作品</string>
+
+    <string name="novel_untitled">未命名作品</string>
+    <string name="novel_unknown_author">佚名</string>
+    <string name="novel_meta">共 %1$d 章 · %2$d 字</string>
+    <string name="novel_updated_at">更新于 %1$s</string>
+
+    <string name="dialog_new_novel_title">新建作品</string>
+    <string name="dialog_new_novel_hint">作品名</string>
+    <string name="dialog_new_novel_author_hint">作者（可选）</string>
+    <string name="action_confirm">确定</string>
+    <string name="action_cancel">取消</string>
+
+    <string name="workspace_title">工作区</string>
+    <string name="workspace_stat_novels">作品</string>
+    <string name="workspace_stat_chapters">章节</string>
+    <string name="workspace_entry_bookshelf">前往书架</string>
+    <string name="workspace_entry_reader">进入阅读</string>
+    <string name="workspace_placeholder">大纲、角色卡、伏笔追踪等写作工具将在后续版本接入，当前版本先打通书架与章节的基础链路。</string>
+
+    <string name="reader_title">阅读</string>
+    <string name="reader_pick_novel">选择要阅读的作品</string>
+    <string name="reader_chapters">章节</string>
+    <string name="reader_add_chapter">新增章节</string>
+    <string name="reader_chapter_empty">这部作品还没有章节，先新增一章。</string>
+    <string name="reader_content_placeholder">正文编辑与阅读排版将在后续版本接入。</string>
+    <string name="reader_pick_chapter">从左侧选择一个章节开始阅读。</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_version">版本</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="settings_update_pending">更新检测会在接入发布渠道后启用。</string>
+    <string name="settings_brand">云云梦梦 · 安卓原生版</string>
 </resources>
