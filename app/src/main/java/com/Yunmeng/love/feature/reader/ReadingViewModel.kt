@@ -4,17 +4,26 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
+import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.database.entity.ReadProgressEntity
+import com.Yunmeng.love.core.reader.ReaderPreferences
+import com.Yunmeng.love.core.reader.ReaderStyle
+import com.Yunmeng.love.core.reader.ReaderTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class ReadingViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
+    private val progressDao: ReadProgressDao,
+    private val preferences: ReaderPreferences,
     private val novelId: Long,
 ) : ViewModel() {
 
@@ -32,38 +41,124 @@ class ReadingViewModel(
             initialValue = emptyList(),
         )
 
-    private val _selectedChapterId = MutableStateFlow<Long?>(null)
+    val style: StateFlow<ReaderStyle> = preferences.style
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = ReaderStyle(),
+        )
 
-    val selectedChapterId: StateFlow<Long?> = _selectedChapterId
+    private val _currentChapterId = MutableStateFlow<Long?>(null)
 
-    fun selectChapter(chapterId: Long?) {
-        _selectedChapterId.value = chapterId
+    val currentChapterId: StateFlow<Long?> = _currentChapterId.asStateFlow()
+
+    private val _restoreParagraphIndex = MutableStateFlow(0)
+
+    /** 打开章节时要落到的段落位置，恢复进度后由界面消费。 */
+    val restoreParagraphIndex: StateFlow<Int> = _restoreParagraphIndex.asStateFlow()
+
+    val currentChapter: StateFlow<ChapterEntity?> =
+        combine(chapters, _currentChapterId) { list, id ->
+            list.firstOrNull { it.id == id } ?: list.firstOrNull()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = null,
+        )
+
+    private var lastSavedParagraphIndex: Int = -1
+
+    init {
+        viewModelScope.launch { restoreProgress() }
     }
 
-    fun addChapter(title: String) {
-        val trimmed = title.trim()
-        if (trimmed.isEmpty()) return
-        val now = System.currentTimeMillis()
-        viewModelScope.launch {
-            val nextPosition = chapterDao.countOf(novelId)
-            chapterDao.upsert(
-                ChapterEntity(
-                    novelId = novelId,
-                    title = trimmed,
-                    content = "",
-                    position = nextPosition,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
-            novelDao.findById(novelId)?.let { current ->
-                novelDao.update(
-                    current.copy(
-                        chapterCount = chapterDao.countOf(novelId),
-                        updatedAt = now,
-                    ),
-                )
-            }
+    private suspend fun restoreProgress() {
+        val saved = progressDao.find(novelId)
+        val savedChapter = saved?.chapterId?.let { chapterDao.findById(it) }
+        val target = savedChapter ?: chapterDao.firstChapterOf(novelId)
+        if (target == null) {
+            _currentChapterId.value = null
+            _restoreParagraphIndex.value = 0
+            return
         }
+        val paragraphIndex =
+            if (savedChapter != null && saved != null) saved.paragraphIndex.coerceAtLeast(0) else 0
+        lastSavedParagraphIndex = paragraphIndex
+        _restoreParagraphIndex.value = paragraphIndex
+        _currentChapterId.value = target.id
+    }
+
+    fun openChapter(chapterId: Long) {
+        if (_currentChapterId.value == chapterId) return
+        _currentChapterId.value = chapterId
+        _restoreParagraphIndex.value = 0
+        lastSavedParagraphIndex = -1
+    }
+
+    fun openChapterAt(chapterId: Long, paragraphIndex: Int) {
+        _currentChapterId.value = chapterId
+        _restoreParagraphIndex.value = paragraphIndex.coerceAtLeast(0)
+        lastSavedParagraphIndex = -1
+    }
+
+    fun previousChapter() {
+        stepChapter(offset = -1)
+    }
+
+    fun nextChapter() {
+        stepChapter(offset = 1)
+    }
+
+    private fun stepChapter(offset: Int) {
+        val list = chapters.value
+        if (list.isEmpty()) return
+        val currentIndex = list.indexOfFirst { it.id == (_currentChapterId.value ?: return) }
+        val targetIndex = if (currentIndex < 0) 0 else currentIndex + offset
+        if (targetIndex !in list.indices) return
+        _currentChapterId.value = list[targetIndex].id
+        _restoreParagraphIndex.value = 0
+        lastSavedParagraphIndex = -1
+    }
+
+    fun saveProgress(paragraphIndex: Int) {
+        val chapterId = currentChapter.value?.id ?: return
+        val safeIndex = paragraphIndex.coerceAtLeast(0)
+        if (safeIndex == lastSavedParagraphIndex) return
+        lastSavedParagraphIndex = safeIndex
+        viewModelScope.launch { persistProgress(chapterId, safeIndex) }
+    }
+
+    /** 退出阅读页前强制落一次进度，避免防抖窗口内丢失位置。 */
+    fun saveProgressNow(paragraphIndex: Int) {
+        val chapterId = currentChapter.value?.id ?: return
+        lastSavedParagraphIndex = paragraphIndex.coerceAtLeast(0)
+        viewModelScope.launch { persistProgress(chapterId, lastSavedParagraphIndex) }
+    }
+
+    private suspend fun persistProgress(chapterId: Long, paragraphIndex: Int) {
+        progressDao.upsert(
+            ReadProgressEntity(
+                novelId = novelId,
+                chapterId = chapterId,
+                paragraphIndex = paragraphIndex,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun stepFontSize(delta: Int) {
+        viewModelScope.launch { preferences.stepFontSize(delta) }
+    }
+
+    fun stepLineHeight(delta: Float) {
+        viewModelScope.launch { preferences.stepLineHeight(delta) }
+    }
+
+    fun setSerifEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setSerifEnabled(enabled) }
+    }
+
+    fun setTheme(theme: ReaderTheme) {
+        viewModelScope.launch { preferences.setTheme(theme) }
     }
 }

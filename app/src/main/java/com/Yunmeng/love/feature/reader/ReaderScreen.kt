@@ -1,5 +1,8 @@
 package com.Yunmeng.love.feature.reader
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,39 +11,48 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -49,7 +61,12 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.reader.ReaderStyle
+import com.Yunmeng.love.core.reader.ReaderTheme
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,35 +84,26 @@ fun ReaderScreen(
 
     Scaffold(
         modifier = modifier,
-        topBar = {
-            TopAppBar(title = { Text(text = stringResource(R.string.reader_title)) })
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
-        ) {
-            if (novels.isEmpty()) {
-                ReaderEmpty(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.reader_pick_novel),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(items = novels, key = { it.id }) { novel ->
-                        PickNovelCard(novel = novel, onClick = { onOpenNovel(novel.id) })
-                    }
+        topBar = { TopAppBar(title = { Text(text = stringResource(R.string.reader_title)) }) },
+    ) { padding ->
+        if (novels.isEmpty()) {
+            ReaderEmpty(modifier = Modifier.padding(padding))
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Text(
+                        text = stringResource(R.string.reader_pick_novel),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                items(novels, key = { it.id }) { novel ->
+                    PickNovelCard(novel = novel, onClick = { onOpenNovel(novel.id) })
                 }
             }
         }
@@ -105,57 +113,50 @@ fun ReaderScreen(
 @Composable
 private fun ReaderEmpty(modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = Icons.Filled.MenuBook,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.bookshelf_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.bookshelf_empty_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(text = stringResource(R.string.bookshelf_empty_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(text = stringResource(R.string.bookshelf_empty_desc), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
 private fun PickNovelCard(novel: NovelEntity, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(
+    val untitled = stringResource(R.string.novel_untitled)
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .clickable(onClick = onClick)
                 .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = novel.title.ifBlank { stringResource(R.string.novel_untitled) },
+                text = novel.title.ifBlank { untitled },
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
             Text(
                 text = stringResource(R.string.novel_meta, novel.chapterCount, novel.wordCount),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
+}
+
+private data class ReaderPalette(
+    val background: Color,
+    val content: Color,
+    val secondary: Color,
+)
+
+private fun paletteOf(theme: ReaderTheme): ReaderPalette = when (theme) {
+    ReaderTheme.Paper -> ReaderPalette(Color(0xFFFDFBF6), Color(0xFF23211D), Color(0xFF8A8478))
+    ReaderTheme.Sepia -> ReaderPalette(Color(0xFFF3E9D2), Color(0xFF3A3125), Color(0xFF8B7F66))
+    ReaderTheme.Night -> ReaderPalette(Color(0xFF14161A), Color(0xFFC9CDD4), Color(0xFF7A808B))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,6 +173,8 @@ fun ReadingScreen(
                 ReadingViewModel(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
+                    progressDao = application.container.readProgressDao,
+                    preferences = application.container.readerPreferences,
                     novelId = novelId,
                 )
             }
@@ -179,170 +182,307 @@ fun ReadingScreen(
     )
     val novel by viewModel.novel.collectAsStateWithLifecycle()
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
-    val selectedChapterId by viewModel.selectedChapterId.collectAsStateWithLifecycle()
-    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    val currentChapter by viewModel.currentChapter.collectAsStateWithLifecycle()
+    val style by viewModel.style.collectAsStateWithLifecycle()
+    val restoreIndex by viewModel.restoreParagraphIndex.collectAsStateWithLifecycle()
 
-    val selectedChapter = remember(chapters, selectedChapterId) {
-        chapters.firstOrNull { it.id == selectedChapterId }
+    var showToc by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val paragraphs = remember(currentChapter?.id, currentChapter?.content) {
+        val raw = currentChapter?.content.orEmpty()
+        if (raw.isBlank()) emptyList() else raw.split("\n")
+    }
+    val palette = remember(style.theme) { paletteOf(style.theme) }
+    val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
+        TextStyle(
+            fontSize = style.fontSizeSp.sp,
+            lineHeight = (style.fontSizeSp * style.lineHeightMultiplier).sp,
+            fontFamily = if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
+        )
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val currentIndex = chapters.indexOfFirst { it.id == currentChapter?.id }
+    val canGoPrevious = currentIndex > 0
+    val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
+
+    fun leaveReader() {
+        viewModel.saveProgressNow(listState.firstVisibleItemIndex)
+        onBack()
+    }
+
+    BackHandler { leaveReader() }
+
+    LaunchedEffect(currentChapter?.id, restoreIndex, paragraphs.size) {
+        if (paragraphs.isNotEmpty()) {
+            listState.scrollToItem(restoreIndex.coerceIn(0, paragraphs.lastIndex))
+        }
+    }
+
+    LaunchedEffect(currentChapter?.id) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collectLatest { index ->
+                delay(700L)
+                viewModel.saveProgress(index)
+            }
     }
 
     Scaffold(
         modifier = modifier,
+        containerColor = palette.background,
         topBar = {
             TopAppBar(
                 title = {
+                    val novelTitle = novel?.title.orEmpty()
+                    val chapterTitle = currentChapter?.title.orEmpty()
+                    val untitled = stringResource(R.string.novel_untitled)
                     val title = when {
-                        selectedChapter != null -> selectedChapter?.title.orEmpty()
-                        novel != null -> novel?.title.orEmpty()
-                        else -> stringResource(R.string.reader_title)
+                        chapterTitle.isNotBlank() -> chapterTitle
+                        novelTitle.isNotBlank() -> novelTitle
+                        else -> untitled
                     }
-                    Text(text = title.ifBlank { stringResource(R.string.novel_untitled) })
+                    Text(text = title)
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (selectedChapter != null) {
-                                viewModel.selectChapter(null)
-                            } else {
-                                onBack()
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                        )
+                    IconButton(onClick = { leaveReader() }) {
+                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
+                actions = {
+                    IconButton(onClick = { showToc = true }) {
+                        Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
+                    }
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(imageVector = Icons.Filled.Settings, contentDescription = stringResource(R.string.reader_settings))
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = palette.background,
+                    titleContentColor = palette.content,
+                    navigationIconContentColor = palette.content,
+                    actionIconContentColor = palette.content,
+                ),
             )
         },
-        floatingActionButton = {
-            if (selectedChapter == null) {
-                FloatingActionButton(onClick = { showAddDialog = true }) {
-                    Icon(imageVector = Icons.Filled.Add, contentDescription = null)
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.background)
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            if (paragraphs.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.reader_chapter_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.secondary,
+                    )
+                }
+            } else {
+                itemsIndexed(paragraphs) { _, paragraph ->
+                    if (paragraph.isBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                    } else {
+                        Column {
+                            Text(text = paragraph, style = bodyStyle, color = palette.content)
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+                    }
                 }
             }
-        },
-    ) { innerPadding ->
-        val contentModifier = Modifier
-            .padding(innerPadding)
-            .fillMaxSize()
-
-        if (selectedChapter != null) {
-            ChapterContent(
-                chapter = selectedChapter!!,
-                modifier = contentModifier,
-            )
-        } else if (chapters.isEmpty()) {
-            Column(
-                modifier = contentModifier.padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(R.string.reader_chapter_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            item {
+                Column(modifier = Modifier.padding(top = 24.dp)) {
+                    HorizontalDivider(color = palette.secondary.copy(alpha = 0.3f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(onClick = { viewModel.previousChapter() }, enabled = canGoPrevious) {
+                            Text(text = stringResource(R.string.reader_prev_chapter))
+                        }
+                        if (chapters.isNotEmpty() && currentIndex >= 0) {
+                            Text(
+                                text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.secondary,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
+                        TextButton(onClick = { viewModel.nextChapter() }, enabled = canGoNext) {
+                            Text(text = stringResource(R.string.reader_next_chapter))
+                        }
+                    }
+                }
             }
-        } else {
+        }
+    }
+
+    if (showToc) {
+        ModalBottomSheet(onDismissRequest = { showToc = false }) {
+            Text(
+                text = stringResource(R.string.reader_toc),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
             LazyColumn(
-                modifier = contentModifier,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                items(items = chapters, key = { it.id }) { chapter ->
-                    ChapterRow(
+                itemsIndexed(chapters) { index, chapter ->
+                    TocRow(
                         chapter = chapter,
-                        onClick = { viewModel.selectChapter(chapter.id) },
+                        index = index,
+                        selected = chapter.id == currentChapter?.id,
+                        onClick = {
+                            showToc = false
+                            viewModel.openChapter(chapter.id)
+                            scope.launch { listState.scrollToItem(0) }
+                        },
                     )
                 }
             }
         }
     }
 
-    if (showAddDialog) {
-        var chapterTitle by rememberSaveable { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            title = { Text(text = stringResource(R.string.reader_add_chapter)) },
-            text = {
-                OutlinedTextField(
-                    value = chapterTitle,
-                    onValueChange = { chapterTitle = it },
-                    singleLine = true,
-                    label = { Text(text = stringResource(R.string.reader_chapters)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.addChapter(chapterTitle)
-                        showAddDialog = false
-                    },
-                    enabled = chapterTitle.isNotBlank(),
-                ) {
-                    Text(text = stringResource(R.string.action_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) {
-                    Text(text = stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ChapterRow(chapter: ChapterEntity, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = (chapter.position + 1).toString(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 12.dp),
-            )
-            Text(
-                text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+    if (showSettings) {
+        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
+            ReaderSettingsPanel(
+                style = style,
+                onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
+                onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
+                onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
+                onThemeChange = { theme -> viewModel.setTheme(theme) },
             )
         }
     }
 }
 
 @Composable
-private fun ChapterContent(chapter: ChapterEntity, modifier: Modifier = Modifier) {
+private fun TocRow(
+    chapter: ChapterEntity,
+    index: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val untitled = stringResource(R.string.novel_untitled)
     Column(
-        modifier = modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Text(
-            text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = chapter.content.ifBlank { stringResource(R.string.reader_content_placeholder) },
+            text = stringResource(R.string.reader_toc_entry, index + 1, chapter.title.ifBlank { untitled }),
             style = MaterialTheme.typography.bodyLarge,
-            color = if (chapter.content.isBlank()) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
+        Text(
+            text = stringResource(R.string.editor_word_count, chapter.wordCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ReaderSettingsPanel(
+    style: ReaderStyle,
+    onFontSizeChange: (Int) -> Unit,
+    onLineHeightChange: (Float) -> Unit,
+    onSerifChange: (Boolean) -> Unit,
+    onThemeChange: (ReaderTheme) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(text = stringResource(R.string.reader_settings), style = MaterialTheme.typography.titleMedium)
+
+        StepperRow(
+            label = stringResource(R.string.reader_font_size),
+            value = stringResource(R.string.reader_font_size_value, style.fontSizeSp),
+            onDecrease = { onFontSizeChange(-1) },
+            onIncrease = { onFontSizeChange(1) },
+        )
+
+        StepperRow(
+            label = stringResource(R.string.reader_line_height),
+            value = stringResource(R.string.reader_line_height_value, style.lineHeightMultiplier),
+            onDecrease = { onLineHeightChange(-ReaderStyle.LINE_HEIGHT_STEP) },
+            onIncrease = { onLineHeightChange(ReaderStyle.LINE_HEIGHT_STEP) },
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !style.serifEnabled,
+                    onClick = { onSerifChange(false) },
+                    label = { Text(text = stringResource(R.string.reader_font_sans)) },
+                )
+                FilterChip(
+                    selected = style.serifEnabled,
+                    onClick = { onSerifChange(true) },
+                    label = { Text(text = stringResource(R.string.reader_font_serif)) },
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(R.string.reader_theme), style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = style.theme == ReaderTheme.Paper,
+                    onClick = { onThemeChange(ReaderTheme.Paper) },
+                    label = { Text(text = stringResource(R.string.reader_theme_paper)) },
+                )
+                FilterChip(
+                    selected = style.theme == ReaderTheme.Sepia,
+                    onClick = { onThemeChange(ReaderTheme.Sepia) },
+                    label = { Text(text = stringResource(R.string.reader_theme_sepia)) },
+                )
+                FilterChip(
+                    selected = style.theme == ReaderTheme.Night,
+                    onClick = { onThemeChange(ReaderTheme.Night) },
+                    label = { Text(text = stringResource(R.string.reader_theme_night)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepperRow(
+    label: String,
+    value: String,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = onDecrease) { Text(text = "-") }
+            Text(text = value, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onIncrease) { Text(text = "+") }
+        }
     }
 }
