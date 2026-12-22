@@ -428,7 +428,9 @@ private fun WorkHeader(
             Spacer(modifier = Modifier.height(14.dp))
             KakuyomuPublicationSection(
                 publications = publications,
-                onOpenPublication = onOpenPublication,
+                onOpenPublication = { publication ->
+                    onOpenPublication(publication.slug, publication.title)
+                },
             )
         }
         Spacer(modifier = Modifier.height(14.dp))
