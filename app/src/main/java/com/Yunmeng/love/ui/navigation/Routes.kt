@@ -44,6 +44,8 @@ object Routes {
     fun kakuyomuWork(workId: String, rank: Int) = "kakuyomu_work/$workId/$rank"
 
     const val KAKUYOMU_EPISODE_ROUTE = "kakuyomu_episode/{workId}/{episodeId}"
+
+    const val KAKUYOMU_FAVORITES = "kakuyomu_favorites"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 }
 

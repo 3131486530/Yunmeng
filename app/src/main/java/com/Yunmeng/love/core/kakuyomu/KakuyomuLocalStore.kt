@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,6 +33,7 @@ data class KakuyomuFavorite(
 private val Context.kakuyomuDataStore by preferencesDataStore(name = "kakuyomu_local")
 
 private const val FAVORITES_KEY = "favorites"
+private const val SORT_KEY = "favorites.sort"
 private const val PROGRESS_PREFIX = "progress."
 private const val SEPARATOR = "|"
 
@@ -106,8 +109,38 @@ class KakuyomuLocalStore(context: Context) {
 
     private fun progressKey(workId: String) = stringPreferencesKey(PROGRESS_PREFIX + workId)
 
-    private suspend fun readFavorites(): List<KakuyomuFavorite> {
-        val raw = data.data.first()[stringPreferencesKey(FAVORITES_KEY)]
+    /** 收藏列表的实时流：收藏页与入口卡片都靠它刷新，增删一次只读一遍盘。 */
+    fun favoritesFlow(): Flow<List<KakuyomuFavorite>> =
+        data.data.map { prefs -> parseFavorites(prefs[stringPreferencesKey(FAVORITES_KEY)]) }
+
+    /** 排列方式，认不出来就用「最近收藏」。 */
+    fun sortModeFlow(): Flow<String> =
+        data.data.map { prefs -> prefs[stringPreferencesKey(SORT_KEY)].orEmpty() }
+
+    suspend fun saveSortMode(name: String) {
+        data.edit { prefs -> prefs[stringPreferencesKey(SORT_KEY)] = name }
+    }
+
+    /** 取消收藏，返回是否真的删掉了。 */
+    suspend fun removeFavorite(workId: String): Boolean {
+        val items = readFavorites().toMutableList()
+        if (!items.removeAll { it.workId == workId }) return false
+        writeFavorites(items)
+        return true
+    }
+
+    /** 清空收藏，返回清掉几部。 */
+    suspend fun clearFavorites(): Int {
+        val count = readFavorites().size
+        if (count == 0) return 0
+        writeFavorites(emptyList())
+        return count
+    }
+
+    private suspend fun readFavorites(): List<KakuyomuFavorite> =
+        parseFavorites(data.data.first()[stringPreferencesKey(FAVORITES_KEY)])
+
+    private fun parseFavorites(raw: String?): List<KakuyomuFavorite> {
         if (raw.isNullOrBlank()) return emptyList()
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val items = mutableListOf<KakuyomuFavorite>()

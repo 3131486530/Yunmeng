@@ -29,6 +29,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
@@ -103,6 +104,15 @@ fun YunmengApp() {
                 KakuyomuScreen(
                     onOpenWork = { work ->
                         navController.navigate(Routes.kakuyomuWork(workId = work.id, rank = work.rank))
+                    },
+                    onOpenFavorites = { navController.navigate(Routes.KAKUYOMU_FAVORITES) },
+                )
+            }
+            composable(Routes.KAKUYOMU_FAVORITES) {
+                KakuyomuFavoritesScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { workId ->
+                        navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
                     },
                 )
             }
