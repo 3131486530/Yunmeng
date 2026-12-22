@@ -260,16 +260,16 @@ fun displayTitleOf(favorite: KakuyomuFavorite): String =
 fun parseKakuyomuTimestamp(raw: String?): Long? {
     if (raw.isNullOrBlank()) return null
     val text = raw.trim()
-    runCatching { return OffsetDateTime.parse(text).toInstant().toEpochMilli() }
-    runCatching { return Instant.parse(text).toEpochMilli() }
-    runCatching {
-        return LocalDateTime.parse(text).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    }
-    runCatching {
-        return LocalDate.parse(text.substringBefore('T')).atStartOfDay(ZoneId.systemDefault())
-            .toInstant().toEpochMilli()
-    }
-    return null
+    return runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }
+        .recoverCatching { Instant.parse(text).toEpochMilli() }
+        .recoverCatching {
+            LocalDateTime.parse(text).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        .recoverCatching {
+            LocalDate.parse(text.substringBefore('T')).atStartOfDay(ZoneId.systemDefault())
+                .toInstant().toEpochMilli()
+        }
+        .getOrNull()
 }
 
 class KakuyomuFavoritesViewModelFactory(
