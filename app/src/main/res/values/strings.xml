@@ -259,4 +259,8 @@
     <string name="recycle_op_failed">操作未完成，请重试</string>
     <string name="recycle_book_meta">%1$d 章 · %2$d 字</string>
     <string name="recycle_chapter_of">来自「%1$s」</string>
+    <string name="recycle_batch">批量管理</string>
+    <string name="recycle_batch_restore">批量恢复</string>
+    <string name="recycle_batch_delete_confirm_title">彻底删除选中项</string>
+    <string name="recycle_batch_delete_confirm_message">已选 %1$d 项将被永久删除，无法恢复。</string>
 </resources>
