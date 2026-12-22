@@ -29,6 +29,9 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuAuthorScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuContestDetailScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuContestWorksScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuContestsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
@@ -112,6 +115,81 @@ fun YunmengApp() {
                     },
                     onOpenFavorites = { navController.navigate(Routes.KAKUYOMU_FAVORITES) },
                     onOpenPublications = { navController.navigate(Routes.KAKUYOMU_PUBLICATIONS) },
+                    onOpenContests = { navController.navigate(Routes.KAKUYOMU_CONTESTS) },
+                )
+            }
+            composable(Routes.KAKUYOMU_CONTESTS) {
+                KakuyomuContestsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenWorks = { slug, title, _ ->
+                        navController.navigate(Routes.kakuyomuContestWorks(slug = slug, title = title))
+                    },
+                    onOpenDetail = { slug, title, closed ->
+                        navController.navigate(Routes.kakuyomuContestDetail(slug = slug, title = title, closed = closed))
+                    },
+                )
+            }
+            composable(
+                Routes.KAKUYOMU_CONTEST_WORKS_ROUTE,
+                arguments = listOf(
+                    navArgument("slug") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                    navArgument("category") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    },
+                ),
+            ) { entry ->
+                val slug = entry.arguments?.getString("slug").orEmpty()
+                val contestTitle = entry.arguments?.getString("title").orEmpty()
+                KakuyomuContestWorksScreen(
+                    slug = slug,
+                    initialTitle = contestTitle,
+                    startCategory = entry.arguments?.getInt("category") ?: 0,
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { workId ->
+                        navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
+                    },
+                    onOpenDetail = {
+                        navController.navigate(
+                            Routes.kakuyomuContestDetail(slug = slug, title = contestTitle)
+                        )
+                    },
+                )
+            }
+            composable(
+                Routes.KAKUYOMU_CONTEST_DETAIL_ROUTE,
+                arguments = listOf(
+                    navArgument("slug") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                    navArgument("closed") {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) { entry ->
+                KakuyomuContestDetailScreen(
+                    slug = entry.arguments?.getString("slug").orEmpty(),
+                    initialTitle = entry.arguments?.getString("title").orEmpty(),
+                    closed = entry.arguments?.getBoolean("closed") ?: false,
+                    onBack = { navController.popBackStack() },
+                    onOpenWorks = { nextSlug, nextTitle, category ->
+                        navController.navigate(
+                            Routes.kakuyomuContestWorks(
+                                slug = nextSlug,
+                                title = nextTitle,
+                                category = category,
+                            )
+                        )
+                    },
                 )
             }
             composable(Routes.KAKUYOMU_PUBLICATIONS) {

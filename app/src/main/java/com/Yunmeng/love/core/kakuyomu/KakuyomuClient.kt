@@ -636,6 +636,113 @@ object KakuyomuClient {
         )
     }
 
+    /**
+     * 赛事总览的「报名中」一栏。
+     *
+     * GraphQL 的 contests 支持状态枚举，OPEN 同时覆盖报名中与评选中两种阶段，
+     * 实测站点同时进行的赛事只有十来场，一次取完不必分页。
+     */
+    suspend fun fetchOpenContests(): List<KakuyomuContest> = withContext(Dispatchers.IO) {
+        val query = "query { contests(first: $CONTEST_OPEN_LIMIT, status: OPEN) {" +
+            " nodes { $CONTEST_NODE_FIELDS } } }"
+        val data = postGraphql(query, JSONObject())
+        val nodes = data.optJSONObject("contests")?.optJSONArray("nodes")
+        val list = mutableListOf<KakuyomuContest>()
+        if (nodes != null) {
+            for (index in 0 until nodes.length()) {
+                toContest(nodes.optJSONObject(index))?.let { list.add(it) }
+            }
+        }
+        list
+    }
+
+    /**
+     * 结果公布一栏。
+     *
+     * CLOSED 只给 offset 分页、一页 40 场，连接上没有 totalCount，
+     * 因此「还剩多少」说不出口，只能靠 hasNextPage 判断要不要给下一页按钮。
+     */
+    suspend fun fetchClosedContests(page: Int = 1): KakuyomuContestFeed = withContext(Dispatchers.IO) {
+        val safePage = if (page < 1) 1 else page
+        val offset = (safePage - 1) * CONTEST_CLOSED_PAGE_SIZE
+        val query = "query { contests(first: $CONTEST_CLOSED_PAGE_SIZE, offset: $offset, status: CLOSED) {" +
+            " pageInfo { hasNextPage } nodes { $CONTEST_NODE_FIELDS } } }"
+        val data = postGraphql(query, JSONObject())
+        val connection = data.optJSONObject("contests")
+            ?: throw KakuyomuException(MESSAGE_CONTEST_MISSING)
+        val nodes = connection.optJSONArray("nodes")
+        val list = mutableListOf<KakuyomuContest>()
+        if (nodes != null) {
+            for (index in 0 until nodes.length()) {
+                toContest(nodes.optJSONObject(index))?.let { list.add(it) }
+            }
+        }
+        KakuyomuContestFeed(
+            contests = list,
+            page = safePage,
+            hasNextPage = connection.optJSONObject("pageInfo")?.optBoolean("hasNextPage") == true,
+        )
+    }
+
+    /**
+     * 参赛作品榜。
+     *
+     * 站点没有对应的 GraphQL 字段（`Contest` 上只有件数与期限），只能取 `/contests/{slug}` 的直出 HTML；
+     * 一页 100 条，名次跨页连续，所以翻页时不要把名次重新编号。
+     */
+    suspend fun fetchContestWorks(
+        slug: String,
+        page: Int = 1,
+        order: KakuyomuContestOrder = KakuyomuContestOrder.Weekly,
+        categoryNumber: Int = 0,
+    ): KakuyomuContestWorkFeed = withContext(Dispatchers.IO) {
+        val segment = contestSegmentOf(slug)
+        val safePage = if (page < 1) 1 else page
+        val path = (BASE_URL + "/contests/" + segment).toHttpUrl().newBuilder().apply {
+            if (safePage > 1) addQueryParameter("page", safePage.toString())
+            if (order == KakuyomuContestOrder.Latest) addQueryParameter("order", "last_episode_published_at")
+            if (categoryNumber > 0) addQueryParameter("contest_category_number", categoryNumber.toString())
+        }.build().toString()
+        val html = getText(path.removePrefix(BASE_URL))
+        if (!html.contains("page-contests-contest-works")) throw KakuyomuException(MESSAGE_CONTEST_MISSING)
+        KakuyomuContestParser.parseWorkFeed(html, segment, safePage, order)
+    }
+
+    /** 赛事要项：报名资格、奖金、评选方法都在这一页，界面照着站点的分节顺序给。 */
+    suspend fun fetchContestDetail(slug: String, closed: Boolean = false): KakuyomuContestDetail =
+        withContext(Dispatchers.IO) {
+            val segment = contestSegmentOf(slug)
+            val html = getText("/contests/$segment/detail")
+            if (!html.contains("page-contests-contest-detail")) {
+                throw KakuyomuException(MESSAGE_CONTEST_MISSING)
+            }
+            KakuyomuContestParser.parseDetail(html, segment, closed)
+        }
+
+    /** 赛事地址可能带查询串或整条 URL，统一按最后一段当 slug。 */
+    private fun contestSegmentOf(slug: String): String {
+        val segment = slug.trim().substringBefore('?').trimEnd('/').substringAfterLast('/')
+        if (segment.isEmpty()) throw KakuyomuException(MESSAGE_CONTEST_MISSING)
+        return segment
+    }
+
+    private fun toContest(node: JSONObject?): KakuyomuContest? {
+        if (node == null) return null
+        val slug = node.text("pathSegment")
+        if (slug.isEmpty()) return null
+        return KakuyomuContest(
+            slug = slug,
+            title = node.text("title"),
+            catchphrase = node.text("catchphrase"),
+            coverUrl = node.text("mainImagePath"),
+            workCount = node.optInt("appliedWorkCount"),
+            closedAt = node.text("closedAt"),
+            inApplicationPeriod = node.optBoolean("isInApplicationPeriod"),
+            inSelectionPeriod = node.optBoolean("isInSelectionPeriod"),
+            closed = node.optBoolean("isClosed"),
+        )
+    }
+
     /** `/publication/entry/{slug}` 取最后一段；没有书籍化时站点给 null/空串，返回空。 */
     private fun publicationSlugOf(entryPath: String): String =
         entryPath.trim().trimEnd('/').substringAfterLast('/')
@@ -689,6 +796,13 @@ object KakuyomuClient {
     private const val PUBLICATION_CACHE_SIZE = 40
     private const val PUBLICATION_PAGE_SIZE = 40
     private const val MESSAGE_PUBLICATIONS_MISSING = "没有取到书籍化作品，可能站点结构已调整"
+    /** 进行中赛事实测只有十来场，留着余量取 50 场一次说清。 */
+    private const val CONTEST_OPEN_LIMIT = 50
+    private const val CONTEST_CLOSED_PAGE_SIZE = 40
+    private const val MESSAGE_CONTEST_MISSING = "没有取到这场赛事，可能站点结构已调整"
+    private const val CONTEST_NODE_FIELDS =
+        "pathSegment title catchphrase mainImagePath appliedWorkCount closedAt " +
+            "isInApplicationPeriod isInSelectionPeriod isClosed"
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

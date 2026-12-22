@@ -92,6 +92,7 @@ fun KakuyomuScreen(
     onOpenWork: (KakuyomuWork) -> Unit = {},
     onOpenFavorites: () -> Unit = {},
     onOpenPublications: () -> Unit = {},
+    onOpenContests: () -> Unit = {},
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val viewModel: KakuyomuViewModel = viewModel(
@@ -127,6 +128,8 @@ fun KakuyomuScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 PublicationEntryCard(onClick = onOpenPublications)
+                Spacer(Modifier.height(8.dp))
+                ContestEntryCard(onClick = onOpenContests)
                 Spacer(Modifier.height(8.dp))
                 val latestFavorite = remember(state.favorites) { state.favorites.maxByOrNull { it.savedAt } }
                 FavoriteEntryCard(

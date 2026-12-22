@@ -48,6 +48,17 @@ object Routes {
 
     const val KAKUYOMU_FAVORITES = "kakuyomu_favorites"
     const val KAKUYOMU_PUBLICATIONS = "kakuyomu_publications"
+    const val KAKUYOMU_CONTESTS = "kakuyomu_contests"
+
+    // 赛事作品榜：slug 是赛事地址最后一段，category 是从要项页点某个部門进来时的编号，0 表示总合
+    const val KAKUYOMU_CONTEST_WORKS_ROUTE = "kakuyomu_contest_works/{slug}?title={title}&category={category}"
+    fun kakuyomuContestWorks(slug: String, title: String, category: Int = 0) =
+        "kakuyomu_contest_works/${Uri.encode(slug)}?title=${Uri.encode(title)}&category=$category"
+
+    // 赛事要项：closed 说明这场是不是已经公布结果，用于头部状态判定
+    const val KAKUYOMU_CONTEST_DETAIL_ROUTE = "kakuyomu_contest_detail/{slug}?title={title}&closed={closed}"
+    fun kakuyomuContestDetail(slug: String, title: String, closed: Boolean = false) =
+        "kakuyomu_contest_detail/${Uri.encode(slug)}?title=${Uri.encode(title)}&closed=$closed"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 
     // 作者作品页：列出该作者按最后更新倒序的公开作品；workId 是进来之前正在看的那部，用于从列表隐去
