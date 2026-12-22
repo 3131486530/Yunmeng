@@ -51,4 +51,9 @@
     <string name="settings_update_available">发现新版本 %1$s</string>
     <string name="settings_update_latest">已是最新版本 %1$s</string>
     <string name="settings_update_failed">检查失败：%1$s</string>
+    <string name="settings_download_install">下载并安装</string>
+    <string name="settings_downloading">正在下载 %1$d%%</string>
+    <string name="settings_install_permission">请允许安装未知来源应用后重试</string>
+    <string name="settings_download_failed">下载失败：%1$s</string>
+    <string name="settings_install_launched">已调起系统安装器</string>
 </resources>

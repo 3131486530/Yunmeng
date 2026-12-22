@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,16 +35,24 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.update.UpdateInstaller
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val viewModel: SettingsViewModel = viewModel(
         factory = viewModelFactory {
-            initializer { SettingsViewModel(currentVersionName = BuildConfig.VERSION_NAME) }
+            initializer {
+                SettingsViewModel(
+                    updateInstaller = UpdateInstaller(context.applicationContext),
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                )
+            }
         },
     )
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = modifier,
@@ -132,13 +142,45 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (updateState is UpdateUiState.Available) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = (updateState as UpdateUiState.Available).downloadUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    val available = updateState as? UpdateUiState.Available
+                    if (available != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = viewModel::downloadAndInstall,
+                                enabled = downloadState !is DownloadUiState.Downloading,
+                            ) {
+                                Text(text = stringResource(R.string.settings_download_install))
+                            }
+                            if (downloadState is DownloadUiState.Downloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .padding(start = 12.dp)
+                                        .size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        }
+                        val downloadText = when (val state = downloadState) {
+                            is DownloadUiState.Idle -> null
+                            is DownloadUiState.Downloading ->
+                                stringResource(R.string.settings_downloading, state.percent)
+
+                            is DownloadUiState.NeedPermission ->
+                                stringResource(R.string.settings_install_permission)
+
+                            is DownloadUiState.Ready -> stringResource(R.string.settings_install_launched)
+                            is DownloadUiState.Failed ->
+                                stringResource(R.string.settings_download_failed, state.reason)
+                        }
+                        if (downloadText != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = downloadText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
