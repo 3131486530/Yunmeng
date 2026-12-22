@@ -22,23 +22,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,10 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,23 +119,18 @@ fun KakuyomuScreen(
             ) {
                 Text(
                     text = stringResource(R.string.kakuyomu_title),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(12.dp))
-                PublicationEntryCard(onClick = onOpenPublications)
-                Spacer(Modifier.height(8.dp))
-                ContestEntryCard(onClick = onOpenContests)
-                Spacer(Modifier.height(8.dp))
-                UserEventEntryCard(onClick = onOpenUserEvents)
-                Spacer(Modifier.height(8.dp))
-                val latestFavorite = remember(state.favorites) { state.favorites.maxByOrNull { it.savedAt } }
-                FavoriteEntryCard(
-                    count = state.favorites.size,
-                    latestTitle = latestFavorite?.title.orEmpty(),
-                    onClick = onOpenFavorites,
+                Spacer(Modifier.height(10.dp))
+                EntryShortcutRow(
+                    favoriteCount = state.favorites.size,
+                    onOpenPublications = onOpenPublications,
+                    onOpenContests = onOpenContests,
+                    onOpenUserEvents = onOpenUserEvents,
+                    onOpenFavorites = onOpenFavorites,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 KakuyomuSearchField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -193,42 +183,13 @@ private fun KakuyomuSearchField(
     onSubmit: () -> Unit,
     onClear: () -> Unit,
 ) {
-    OutlinedTextField(
+    // 顶部固定区已经很挤，搜索框压到 40dp，把剩下的高度留给列表
+    KakuyomuCompactSearchField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        shape = RoundedCornerShape(12.dp),
-        placeholder = {
-            Text(
-                text = stringResource(R.string.kakuyomu_search_hint),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        },
-        leadingIcon = {
-            Icon(imageVector = Icons.Filled.Search, contentDescription = null)
-        },
-        trailingIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (value.isNotEmpty()) {
-                    IconButton(onClick = onClear) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.kakuyomu_search_clear),
-                        )
-                    }
-                }
-                IconButton(onClick = onSubmit) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = stringResource(R.string.kakuyomu_search_history),
-                    )
-                }
-            }
-        },
-        textStyle = MaterialTheme.typography.bodyMedium,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        placeholder = stringResource(R.string.kakuyomu_search_hint),
+        onSubmit = onSubmit,
+        onClear = onClear,
     )
 }
 
@@ -685,6 +646,87 @@ private fun kakuyomuStatusColor(label: String): Color = when (label) {
     "休載中", "休载中" -> Color(0xFF9A5B00)
     "公開終了", "公开结束" -> Color(0xFF6B6B6B)
     else -> Color(0xFF7A7A7A)
+}
+
+/**
+ * 首页四个入口收成一行快捷键。
+ *
+ * 原来四张竖排大卡占掉两百多 dp，首页列表几乎没地方滚；改成一行图标卡，
+ * 入口一个不少，固定区高度砍掉四分之三。
+ */
+@Composable
+private fun EntryShortcutRow(
+    favoriteCount: Int,
+    onOpenPublications: () -> Unit,
+    onOpenContests: () -> Unit,
+    onOpenUserEvents: () -> Unit,
+    onOpenFavorites: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        EntryShortcut(
+            icon = Icons.Filled.MenuBook,
+            label = stringResource(R.string.kakuyomu_publication_list_title),
+            onClick = onOpenPublications,
+            modifier = Modifier.weight(1f),
+        )
+        EntryShortcut(
+            icon = Icons.Filled.EmojiEvents,
+            label = stringResource(R.string.kakuyomu_contest_list_title),
+            onClick = onOpenContests,
+            modifier = Modifier.weight(1f),
+        )
+        EntryShortcut(
+            icon = Icons.Filled.Notifications,
+            label = stringResource(R.string.kakuyomu_user_event_list_title),
+            onClick = onOpenUserEvents,
+            modifier = Modifier.weight(1f),
+        )
+        EntryShortcut(
+            icon = Icons.Filled.Star,
+            label = stringResource(R.string.kakuyomu_favorites_title),
+            onClick = onOpenFavorites,
+            badge = favoriteCount,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 单个入口：图标在上、一行标题在下，收藏入口带数量。 */
+@Composable
+private fun EntryShortcut(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badge: Int = 0,
+) {
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = if (badge > 0) "$label $badge" else label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /** 书籍化作品入口：站点按题材分的书籍化列表，与榜单、收藏都不是一回事。 */

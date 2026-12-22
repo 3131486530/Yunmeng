@@ -23,11 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,7 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,6 +69,9 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuContest
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestOrder
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestStatus
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
+import com.Yunmeng.love.core.kakuyomu.kakuyomuContestDepartmentTextOf
+import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
+import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
 
 /** 赛事海报是横图，按 16:9 裁切，列表里不占太多高度。 */
@@ -388,7 +388,7 @@ fun KakuyomuContestWorksScreen(
                     text = if (state.categoryName.isEmpty()) {
                         stringResource(R.string.kakuyomu_contest_works_count, state.workCountText)
                     } else {
-                        stringResource(R.string.kakuyomu_contest_works_count, state.workCountText) + " ・ " + state.categoryName
+                        stringResource(R.string.kakuyomu_contest_works_count, state.workCountText) + " ・ " + kakuyomuContestDepartmentTextOf(state.categoryName)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -447,7 +447,7 @@ fun KakuyomuContestWorksScreen(
                             FilterChip(
                                 selected = state.category == category.number,
                                 onClick = { viewModel.setCategory(category.number) },
-                                label = { Text(category.name) },
+                                label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
                             )
                         }
                     }
@@ -877,8 +877,8 @@ private fun ContestWorkCard(
                 }
                 val meta = listOf(
                     work.authorName,
-                    work.genreLabel,
-                    work.serialStatusLabel,
+                    kakuyomuGenreTextOf(work.genreLabel),
+                    kakuyomuSerialStatusTextOf(work.serialStatusLabel),
                     work.episodeLabel,
                     work.reviewLabel,
                     work.updatedLabel,
@@ -1002,21 +1002,12 @@ private fun ContestSearchField(
     modifier: Modifier = Modifier,
 ) {
     // 关键词只在这台机器上筛已加载的赛事，站点没有搜索参数，所以边打边筛、不发请求
-    OutlinedTextField(
+    KakuyomuCompactSearchField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
-        singleLine = true,
-        placeholder = { Text(stringResource(R.string.kakuyomu_contest_search_hint)) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        trailingIcon = {
-            if (value.isNotEmpty()) {
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.kakuyomu_contest_search_clear))
-                }
-            }
-        },
-        shape = RoundedCornerShape(12.dp),
+        placeholder = stringResource(R.string.kakuyomu_contest_search_hint),
+        onClear = onClear,
+        modifier = modifier,
     )
 }
 

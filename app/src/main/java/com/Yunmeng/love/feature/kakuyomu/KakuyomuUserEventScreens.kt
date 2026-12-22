@@ -51,6 +51,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
+import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEvent
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
 import kotlinx.coroutines.launch
@@ -520,8 +522,8 @@ private fun UserEventWorkCard(work: KakuyomuUserEventWork, onClick: () -> Unit) 
             )
             val meta = buildList {
                 if (work.hasAuthor) add(work.authorName)
-                if (work.genreLabel.isNotEmpty()) add(work.genreLabel)
-                if (work.serialStatusLabel.isNotEmpty()) add(work.serialStatusLabel)
+                if (work.genreLabel.isNotEmpty()) add(kakuyomuGenreTextOf(work.genreLabel))
+                if (work.serialStatusLabel.isNotEmpty()) add(kakuyomuSerialStatusTextOf(work.serialStatusLabel))
                 if (work.episodeCount > 0) {
                     add(stringResource(R.string.kakuyomu_user_event_work_episodes, work.episodeCount.toString()))
                 }

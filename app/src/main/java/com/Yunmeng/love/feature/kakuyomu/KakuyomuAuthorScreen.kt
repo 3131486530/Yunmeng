@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthorWork
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
@@ -310,7 +311,7 @@ private fun AuthorWorkRow(
             overflow = TextOverflow.Ellipsis,
         )
         val meta = buildList {
-            if (work.serialStatusLabel.isNotBlank()) add(work.serialStatusLabel)
+            if (work.serialStatusLabel.isNotBlank()) add(kakuyomuSerialStatusTextOf(work.serialStatusLabel))
             if (work.episodeCount > 0) add(stringResource(R.string.kakuyomu_episode_count, work.episodeCount))
             if (work.characterCount > 0) add(stringResource(R.string.kakuyomu_char_count, work.characterCount))
             val updated = formatKakuyomuDate(work.updatedAt)
