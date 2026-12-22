@@ -34,8 +34,25 @@ private val Context.kakuyomuDataStore by preferencesDataStore(name = "kakuyomu_l
 
 private const val FAVORITES_KEY = "favorites"
 private const val SORT_KEY = "favorites.sort"
+private const val SEARCH_KEY = "search"
 private const val PROGRESS_PREFIX = "progress."
 private const val SEPARATOR = "|"
+
+/**
+ * 首页的搜索与筛选条件：关掉页面再回来还是上次那一批。
+ *
+ * 字段都用枚举的站点取值存字符串，认不出来的值在还原时回落到默认项，
+ * 站点以后调整枚举也不会让页面起不来。
+ */
+data class KakuyomuSearchPrefs(
+    val keyword: String = "",
+    val genre: String = "",
+    val period: String = "",
+    val length: String = "",
+    val order: String = "",
+    val hideRead: Boolean = false,
+    val history: List<String> = emptyList(),
+)
 
 /**
  * 轻小说的本地数据：阅读进度与收藏。
@@ -105,6 +122,53 @@ class KakuyomuLocalStore(context: Context) {
         val index = items.indexOfFirst { it.savedAt < favorite.savedAt }
         if (index < 0) items.add(favorite) else items.add(index, favorite)
         writeFavorites(items)
+    }
+
+    /** 有阅读进度的作品 ID 集合：首页的「只看未读」按它过滤。 */
+    suspend fun readWorkIds(): Set<String> {
+        val prefs = data.data.first()
+        return prefs.asMap().keys
+            .map { it.name }
+            .filter { it.startsWith(PROGRESS_PREFIX) }
+            .mapTo(mutableSetOf()) { it.removePrefix(PROGRESS_PREFIX) }
+    }
+
+    /** 首页搜索与筛选条件。 */
+    suspend fun readSearchPrefs(): KakuyomuSearchPrefs {
+        val raw = data.data.first()[stringPreferencesKey(SEARCH_KEY)]
+        if (raw.isNullOrBlank()) return KakuyomuSearchPrefs()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return KakuyomuSearchPrefs()
+        val history = mutableListOf<String>()
+        val array = obj.optJSONArray("history")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optString(index).trim()
+                if (item.isNotEmpty()) history.add(item)
+            }
+        }
+        return KakuyomuSearchPrefs(
+            keyword = obj.optString("keyword"),
+            genre = obj.optString("genre"),
+            period = obj.optString("period"),
+            length = obj.optString("length"),
+            order = obj.optString("order"),
+            hideRead = obj.optBoolean("hideRead"),
+            history = history,
+        )
+    }
+
+    suspend fun saveSearchPrefs(prefs: KakuyomuSearchPrefs) {
+        val history = JSONArray()
+        prefs.history.forEach { history.put(it) }
+        val obj = JSONObject()
+            .put("keyword", prefs.keyword)
+            .put("genre", prefs.genre)
+            .put("period", prefs.period)
+            .put("length", prefs.length)
+            .put("order", prefs.order)
+            .put("hideRead", prefs.hideRead)
+            .put("history", history)
+        data.edit { cache -> cache[stringPreferencesKey(SEARCH_KEY)] = obj.toString() }
     }
 
     private fun progressKey(workId: String) = stringPreferencesKey(PROGRESS_PREFIX + workId)

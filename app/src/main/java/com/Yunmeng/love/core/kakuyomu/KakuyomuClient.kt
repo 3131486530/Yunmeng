@@ -2,6 +2,7 @@ package com.Yunmeng.love.core.kakuyomu
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,13 +13,18 @@ import org.jsoup.Jsoup
 import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 
-/** 轻小说榜单条目。 */
+/** 轻小说作品条目：榜单与搜索结果共用，[rank] 为 0 表示没有名次（搜索结果）。 */
 data class KakuyomuWork(
     val id: String,
     val rank: Int,
     val title: String,
     val author: String,
     val genre: String,
+    val introduction: String = "",
+    val episodeCount: Int = 0,
+    val characterCount: Int = 0,
+    val serialStatusLabel: String = "",
+    val updatedAt: String? = null,
 )
 
 /**
@@ -31,7 +37,10 @@ data class KakuyomuWork(
 object KakuyomuClient {
 
     private const val BASE_URL = "https://kakuyomu.jp"
-    private const val RANKING_PATH = "/rankings/all/weekly"
+    /** 榜单满页条数：站点一页给 100 条。 */
+    private const val RANKING_PAGE_SIZE = 100
+    /** 搜索满页条数：站点一页给 20 条。 */
+    private const val SEARCH_PAGE_SIZE = 20
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -46,9 +55,36 @@ object KakuyomuClient {
 
     private val workIdPattern = Regex("/works/(\\d+)")
 
-    suspend fun fetchWeeklyRanking(): List<KakuyomuWork> = withContext(Dispatchers.IO) {
+    /**
+     * 拉一页作品：关键词为空走排行榜，否则走搜索结果。
+     *
+     * 站点把题材与周期放在路径里（/rankings/{题材}/{周期}），篇幅走 work_variation；
+     * 搜索走 /search，排序走 order，相关度是默认排序不传参数。
+     */
+    suspend fun fetchFeed(
+        keyword: String = "",
+        page: Int = 1,
+        genre: KakuyomuRankingGenre = KakuyomuRankingGenre.All,
+        period: KakuyomuRankingPeriod = KakuyomuRankingPeriod.Weekly,
+        length: KakuyomuRankingLength = KakuyomuRankingLength.Long,
+        order: KakuyomuSearchOrder = KakuyomuSearchOrder.Relevance,
+    ): KakuyomuFeedPage = withContext(Dispatchers.IO) {
+        val trimmed = keyword.trim()
+        val ranked = trimmed.isEmpty()
+        val url = if (ranked) {
+            (BASE_URL + "/rankings/" + genre.value + "/" + period.value).toHttpUrl().newBuilder()
+                .addQueryParameter("work_variation", length.value)
+                .addQueryParameter("page", page.toString())
+                .build()
+        } else {
+            (BASE_URL + "/search").toHttpUrl().newBuilder()
+                .addQueryParameter("q", trimmed)
+                .apply { if (order.value.isNotEmpty()) addQueryParameter("order", order.value) }
+                .addQueryParameter("page", page.toString())
+                .build()
+        }
         val request = Request.Builder()
-            .url(BASE_URL + RANKING_PATH)
+            .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "ja,en;q=0.8")
@@ -59,39 +95,70 @@ object KakuyomuClient {
             response.body.string()
         }
         if (html.isBlank()) error("empty response")
-        parseRanking(html)
+        val works = parseFeed(html, ranked)
+        KakuyomuFeedPage(
+            works = works,
+            page = page,
+            hasNextPage = works.size >= if (ranked) RANKING_PAGE_SIZE else SEARCH_PAGE_SIZE,
+        )
     }
 
-    private fun parseRanking(html: String): List<KakuyomuWork> {
-        val document = Jsoup.parse(html, BASE_URL)
-        val ranks = parseRanks(document)
+    /**
+     * 解析一页作品：榜单与搜索页共用站点页面的 Apollo 缓存，扫 `Work:` 节点取作品。
+     *
+     * 榜单页额外从 DOM 上取名次，名次取不到的作品不算榜单条目；
+     * 搜索结果没有名次，保持站点给的顺序。
+     */
+    private fun parseFeed(html: String, ranked: Boolean): List<KakuyomuWork> {
+        val state = apolloStateOf(nextPageProps(html)) ?: return emptyList()
+        val ranks = if (ranked) parseRanks(Jsoup.parse(html, BASE_URL)) else emptyMap()
 
-        val collected = linkedMapOf<String, KakuyomuWork>()
-        document.select("[class*=RankingWorkBox_workCard]").forEach { card ->
-            val link = card.selectFirst("a[href^='/works/']") ?: return@forEach
-            val workId = workIdPattern.find(link.attr("href"))?.groupValues?.get(1) ?: return@forEach
-            val title = link.text().trim().ifEmpty { card.selectFirst("h3")?.text()?.trim().orEmpty() }
-            if (title.isEmpty()) return@forEach
-            val author = card.selectFirst("a[href^='/users/']")?.text()?.trim().orEmpty()
-            val genre = card.select("[class*=genre], [class*=Genre]")
-                .firstOrNull()?.text()?.trim().orEmpty()
-            val rank = ranks[workId] ?: 0
-            if (collected.containsKey(workId)) return@forEach
-            collected[workId] = KakuyomuWork(
-                id = workId,
-                rank = rank,
-                title = title,
-                author = author,
-                genre = genre,
+        val collected = mutableListOf<KakuyomuWork>()
+        val seen = mutableSetOf<String>()
+        val keys = state.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (!key.startsWith("Work:")) continue
+            val work = state.optJSONObject(key) ?: continue
+            val workId = work.optString("id").ifEmpty { key.removePrefix("Work:") }
+            if (workId.isEmpty() || !seen.add(workId)) continue
+            val rank = ranks[workId]
+            if (ranked && ranks.isNotEmpty() && rank == null) continue
+            val title = work.optString("title")
+            if (title.isEmpty()) continue
+            collected.add(
+                KakuyomuWork(
+                    id = workId,
+                    rank = rank ?: 0,
+                    title = title,
+                    author = authorOf(state, work),
+                    genre = work.optString("genre"),
+                    introduction = work.optString("introduction"),
+                    episodeCount = work.optInt("publicEpisodeCount"),
+                    characterCount = work.optInt("totalCharacterCount"),
+                    serialStatusLabel = serialStatusLabelOf(work.optString("serialStatus")),
+                    updatedAt = work.optString("lastEpisodePublishedAt").takeIf { it.isNotEmpty() },
+                ),
             )
         }
+        if (!ranked) return collected
+        return collected.sortedBy { if (it.rank == 0) Int.MAX_VALUE else it.rank }
+    }
 
-        val ordered = collected.values.sortedWith(
-            compareBy({ if (it.rank == 0) Int.MAX_VALUE else it.rank }, { it.title }),
-        )
-        return ordered.mapIndexed { index, work ->
-            if (work.rank == 0) work.copy(rank = index + 1) else work
-        }
+    private fun authorOf(state: JSONObject, work: JSONObject): String {
+        val author = deref(state, work.opt("author"))
+        val name = author?.optString("activityName").orEmpty()
+            .ifEmpty { author?.optString("name").orEmpty() }
+        if (name.isNotEmpty()) return name
+        return work.optString("alternateAuthorName").ifEmpty { "作者不明" }
+    }
+
+    private fun serialStatusLabelOf(status: String): String = when (status) {
+        "RUNNING" -> "连载中"
+        "COMPLETED" -> "完结"
+        "SUSPENDED" -> "休载中"
+        "CLOSED" -> "公开结束"
+        else -> status
     }
 
     /** 名次容器 → 同条目作品卡片的作品 ID 映射。 */
