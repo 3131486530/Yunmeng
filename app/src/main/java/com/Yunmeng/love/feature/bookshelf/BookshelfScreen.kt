@@ -1,40 +1,59 @@
 package com.Yunmeng.love.feature.bookshelf
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,11 +64,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -57,69 +80,128 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.max
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 网格理想卡片宽度，与旧版 _mobileIdealItemWidth 一致。 */
+private val IdealItemWidth = 132.dp
+
+/** 网格纵横间距。 */
+private val GridSpacing = 12.dp
+
+/** 卡片书名区高度。 */
+private val GridTitleAreaHeight = 46.dp
+
+/** 网格底部留白，给悬浮按钮组让位。 */
+private val GridBottomPadding = 88.dp
+
+/** 网格左右留白。 */
+private val GridSidePadding = 24.dp
+
+/**
+ * 书架页。
+ *
+ * 布局来自旧版 BookshelfPage：右上角两个快捷入口（统计、设置），
+ * 内容区为按可用宽度自适应的封面网格，右下角悬浮按钮组收纳新建与批量操作，
+ * 书架为空时展示居中的空态引导。
+ */
 @Composable
 fun BookshelfScreen(
     onOpenNovel: (Long) -> Unit,
-    onSearch: () -> Unit = {},
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val viewModel: BookshelfViewModel = viewModel(
         factory = viewModelFactory {
-            initializer { BookshelfViewModel(application.container.novelDao) }
+            initializer {
+                BookshelfViewModel(
+                    novelDao = application.container.novelDao,
+                    chapterDao = application.container.chapterDao,
+                )
+            }
         },
     )
     val novels by viewModel.novels.collectAsStateWithLifecycle()
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(text = stringResource(R.string.bookshelf_title)) },
-                actions = {
-                    IconButton(onClick = onSearch) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = stringResource(R.string.action_search),
-                        )
-                    }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var batchMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var fabExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val name = queryDisplayName(context, uri)
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (!text.isNullOrBlank()) {
+            viewModel.importNovel(fileName = name, content = text)
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        if (batchMode) {
+            BatchActionBar(
+                selectedCount = selectedIds.size,
+                allSelected = selectedIds.size == novels.size && novels.isNotEmpty(),
+                onSelectAll = {
+                    selectedIds = if (selectedIds.size == novels.size) emptySet() else novels.map { it.id }.toSet()
+                },
+                onDelete = {
+                    viewModel.deleteNovels(selectedIds)
+                    selectedIds = emptySet()
+                    batchMode = false
+                },
+                onExit = {
+                    batchMode = false
+                    selectedIds = emptySet()
+                    fabExpanded = false
                 },
             )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
-                icon = { Icon(imageVector = Icons.Filled.Add, contentDescription = null) },
-                text = { Text(text = stringResource(R.string.bookshelf_new_novel)) },
-            )
-        },
-    ) { innerPadding ->
+        } else {
+            BookshelfCornerBar(onOpenStats = onOpenStats, onOpenSettings = onOpenSettings)
+        }
+
         if (novels.isEmpty()) {
             EmptyBookshelf(
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .fillMaxSize(),
+                onCreateNovel = { showCreateDialog = true },
+                onImportNovel = { importLauncher.launch(arrayOf("text/plain", "text/markdown", "*/*")) },
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(items = novels, key = { it.id }) { novel ->
-                    NovelCard(
-                        novel = novel,
-                        onOpen = { onOpenNovel(novel.id) },
-                        onTogglePin = { viewModel.togglePinned(novel) },
-                        onDelete = { viewModel.deleteNovel(novel) },
+            Box(modifier = Modifier.fillMaxSize()) {
+                BookGrid(
+                    novels = novels,
+                    batchMode = batchMode,
+                    selectedIds = selectedIds,
+                    onOpenNovel = onOpenNovel,
+                    onTogglePin = viewModel::togglePinned,
+                    onDeleteNovel = viewModel::deleteNovel,
+                    onToggleSelect = { id ->
+                        selectedIds = if (selectedIds.contains(id)) selectedIds - id else selectedIds + id
+                    },
+                )
+                if (!batchMode) {
+                    FloatingActionGroup(
+                        expanded = fabExpanded,
+                        onExpandedChange = { fabExpanded = it },
+                        onCreateNovel = { showCreateDialog = true; fabExpanded = false },
+                        onImportNovel = {
+                            fabExpanded = false
+                            importLauncher.launch(arrayOf("text/plain", "text/markdown", "*/*"))
+                        },
+                        onBatchMode = {
+                            fabExpanded = false
+                            batchMode = true
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 16.dp),
                     )
                 }
             }
@@ -137,148 +219,389 @@ fun BookshelfScreen(
     }
 }
 
+/** 书架右上角快捷入口：统计与设置，图标 22dp，紧凑密度。 */
 @Composable
-private fun EmptyBookshelf(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(horizontal = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun BookshelfCornerBar(
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Filled.AutoStories,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = stringResource(R.string.bookshelf_empty_title),
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.bookshelf_empty_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        IconButton(onClick = onOpenStats, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.Filled.BarChart,
+                contentDescription = stringResource(R.string.stats_title),
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = stringResource(R.string.settings_title),
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
+/** 批量操作栏：替换右上角入口，提供全选、删除与退出。 */
 @Composable
-private fun NovelCard(
-    novel: NovelEntity,
-    onOpen: () -> Unit,
-    onTogglePin: () -> Unit,
+private fun BatchActionBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onSelectAll: () -> Unit,
     onDelete: () -> Unit,
+    onExit: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.Top,
+                .height(48.dp)
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 56.dp, height = 76.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.primary,
-                            ),
-                        ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = novel.title.take(1),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onPrimary,
+            Text(
+                text = stringResource(R.string.bookshelf_selected_count, selectedCount),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            TextButton(onClick = onSelectAll) {
+                Text(text = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all))
+            }
+            IconButton(onClick = onDelete, enabled = selectedCount > 0) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.action_delete),
+                    tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(modifier = Modifier.size(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = novel.title.ifBlank { stringResource(R.string.novel_untitled) },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            IconButton(onClick = onExit) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.bookshelf_exit_batch),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = novel.author.ifBlank { stringResource(R.string.novel_unknown_author) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(
-                        R.string.novel_meta,
-                        novel.chapterCount,
-                        novel.wordCount,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(
-                        R.string.novel_updated_at,
-                        formatTimestamp(novel.updatedAt),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = null,
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(
-                                    if (novel.isPinned) R.string.bookshelf_unpin else R.string.bookshelf_pin,
-                                ),
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onTogglePin()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.bookshelf_delete)) },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        },
-                    )
-                }
             }
         }
     }
 }
 
+/** 封面网格：列数按可用宽度除以理想卡片宽度取整，最少三列。 */
+@Composable
+private fun BookGrid(
+    novels: List<NovelEntity>,
+    batchMode: Boolean,
+    selectedIds: Set<Long>,
+    onOpenNovel: (Long) -> Unit,
+    onTogglePin: (NovelEntity) -> Unit,
+    onDeleteNovel: (NovelEntity) -> Unit,
+    onToggleSelect: (Long) -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val available: Dp = maxWidth - GridSidePadding * 2
+        val columns = max(3, floor(available / IdealItemWidth).toInt())
+        val itemWidth = (available - GridSpacing * (columns - 1)) / columns
+        val itemHeight = itemWidth * 4f / 3f + GridSpacing + GridTitleAreaHeight
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = GridSidePadding,
+                end = GridSidePadding,
+                top = 8.dp,
+                bottom = if (batchMode) 24.dp else GridBottomPadding,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(GridSpacing),
+            verticalArrangement = Arrangement.spacedBy(GridSpacing),
+        ) {
+            items(items = novels, key = { it.id }) { novel ->
+                BookCoverItem(
+                    novel = novel,
+                    width = itemWidth,
+                    height = itemHeight,
+                    batchMode = batchMode,
+                    selected = selectedIds.contains(novel.id),
+                    onClick = {
+                        if (batchMode) onToggleSelect(novel.id) else onOpenNovel(novel.id)
+                    },
+                    onTogglePin = { onTogglePin(novel) },
+                    onDelete = { onDeleteNovel(novel) },
+                )
+            }
+        }
+    }
+}
+
+/** 单个作品卡片：3:4 封面 + 两行书名，长按弹出置顶与删除。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookCoverItem(
+    novel: NovelEntity,
+    width: Dp,
+    height: Dp,
+    batchMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box {
+        Column(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .clip(RoundedCornerShape(8.dp))
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = { if (!batchMode) menuExpanded = true },
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(3f / 4f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(defaultCoverBrush()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = novel.title.take(2),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.92f),
+                    textAlign = TextAlign.Center,
+                )
+                if (novel.isPinned && !batchMode) {
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(14.dp),
+                        tint = Color.White.copy(alpha = 0.9f),
+                    )
+                }
+                if (batchMode && selected) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.padding(2.dp).size(20.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = novel.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                color = if (batchMode && selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (novel.isPinned) R.string.bookshelf_unpin else R.string.bookshelf_pin)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (novel.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onTogglePin()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.bookshelf_delete)) },
+                leadingIcon = { Icon(imageVector = Icons.Filled.Delete, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+/** 默认封面渐变，旧版对无封面作品使用主色系渐变占位。 */
+private fun defaultCoverBrush(): Brush {
+    return Brush.linearGradient(
+        listOf(
+            Color(0xFF4B5C8F),
+            Color(0xFF6E7FB8),
+            Color(0xFF9AA7D4),
+        ),
+    )
+}
+
+/** 空书架引导：图标、标题、副标题与两个主行动按钮。 */
+@Composable
+private fun EmptyBookshelf(
+    onCreateNovel: () -> Unit,
+    onImportNovel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Filled.MenuBook,
+                contentDescription = null,
+                modifier = Modifier.size(120.dp),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                text = stringResource(R.string.bookshelf_empty_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.bookshelf_empty_desc),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(48.dp))
+            Button(
+                onClick = onCreateNovel,
+                modifier = Modifier.width(260.dp).height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.bookshelf_empty_create),
+                    fontSize = 18.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = onImportNovel,
+                modifier = Modifier.width(260.dp).height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.bookshelf_import_book),
+                    fontSize = 18.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
+    }
+}
+
+/** 悬浮按钮组：收起时只有一个主按钮，点击后向上展开三个操作按钮。 */
+@Composable
+private fun FloatingActionGroup(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onCreateNovel: () -> Unit,
+    onImportNovel: () -> Unit,
+    onBatchMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+    ) {
+        if (expanded) {
+            SmallFloatingActionButton(
+                onClick = onBatchMode,
+                modifier = Modifier.size(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Checklist,
+                    contentDescription = stringResource(R.string.bookshelf_batch),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            SmallFloatingActionButton(
+                onClick = onImportNovel,
+                modifier = Modifier.size(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FileDownload,
+                    contentDescription = stringResource(R.string.bookshelf_import_book),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            SmallFloatingActionButton(
+                onClick = onCreateNovel,
+                modifier = Modifier.size(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.bookshelf_new_novel),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        FloatingActionButton(
+            onClick = { onExpandedChange(!expanded) },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+        ) {
+            Icon(
+                imageVector = if (expanded) Icons.Filled.Close else Icons.Filled.Add,
+                contentDescription = stringResource(R.string.bookshelf_new_novel),
+            )
+        }
+    }
+}
+
+/** 新建作品弹窗。 */
 @Composable
 private fun CreateNovelDialog(
     onDismiss: () -> Unit,
@@ -286,25 +609,24 @@ private fun CreateNovelDialog(
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var author by rememberSaveable { mutableStateOf("") }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.dialog_new_novel_title)) },
+        title = { Text(stringResource(R.string.dialog_new_novel_title)) },
         text = {
             Column {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.dialog_new_novel_hint)) },
                     singleLine = true,
-                    label = { Text(text = stringResource(R.string.dialog_new_novel_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = author,
                     onValueChange = { author = it },
+                    label = { Text(stringResource(R.string.dialog_new_novel_author_hint)) },
                     singleLine = true,
-                    label = { Text(text = stringResource(R.string.dialog_new_novel_author_hint)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -314,19 +636,28 @@ private fun CreateNovelDialog(
                 onClick = { onConfirm(title, author) },
                 enabled = title.isNotBlank(),
             ) {
-                Text(text = stringResource(R.string.action_confirm))
+                Text(stringResource(R.string.action_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_cancel))
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
 }
 
-internal fun formatTimestamp(timestamp: Long): String {
-    if (timestamp <= 0L) return "--"
-    val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-    return formatter.format(Date(timestamp))
+/** 取导入文件的显示名，失败时回退为时间戳名称。 */
+private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String {
+    val projection = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)
+    return runCatching {
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull() ?: "导入作品.txt"
 }

@@ -1,15 +1,23 @@
 package com.Yunmeng.love.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -17,16 +25,23 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
-import com.Yunmeng.love.feature.search.SearchScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
+import com.Yunmeng.love.feature.search.SearchScreen
 import com.Yunmeng.love.feature.settings.SettingsScreen
+import com.Yunmeng.love.feature.stats.StatsScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
 import com.Yunmeng.love.feature.workspace.WriterScreen
+import com.Yunmeng.love.ui.navigation.CompactBottomBar
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
+
+/** 连续两次返回键的间隔阈值，超过则重新计时，与旧版一致。 */
+private const val BACK_EXIT_INTERVAL_MS = 2_000L
 
 @Composable
 fun YunmengApp() {
@@ -34,33 +49,34 @@ fun YunmengApp() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentBaseRoute = currentRoute?.substringBefore('/')
-    val showBottomBar = TopLevelDestination.entries.any { it.route == currentBaseRoute }
+    val isRootPage = TopLevelDestination.entries.any { it.route == currentBaseRoute }
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val lastBackAt = remember { mutableLongStateOf(0L) }
+
+    // 返回键处理：子页面回到来源根页面，根页面两秒内再次返回才退出应用
+    BackHandler {
+        if (navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+            return@BackHandler
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackAt.longValue <= BACK_EXIT_INTERVAL_MS) {
+            activity?.finish()
+        } else {
+            lastBackAt.longValue = now
+            Toast.makeText(context, R.string.press_again_to_exit, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Scaffold(
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    TopLevelDestination.entries.forEach { destination ->
-                        NavigationBarItem(
-                            selected = currentBaseRoute == destination.route,
-                            onClick = {
-                                navController.navigate(destination.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(imageVector = destination.icon, contentDescription = null)
-                            },
-                            label = {
-                                Text(text = stringResource(destination.labelResId))
-                            },
-                        )
-                    }
-                }
+            if (isRootPage) {
+                CompactBottomBar(
+                    currentBaseRoute = currentBaseRoute,
+                    onSelect = { destination -> navController.switchRoot(destination) },
+                )
             }
         },
     ) { innerPadding ->
@@ -68,12 +84,26 @@ fun YunmengApp() {
             navController = navController,
             startDestination = Routes.BOOKSHELF,
             modifier = Modifier.padding(innerPadding),
+            enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+            exitTransition = { slideOutHorizontally(targetOffsetX = { -it / 6 }) + fadeOut() },
+            popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 6 }) + fadeIn() },
+            popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
         ) {
             composable(Routes.BOOKSHELF) {
                 BookshelfScreen(
-                    onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) },
-                    onSearch = { navController.navigate(Routes.SEARCH) },
+                    onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) },
+                    onOpenStats = { navController.navigate(Routes.STATS) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 )
+            }
+            composable(Routes.KAKUYOMU) {
+                KakuyomuScreen()
+            }
+            composable(Routes.STATS) {
+                StatsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.SEARCH) {
                 SearchScreen(
@@ -89,9 +119,6 @@ fun YunmengApp() {
             composable(Routes.READER) {
                 ReaderScreen(onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) })
             }
-            composable(Routes.SETTINGS) {
-                SettingsScreen()
-            }
             composable(
                 route = Routes.READER_ROUTE,
                 arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
@@ -105,16 +132,12 @@ fun YunmengApp() {
                 route = Routes.WRITER_ROUTE,
                 arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
             ) { entry ->
+                val novelId = entry.arguments?.getLong("novelId") ?: 0L
                 WriterScreen(
-                    novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                    novelId = novelId,
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { chapterId ->
-                        navController.navigate(
-                            Routes.editor(
-                                novelId = entry.arguments?.getLong("novelId") ?: 0L,
-                                chapterId = chapterId,
-                            ),
-                        )
+                        navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
                     },
                 )
             }
@@ -133,4 +156,19 @@ fun YunmengApp() {
             }
         }
     }
+}
+
+/** 根页面切换：保留各自页面状态，避免重复入栈。 */
+private fun androidx.navigation.NavHostController.switchRoot(destination: TopLevelDestination) {
+    navigate(destination.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

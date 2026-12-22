@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ChapterDao {
 
+    @Query("SELECT * FROM chapters ORDER BY novel_id ASC, position ASC")
+    fun observeAll(): Flow<List<ChapterEntity>>
+
     @Query("SELECT * FROM chapters WHERE novel_id = :novelId ORDER BY position ASC")
     fun observeByNovel(novelId: Long): Flow<List<ChapterEntity>>
 

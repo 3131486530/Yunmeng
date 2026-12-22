@@ -77,7 +77,10 @@ fun ReaderScreen(
     val application = LocalContext.current.applicationContext as YunmengApplication
     val viewModel: BookshelfViewModel = viewModel(
         factory = viewModelFactory {
-            initializer { BookshelfViewModel(application.container.novelDao) }
+            initializer { BookshelfViewModel(
+                    novelDao = application.container.novelDao,
+                    chapterDao = application.container.chapterDao,
+                ) }
         },
     )
     val novels by viewModel.novels.collectAsStateWithLifecycle()

@@ -3,6 +3,7 @@
     <string name="app_name">云云梦梦</string>
 
     <string name="nav_bookshelf">书架</string>
+    <string name="nav_kakuyomu">轻小说</string>
     <string name="nav_workspace">工作区</string>
     <string name="nav_reader">阅读</string>
     <string name="nav_settings">设置</string>
@@ -103,4 +104,30 @@
     <string name="search_empty">没有找到匹配的章节。</string>
     <string name="search_result_count">共 %1$d 条结果</string>
     <string name="action_search">搜索</string>
+
+    <!-- 底部导航与退出提示 -->
+    <string name="press_again_to_exit">再按一次退出应用</string>
+
+    <!-- 书架批量管理与悬浮按钮 -->
+    <string name="bookshelf_batch">批量管理</string>
+    <string name="bookshelf_exit_batch">退出批量</string>
+    <string name="bookshelf_select_all">全选</string>
+    <string name="bookshelf_unselect_all">取消全选</string>
+    <string name="bookshelf_selected_count">已选 %1$d 项</string>
+    <string name="bookshelf_empty_create">新建小说</string>
+    <string name="bookshelf_import_book">导入作品</string>
+
+    <!-- 写作统计 -->
+    <string name="stats_title">写作统计</string>
+    <string name="stats_today_words">今日更新字数</string>
+    <string name="stats_book_rank">作品字数排行</string>
+    <string name="stats_empty">还没有作品数据</string>
+    <string name="stats_word_count">%1$d 字</string>
+
+    <!-- 轻小说 -->
+    <string name="kakuyomu_title">轻小说</string>
+    <string name="kakuyomu_loading">正在获取 kakuyomu 周榜</string>
+    <string name="kakuyomu_failed">榜单加载失败</string>
+    <string name="kakuyomu_retry">重试</string>
+    <string name="kakuyomu_weekly_all">kakuyomu 全站周榜</string>
 </resources>
