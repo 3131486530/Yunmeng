@@ -542,9 +542,10 @@ private fun MonthHeader(label: String, count: Int) {
 private fun WallTile(publication: KakuyomuPublication, onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val tileWidth = maxWidth
             Box {
                 KakuyomuCoverImage(
-                    width = maxWidth,
+                    width = tileWidth,
                     url = publication.coverUrl,
                     contentDescription = publication.title,
                     retryable = true,

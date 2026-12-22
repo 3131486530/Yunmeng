@@ -388,7 +388,7 @@ object KakuyomuClient {
             kind = KakuyomuPublicationKind.of(node.text("kind")),
             title = title,
             catchphrase = node.text("catchphrase"),
-            coverUrl = node.optJSONObject("thumbnail")?.text("src"),
+            coverUrl = node.optJSONObject("thumbnail")?.text("src").orEmpty(),
             authors = publicationAuthorsOf(node.optJSONArray("authors")),
             releasedAt = node.text("releasedAt"),
         )
