@@ -63,11 +63,11 @@ object KakuyomuClient {
 
         val collected = linkedMapOf<String, KakuyomuWork>()
         document.select("[class*=RankingWorkBox_workCard]").forEach { card ->
-            val link = card.selectFirst("a[href^=/works/]") ?: return@forEach
+            val link = card.selectFirst("a[href^='/works/']") ?: return@forEach
             val workId = workIdPattern.find(link.attr("href"))?.groupValues?.get(1) ?: return@forEach
             val title = link.text().trim().ifEmpty { card.selectFirst("h3")?.text()?.trim().orEmpty() }
             if (title.isEmpty()) return@forEach
-            val author = card.selectFirst("a[href^=/users/]")?.text()?.trim().orEmpty()
+            val author = card.selectFirst("a[href^='/users/']")?.text()?.trim().orEmpty()
             val genre = card.select("[class*=genre], [class*=Genre]")
                 .firstOrNull()?.text()?.trim().orEmpty()
             val rank = ranks[workId] ?: 0
@@ -96,17 +96,18 @@ object KakuyomuClient {
             val rank = mark.text().trim().toIntOrNull() ?: return@forEach
             var node: org.jsoup.nodes.Element? = mark.parent()
             var depth = 0
-            while (node != null && depth < 4) {
-                val cards = node.select("[class*=RankingWorkBox_workCard]")
+            while (depth < 4) {
+                val current: org.jsoup.nodes.Element = node ?: break
+                val cards = current.select("[class*=RankingWorkBox_workCard]")
                 if (cards.size == 1) {
-                    val href = cards.first().selectFirst("a[href^=/works/]")?.attr("href").orEmpty()
+                    val href = cards.first().selectFirst("a[href^='/works/']")?.attr("href").orEmpty()
                     val workId = workIdPattern.find(href)?.groupValues?.get(1)
                     if (workId != null) {
                         ranks.putIfAbsent(workId, rank)
                         return@forEach
                     }
                 }
-                node = node.parent()
+                node = current.parent()
                 depth++
             }
         }
