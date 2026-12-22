@@ -7,6 +7,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,10 @@ class KakuyomuWorkViewModel(
     private val _favorite = MutableStateFlow(false)
     val favorite: StateFlow<Boolean> = _favorite.asStateFlow()
 
+    /** 书籍化作品：空列表就是这部没出过书，界面不出该块。 */
+    private val _publications = MutableStateFlow<List<KakuyomuPublication>>(emptyList())
+    val publications: StateFlow<List<KakuyomuPublication>> = _publications.asStateFlow()
+
     private val _events = MutableSharedFlow<KakuyomuFavoriteEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<KakuyomuFavoriteEvent> = _events.asSharedFlow()
 
@@ -64,6 +69,15 @@ class KakuyomuWorkViewModel(
                     _state.value = KakuyomuWorkUiState.Failure(error.message.orEmpty())
                 }
             reloadLocal()
+            loadPublications()
+        }
+    }
+
+    /** 书籍化信息只是补充，取不到就当这部没出过书，不影响目录与正文。 */
+    private fun loadPublications() {
+        viewModelScope.launch {
+            _publications.value = runCatching { KakuyomuClient.fetchWorkPublications(workId) }
+                .getOrDefault(emptyList())
         }
     }
 

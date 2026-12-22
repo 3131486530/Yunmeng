@@ -30,6 +30,7 @@ import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
@@ -132,6 +133,35 @@ fun YunmengApp() {
                     onBack = { navController.popBackStack() },
                     onOpenEpisode = { id, episodeId, _ ->
                         navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episodeId))
+                    },
+                    onOpenPublication = { slug, title ->
+                        navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KAKUYOMU_PUBLICATION_ROUTE,
+                arguments = listOf(
+                    navArgument("slug") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                val slug = entry.arguments?.getString("slug").orEmpty()
+                KakuyomuPublicationScreen(
+                    slug = slug,
+                    initialTitle = entry.arguments?.getString("title").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { id, _ ->
+                        navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
+                    },
+                    onOpenPublication = { nextSlug, nextTitle ->
+                        navController.navigate(
+                            Routes.kakuyomuPublication(slug = nextSlug, title = nextTitle),
+                        )
                     },
                 )
             }

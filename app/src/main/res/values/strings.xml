@@ -202,4 +202,26 @@
     <string name="kakuyomu_entry_empty">还没收藏作品，作品页点星标即可收藏</string>
     <string name="kakuyomu_entry_count">已收藏 %1$d 部作品</string>
     <string name="kakuyomu_entry_latest">已收藏 %1$d 部 · 最近《%2$s》</string>
+    <string name="kakuyomu_publications">书籍化作品</string>
+    <string name="kakuyomu_publication_count">共 %1$d 本</string>
+    <string name="kakuyomu_publication_upcoming">预约中</string>
+    <string name="kakuyomu_publication_failed">没有取到这本书的信息</string>
+    <string name="kakuyomu_publication_intro">简介</string>
+    <string name="kakuyomu_publication_intro_expand">展开全部</string>
+    <string name="kakuyomu_publication_intro_collapse">收起</string>
+    <string name="kakuyomu_publication_product_info">出版信息</string>
+    <string name="kakuyomu_publication_release_date">发售日</string>
+    <string name="kakuyomu_publication_release_date_upcoming">发售日（预约中）</string>
+    <string name="kakuyomu_publication_release_today">今天发售</string>
+    <string name="kakuyomu_publication_release_in_days">%1$s（还有 %2$d 天）</string>
+    <string name="kakuyomu_publication_release_passed">%1$s（%2$d 天前发售）</string>
+    <string name="kakuyomu_publication_publisher">出版社</string>
+    <string name="kakuyomu_publication_label">书系</string>
+    <string name="kakuyomu_publication_format">判型</string>
+    <string name="kakuyomu_publication_isbn">ISBN</string>
+    <string name="kakuyomu_publication_price">定价</string>
+    <string name="kakuyomu_publication_source">原作</string>
+    <string name="kakuyomu_publication_source_read">阅读原作</string>
+    <string name="kakuyomu_publication_source_episodes">共 %1$d 话</string>
+    <string name="kakuyomu_publication_related">相关书籍</string>
 </resources>

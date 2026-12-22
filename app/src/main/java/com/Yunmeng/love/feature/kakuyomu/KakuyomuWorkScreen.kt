@@ -74,6 +74,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 
@@ -90,6 +91,7 @@ fun KakuyomuWorkScreen(
     initialRank: Int,
     onBack: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
+    onOpenPublication: (slug: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -99,6 +101,7 @@ fun KakuyomuWorkScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val favorite by viewModel.favorite.collectAsStateWithLifecycle()
+    val publications by viewModel.publications.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val favoritedHint = stringResource(R.string.kakuyomu_favorited_hint)
     val unfavoritedHint = stringResource(R.string.kakuyomu_unfavorited_hint)
@@ -170,7 +173,9 @@ fun KakuyomuWorkScreen(
                 detail = current.detail,
                 initialRank = initialRank,
                 progress = progress,
+                publications = publications,
                 onOpenEpisode = onOpenEpisode,
+                onOpenPublication = onOpenPublication,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -214,7 +219,9 @@ private fun KakuyomuWorkContent(
     detail: KakuyomuWorkDetail,
     initialRank: Int,
     progress: KakuyomuProgress?,
+    publications: List<KakuyomuPublication>,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
+    onOpenPublication: (slug: String, title: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var descending by remember(detail.id) { mutableStateOf(false) }
@@ -255,6 +262,8 @@ private fun KakuyomuWorkContent(
                 },
                 onToggleOrder = { descending = !descending },
                 onOpenEpisode = onOpenEpisode,
+                publications = publications,
+                onOpenPublication = onOpenPublication,
             )
         }
         items(items = rows, key = { row -> row.key }) { row ->
@@ -287,6 +296,8 @@ private fun WorkHeader(
     onClearFilters: () -> Unit,
     onToggleOrder: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
+    publications: List<KakuyomuPublication>,
+    onOpenPublication: (slug: String, title: String) -> Unit,
 ) {
     var introExpanded by remember(detail.id) { mutableStateOf(false) }
     val total = detail.episodes.size
@@ -412,6 +423,13 @@ private fun WorkHeader(
                     }
                 }
             }
+        }
+        if (publications.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            KakuyomuPublicationSection(
+                publications = publications,
+                onOpenPublication = onOpenPublication,
+            )
         }
         Spacer(modifier = Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

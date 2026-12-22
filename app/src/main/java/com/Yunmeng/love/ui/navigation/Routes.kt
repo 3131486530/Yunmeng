@@ -1,5 +1,6 @@
 package com.Yunmeng.love.ui.navigation
 
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.MenuBook
@@ -47,6 +48,11 @@ object Routes {
 
     const val KAKUYOMU_FAVORITES = "kakuyomu_favorites"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
+
+    // 书籍化作品详情：slug 是站点书籍标识，title 只用于加载期顶栏，取不到时留空
+    const val KAKUYOMU_PUBLICATION_ROUTE = "kakuyomu_publication/{slug}?title={title}"
+    fun kakuyomuPublication(slug: String, title: String) =
+        "kakuyomu_publication/${Uri.encode(slug)}?title=${Uri.encode(title)}"
 }
 
 /**

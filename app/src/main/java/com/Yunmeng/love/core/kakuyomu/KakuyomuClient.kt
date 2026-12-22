@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.util.LinkedHashMap
@@ -241,6 +242,182 @@ object KakuyomuClient {
         return node.childNodes().joinToString(separator = "") { child -> nodeText(child) }
     }
 
+    /**
+     * 作品页顶部的书籍化作品。
+     *
+     * 站点只把这份信息写在作品页 HTML 的缓存里，取不到就当这部没出过书，不打扰目录展示。
+     */
+    suspend fun fetchWorkPublications(workId: String): List<KakuyomuPublication> =
+        withContext(Dispatchers.IO) {
+            if (workId.isBlank()) return@withContext emptyList()
+            publicationsCache[workId]?.let { return@withContext it }
+            val result = runCatching {
+                parseWorkPublications(html = getText("/works/$workId"), workId = workId)
+            }.getOrDefault(emptyList())
+            if (result.isNotEmpty()) publicationsCache[workId] = result
+            result
+        }
+
+    /** 书籍化详情页：页面里带全出版信息、原作与相关书籍，不需要二次请求。 */
+    suspend fun fetchPublicationDetail(slug: String): KakuyomuPublicationDetail =
+        withContext(Dispatchers.IO) {
+            if (slug.isBlank()) throw KakuyomuException(MESSAGE_PUBLICATION_MISSING)
+            val html = getText("/publication/entry/$slug")
+            parsePublicationDetail(html) ?: throw KakuyomuException(MESSAGE_PUBLICATION_MISSING)
+        }
+
+    private fun parseWorkPublications(html: String, workId: String): List<KakuyomuPublication> {
+        val state = apolloStateOf(nextPageProps(html)) ?: return emptyList()
+        val work = state.optJSONObject("Work:$workId") ?: run {
+            var found: JSONObject? = null
+            val keys = state.keys()
+            while (keys.hasNext()) {
+                val value = state.optJSONObject(keys.next()) ?: continue
+                if (value.optBoolean("hasPublication", false)) {
+                    found = value
+                    break
+                }
+            }
+            found
+        } ?: return emptyList()
+        val nodes = work.optJSONObject("publicMediaFranchisedWorks")?.optJSONArray("nodes")
+            ?: return emptyList()
+        val result = mutableListOf<KakuyomuPublication>()
+        for (index in 0 until nodes.length()) {
+            val publication = toPublication(deref(state = state, value = nodes.opt(index))) ?: continue
+            if (result.any { it.slug == publication.slug }) continue
+            result.add(publication)
+        }
+        return result
+    }
+
+    private fun parsePublicationDetail(html: String): KakuyomuPublicationDetail? {
+        val pageProps = nextPageProps(html) ?: return null
+        val work = pageProps.optJSONObject("query")?.optJSONObject("mediaFranchisedWorkV2")
+            ?: pageProps.optJSONObject("mediaFranchisedWorkV2")
+            ?: return null
+        val id = work.text("id")
+        val slug = work.text("slug")
+        if (id.isEmpty() && slug.isEmpty()) return null
+
+        var sourceWorkId = ""
+        var sourceWorkTitle = ""
+        var sourceWorkAuthorName = ""
+        var sourceWorkEpisodeCount = 0
+        work.optJSONArray("works")?.let { array ->
+            for (index in 0 until array.length()) {
+                val entry = array.optJSONObject(index) ?: continue
+                val entryId = entry.text("id")
+                val entryTitle = entry.text("title")
+                // 站点把原作和同一世界的其他作品都放在 works 里，第一个有标题的才是原作
+                if (entryId.isEmpty() || entryTitle.isEmpty()) continue
+                sourceWorkId = entryId
+                sourceWorkTitle = entryTitle
+                sourceWorkAuthorName = entry.optJSONObject("author")
+                    ?.text("activityName")
+                    ?.ifEmpty { entry.optJSONObject("author")?.text("name").orEmpty() }
+                    .orEmpty()
+                sourceWorkEpisodeCount = entry.optInt("publicEpisodeCount")
+                break
+            }
+        }
+
+        val related = mutableListOf<KakuyomuPublication>()
+        work.optJSONArray("relatedMediaFranchisedWorksV2")?.let { array ->
+            for (index in 0 until array.length()) {
+                val item = toPublication(array.optJSONObject(index)) ?: continue
+                if (item.slug == slug) continue
+                if (related.any { it.slug == item.slug }) continue
+                if (related.size >= RELATED_LIMIT) break
+                related.add(item)
+            }
+        }
+
+        return KakuyomuPublicationDetail(
+            id = id.ifEmpty { slug },
+            slug = slug,
+            kind = KakuyomuPublicationKind.of(work.text("kind")),
+            title = work.text("title").ifEmpty { "無題" },
+            catchphrase = work.text("catchphrase"),
+            introduction = work.text("introduction"),
+            coverUrl = work.optJSONObject("thumbnail")?.text("src").orEmpty(),
+            coverBackgroundColor = work.text("coverBackgroundColor"),
+            authors = publicationAuthorsOf(work.optJSONArray("authors")),
+            sourceWorkId = sourceWorkId,
+            sourceWorkTitle = sourceWorkTitle,
+            sourceWorkAuthorName = sourceWorkAuthorName,
+            sourceWorkEpisodeCount = sourceWorkEpisodeCount,
+            publisher = work.text("publisher"),
+            releasedAt = work.text("releasedAt"),
+            labelName = work.optJSONObject("label")?.text("name").orEmpty(),
+            bookFormat = work.text("bookFormat"),
+            isbn = work.text("isbn"),
+            priceTag = work.text("priceTag"),
+            relatedPublications = related,
+        )
+    }
+
+    private fun toPublication(entry: JSONObject?): KakuyomuPublication? {
+        if (entry == null) return null
+        val slug = entry.text("slug")
+        val title = entry.text("title")
+        if (slug.isEmpty() || title.isEmpty()) return null
+        return KakuyomuPublication(
+            id = entry.text("id").ifEmpty { slug },
+            slug = slug,
+            kind = KakuyomuPublicationKind.of(entry.text("kind")),
+            title = title,
+            catchphrase = entry.text("catchphrase"),
+            coverUrl = entry.optJSONObject("thumbnail")?.text("src").orEmpty(),
+            authors = publicationAuthorsOf(entry.optJSONArray("authors")),
+            releasedAt = entry.text("releasedAt"),
+        )
+    }
+
+    private fun publicationAuthorsOf(array: JSONArray?): List<KakuyomuPublicationAuthor> {
+        if (array == null || array.length() == 0) return emptyList()
+        val result = mutableListOf<KakuyomuPublicationAuthor>()
+        for (index in 0 until array.length()) {
+            val entry = array.optJSONObject(index) ?: continue
+            val name = entry.text("name").ifEmpty { entry.text("activityName") }
+            if (name.isEmpty()) continue
+            result.add(
+                KakuyomuPublicationAuthor(
+                    name = name,
+                    role = entry.text("role"),
+                    url = entry.text("url"),
+                ),
+            )
+        }
+        return result
+    }
+
+    private fun nextPageProps(html: String): JSONObject? {
+        if (html.isEmpty()) return null
+        val raw = Jsoup.parse(html).selectFirst("script#__NEXT_DATA__")?.data().orEmpty()
+        if (raw.isEmpty()) return null
+        val decoded = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return decoded.optJSONObject("props")?.optJSONObject("pageProps")
+    }
+
+    private fun apolloStateOf(pageProps: JSONObject?): JSONObject? =
+        pageProps?.optJSONObject("__APOLLO_STATE__")?.takeIf { it.length() > 0 }
+
+    /** 站点缓存里的关联对象写成 {"__ref": "WorkDetail:id"}，这里换成真实对象。 */
+    private fun deref(state: JSONObject, value: Any?): JSONObject? {
+        val obj = value as? JSONObject ?: return null
+        val ref = obj.text("__ref")
+        if (ref.isEmpty()) return obj
+        return state.optJSONObject(ref)
+    }
+
+    /** 字段缺失与显式 null 都当空串，避免把字符串 "null" 写进界面。 */
+    private fun JSONObject.text(key: String): String {
+        val value = opt(key) ?: return ""
+        if (value == JSONObject.NULL) return ""
+        return value.toString().trim()
+    }
+
     private fun getText(path: String): String {
         val request = Request.Builder()
             .url(BASE_URL + path)
@@ -285,6 +462,9 @@ object KakuyomuClient {
     private const val MESSAGE_WORK_MISSING = "作品不存在或已下架"
     private const val MESSAGE_EPISODE_EMPTY = "这一话没有取到正文，可能是会员限定内容"
     private const val MESSAGE_FORBIDDEN = "站点拒绝了这次访问，请稍后再试"
+    private const val MESSAGE_PUBLICATION_MISSING = "没有取到这本书的信息"
+    private const val RELATED_LIMIT = 12
+    private const val PUBLICATION_CACHE_SIZE = 40
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -294,6 +474,15 @@ object KakuyomuClient {
             override fun removeEldestEntry(
                 eldest: MutableMap.MutableEntry<String, KakuyomuWorkDetail>?,
             ): Boolean = size > DETAIL_CACHE_SIZE
+        },
+    )
+
+    /** 书籍化作品缓存：按作品 ID 存，翻回同一部作品不再请求站点。 */
+    private val publicationsCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<KakuyomuPublication>>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, List<KakuyomuPublication>>?,
+            ): Boolean = size > PUBLICATION_CACHE_SIZE
         },
     )
 
