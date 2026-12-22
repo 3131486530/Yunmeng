@@ -141,7 +141,13 @@ fun YunmengApp() {
                         navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
                     },
                     onOpenAuthor = { screenName, authorName ->
-                        navController.navigate(Routes.kakuyomuAuthor(screenName = screenName, authorName = authorName))
+                        navController.navigate(
+                            Routes.kakuyomuAuthor(
+                                screenName = screenName,
+                                authorName = authorName,
+                                currentWorkId = workId,
+                            ),
+                        )
                     },
                 )
             }
@@ -154,15 +160,24 @@ fun YunmengApp() {
                         nullable = true
                         defaultValue = ""
                     },
+                    navArgument("workId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
                 ),
             ) { entry ->
                 val screenName = entry.arguments?.getString("screenName").orEmpty()
                 KakuyomuAuthorScreen(
                     screenName = screenName,
                     initialName = entry.arguments?.getString("name").orEmpty(),
+                    currentWorkId = entry.arguments?.getString("workId").orEmpty(),
                     onBack = { navController.popBackStack() },
                     onOpenWork = { id, _ ->
                         navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
+                    },
+                    onOpenPublication = { slug, title ->
+                        navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
                     },
                 )
             }

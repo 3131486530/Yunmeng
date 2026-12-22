@@ -486,19 +486,32 @@ object KakuyomuClient {
     }
 
     /**
-     * 作者主页：作者信息与作品列表都在同一个页面的 Apollo 缓存里，一次请求拿全。
+     * 作者作品页：站点 `/users/{screenName}/works` 每页固定 50 部，`?page=N` 翻页，
+     * 第 1 页用干净路径。作者信息与作品列表在同一页的 Apollo 缓存里，一次请求拿全。
      */
-    suspend fun fetchAuthor(screenName: String): KakuyomuAuthor = withContext(Dispatchers.IO) {
+    suspend fun fetchAuthor(screenName: String, page: Int = 1): KakuyomuAuthor = withContext(Dispatchers.IO) {
         val name = screenName.trim().removePrefix("/users/").removePrefix("@")
         if (name.isEmpty()) throw KakuyomuException("作者主页地址为空")
-        parseAuthor(getText("/users/$name"), name)
+        val safePage = if (page < 1) 1 else page
+        val path = "/users/$name/works" + if (safePage > 1) "?page=$safePage" else ""
+        parseAuthor(getText(path), name, safePage)
+    }
+
+    /** 只有页面主账号的节点带作品列表字段，用来在 screenName 对不上时兜底认人。 */
+    private fun hasAuthorWorks(node: JSONObject): Boolean {
+        val keys = node.keys()
+        while (keys.hasNext()) {
+            if (keys.next().startsWith("worksInLastEpisodePublishedOrder")) return true
+        }
+        return false
     }
 
     /**
-     * 解析作者主页：按 screenName 认账号节点，作品列表挂在带参数的字段名下
-     * （如 `worksInLastEpisodePublishedOrder({"first":12})`），因此按前缀取。
+     * 解析作者作品页：按 screenName 认账号节点，作品列表挂在带参数的字段名下
+     * （`worksInLastEpisodePublishedOrder({"first":50,"offset":0})`），因此按前缀取，
+     * 是否还有下一页取该字段的 `pageInfo.hasNextPage`。
      */
-    private fun parseAuthor(html: String, screenName: String): KakuyomuAuthor {
+    private fun parseAuthor(html: String, screenName: String, page: Int = 1): KakuyomuAuthor {
         val state = apolloStateOf(nextPageProps(html)) ?: throw KakuyomuException("作者主页解析失败")
         var account: JSONObject? = null
         val accountKeys = state.keys()
@@ -511,15 +524,21 @@ object KakuyomuClient {
                 account = node
                 break
             }
-            if (account == null && node.text("screenName").isNotEmpty()) account = node
+            // 作者作品页会带上页面上其他账号节点，兜底只认可带作品列表字段的主账号
+            if (account == null && node.text("screenName").isNotEmpty() && hasAuthorWorks(node)) {
+                account = node
+            }
         }
         val node = account ?: throw KakuyomuException("找不到该作者")
         var nodes: JSONArray? = null
+        var hasNextPage = false
         val fieldKeys = node.keys()
         while (fieldKeys.hasNext()) {
             val field = fieldKeys.next()
             if (!field.startsWith("worksInLastEpisodePublishedOrder")) continue
-            nodes = node.optJSONObject(field)?.optJSONArray("nodes")
+            val connection = node.optJSONObject(field)
+            nodes = connection?.optJSONArray("nodes")
+            hasNextPage = connection?.optJSONObject("pageInfo")?.optBoolean("hasNextPage") ?: false
             break
         }
         val works = mutableListOf<KakuyomuAuthorWork>()
@@ -539,6 +558,7 @@ object KakuyomuClient {
                     episodeCount = work.optInt("publicEpisodeCount"),
                     characterCount = work.optInt("totalCharacterCount"),
                     updatedAt = work.text("lastEpisodePublishedAt").ifEmpty { null },
+                    publicationSlug = publicationSlugOf(work.text("publicationEntryPath")),
                 ),
             )
         }
@@ -549,8 +569,15 @@ object KakuyomuClient {
             profile = node.text("profileText"),
             totalWorks = if (totalWorks > 0) totalWorks else works.size,
             works = works,
+            page = page,
+            // 站点没给 pageInfo（或字段缺失）时，用总数兜底判断还有没有下一页
+            hasNextPage = hasNextPage || (totalWorks > page * KAKUYOMU_AUTHOR_PAGE_SIZE),
         )
     }
+
+    /** `/publication/entry/{slug}` 取最后一段；没有书籍化时站点给 null/空串，返回空。 */
+    private fun publicationSlugOf(entryPath: String): String =
+        entryPath.trim().trimEnd('/').substringAfterLast('/')
 
     private fun getText(path: String): String {
         val request = Request.Builder()
