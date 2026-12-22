@@ -489,7 +489,7 @@ private fun FavoriteRowContent(
                 text = meta.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             entry.progress?.let { progress ->

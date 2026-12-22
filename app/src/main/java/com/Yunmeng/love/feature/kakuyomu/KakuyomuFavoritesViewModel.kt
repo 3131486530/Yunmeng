@@ -109,13 +109,14 @@ class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewMo
 
     fun setSort(sort: KakuyomuFavoritesSort) {
         if (sort == _state.value.sort) return
-        // 与旧版一致：没有阅读记录时仍切到「最近阅读」（按收藏时间排），另给一句说明
-        val noReading = sort == KakuyomuFavoritesSort.ReadDesc &&
-            progressCache.values.all { it == null }
+        // 没有进度可排时不硬切到「最近阅读」，只提示，避免排序名不副实
+        if (sort == KakuyomuFavoritesSort.ReadDesc && progressCache.values.all { it == null }) {
+            _events.tryEmit(KakuyomuFavoritesEvent.NoReadingHistory)
+            return
+        }
         _state.update { it.copy(sort = sort) }
         rebuild()
         viewModelScope.launch { store.saveSortMode(sort.key) }
-        if (noReading) _events.tryEmit(KakuyomuFavoritesEvent.NoReadingHistory)
     }
 
     fun setQuery(value: String) {
