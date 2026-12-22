@@ -272,9 +272,9 @@ private fun WorkHeader(
             )
             Spacer(modifier = Modifier.height(4.dp))
         }
-        if (detail.updatedAt.isNotBlank()) {
+        if (!detail.updatedAt.isNullOrBlank()) {
             Text(
-                text = stringResource(R.string.kakuyomu_recent_update, formatKakuyomuDate(detail.updatedAt)),
+                text = stringResource(R.string.kakuyomu_recent_update, formatKakuyomuDate(detail.updatedAt.orEmpty())),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -458,10 +458,10 @@ private fun EpisodeRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (episode.publishedAt.isNotBlank()) {
+            if (!episode.publishedAt.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = formatKakuyomuDate(episode.publishedAt),
+                    text = formatKakuyomuDate(episode.publishedAt.orEmpty()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
