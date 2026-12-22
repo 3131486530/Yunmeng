@@ -100,7 +100,7 @@ object KakuyomuClient {
                 val current: org.jsoup.nodes.Element = node ?: break
                 val cards = current.select("[class*=RankingWorkBox_workCard]")
                 if (cards.size == 1) {
-                    val href = cards.first().selectFirst("a[href^='/works/']")?.attr("href").orEmpty()
+                    val href = cards.firstOrNull()?.selectFirst("a[href^='/works/']")?.attr("href").orEmpty()
                     val workId = workIdPattern.find(href)?.groupValues?.get(1)
                     if (workId != null) {
                         ranks.putIfAbsent(workId, rank)
