@@ -26,8 +26,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.BookmarkAdded
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,9 +66,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
@@ -99,6 +108,21 @@ fun KakuyomuFavoritesScreen(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // 从作品页回来时进度可能刚被写过，重新读一遍再显示；首次进入的 ON_RESUME 跳过
+    var enteredOnce by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
+            if (enteredOnce) {
+                viewModel.refresh()
+            } else {
+                enteredOnce = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -272,37 +296,44 @@ fun KakuyomuFavoritesScreen(
                     description = stringResource(R.string.kakuyomu_favorites_empty_desc),
                 )
 
+                // 与旧版一致：先看「只看有更新」这道筛选，再落到搜索无结果
                 state.visible.isEmpty() -> {
-                    if (state.effectiveQuery.isNotEmpty()) {
+                    if (state.onlyUpdated) {
+                        FilteredEmptyState(onShowAll = { viewModel.setOnlyUpdated(false) })
+                    } else {
                         EmptyState(
-                            icon = Icons.Filled.Search,
+                            icon = Icons.Filled.SearchOff,
                             title = stringResource(
                                 R.string.kakuyomu_favorites_no_result,
                                 state.effectiveQuery,
                             ),
                             description = null,
                         )
-                    } else {
-                        FilteredEmptyState(onShowAll = { viewModel.setOnlyUpdated(false) })
                     }
                 }
 
-                else -> LazyColumn(
+                else -> PullToRefreshBox(
+                    isRefreshing = state.refreshing,
+                    onRefresh = viewModel::refresh,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        bottom = 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(items = state.visible, key = { it.favorite.workId }) { entry ->
-                        SwipeableFavoriteRow(
-                            onClick = { onOpenWork(entry.favorite.workId) },
-                            onLongClick = { actionTarget = entry.favorite },
-                            onSwipeRemove = { viewModel.remove(entry.favorite) },
-                        ) {
-                            FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items = state.visible, key = { it.favorite.workId }) { entry ->
+                            SwipeableFavoriteRow(
+                                onClick = { onOpenWork(entry.favorite.workId) },
+                                onLongClick = { actionTarget = entry.favorite },
+                                onSwipeRemove = { viewModel.remove(entry.favorite) },
+                            ) {
+                                FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                            }
                         }
                     }
                 }
@@ -396,6 +427,7 @@ private fun SummaryRow(
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.error,
+                textDecoration = TextDecoration.Underline,
                 modifier = Modifier.clickable(onClick = onToggleOnlyUpdated),
             )
         }
@@ -462,11 +494,20 @@ private fun FavoriteRowContent(
             )
             entry.progress?.let { progress ->
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = progressLine(progress),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.BookmarkAdded,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = progressLine(progress),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
         IconButton(onClick = onRemove) {
@@ -588,7 +629,7 @@ private fun FilteredEmptyState(onShowAll: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
-                imageVector = Icons.Filled.Star,
+                imageVector = Icons.Outlined.CheckCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.size(40.dp),

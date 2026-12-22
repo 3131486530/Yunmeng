@@ -44,6 +44,7 @@ data class KakuyomuFavoriteEntry(
 
 data class KakuyomuFavoritesUiState(
     val loaded: Boolean = false,
+    val refreshing: Boolean = false,
     val sort: KakuyomuFavoritesSort = KakuyomuFavoritesSort.SavedDesc,
     val onlyUpdated: Boolean = false,
     val query: String = "",
@@ -108,14 +109,13 @@ class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewMo
 
     fun setSort(sort: KakuyomuFavoritesSort) {
         if (sort == _state.value.sort) return
-        // 「最近阅读」没有进度可排时明确告知，而不是静默按收藏时间排
-        if (sort == KakuyomuFavoritesSort.ReadDesc && progressCache.values.all { it == null }) {
-            _events.tryEmit(KakuyomuFavoritesEvent.NoReadingHistory)
-            return
-        }
+        // 与旧版一致：没有阅读记录时仍切到「最近阅读」（按收藏时间排），另给一句说明
+        val noReading = sort == KakuyomuFavoritesSort.ReadDesc &&
+            progressCache.values.all { it == null }
         _state.update { it.copy(sort = sort) }
         rebuild()
         viewModelScope.launch { store.saveSortMode(sort.key) }
+        if (noReading) _events.tryEmit(KakuyomuFavoritesEvent.NoReadingHistory)
     }
 
     fun setQuery(value: String) {
@@ -169,10 +169,13 @@ class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewMo
 
     /** 刷新一遍本地进度（下拉刷新与从作品页返回时用）。 */
     fun refresh() {
+        if (_state.value.refreshing) return
         viewModelScope.launch {
+            _state.update { it.copy(refreshing = true) }
             progressCache.clear()
             loadMissingProgress(items)
             rebuild()
+            _state.update { it.copy(refreshing = false) }
         }
     }
 
