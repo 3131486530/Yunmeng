@@ -76,7 +76,6 @@ import kotlinx.coroutines.launch
 
 /** 赛事海报是横图，按 16:9 裁切，列表里不占太多高度。 */
 private const val POSTER_ASPECT = 1.78f
-private const val POSTER_WIDTH_DP = 108
 private const val WORK_LIST_POSTER_DP = 66
 
 /**
@@ -761,7 +760,7 @@ fun ContestEntryCard(onClick: () -> Unit) {
     }
 }
 
-/** 赛事卡片：海报、状态、件数、宣传语，再给「参赛作品」「赛事要项」两个去处。 */
+/** 赛事卡片：整宽赛事图在上，状态、件数、宣传语在下面，再给「参赛作品」「赛事要项」两个去处。 */
 @Composable
 private fun ContestCard(
     contest: KakuyomuContest,
@@ -771,49 +770,46 @@ private fun ContestCard(
 ) {
     Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Column(modifier = Modifier.clickable(onClick = onOpenWorks).padding(12.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                ContestPoster(url = contest.coverUrl, width = POSTER_WIDTH_DP.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = contest.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        contest.statuses.forEach { status ->
-                            ContestStatusBadge(status)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        if (contest.hasWorkCount) {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_contest_work_count, contest.workCountText),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (contest.closed && contest.closedLabel.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.kakuyomu_contest_closed_label, contest.closedLabel),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (contest.hasCatchphrase) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = contest.catchphrase,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            // 赛事图整宽摆上面，跟赛事要项页同一个版式；标题、赛况、宣传语都排在图片下面。
+            ContestPoster(url = contest.coverUrl)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = contest.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                contest.statuses.forEach { status ->
+                    ContestStatusBadge(status)
+                    Spacer(Modifier.width(6.dp))
                 }
+                if (contest.hasWorkCount) {
+                    Text(
+                        text = stringResource(R.string.kakuyomu_contest_work_count, contest.workCountText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (contest.closed && contest.closedLabel.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.kakuyomu_contest_closed_label, contest.closedLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (contest.hasCatchphrase) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = contest.catchphrase,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Spacer(Modifier.height(4.dp))
             Row(
@@ -909,16 +905,23 @@ private fun ContestWorkCard(
     }
 }
 
-/** 海报；没有海报或地址不合法时留同尺寸灰块，卡片高度不跳。 */
-/** width 传 null 时铺满可用宽度；赛事卡片给它固定小宽，卡片高度才稳。 */
+/** 赛场图：width 传 null 时铺满可用宽度、按原图比例整张显示；没有图或地址不合法时留灰块，卡片高度不跳。 */
 @Composable
 private fun ContestPoster(url: String, width: Dp? = null, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val imageLoader = remember(context) { YunmengImageLoader.get(context) }
     val target = url.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    // 整宽时按原图比例完整显示，不裁边、不留灰底；有定宽的海报位仍按海报比例裁切铺满。
+    val sizeModifier = if (width == null) {
+        Modifier
+            .fillMaxWidth()
+            .then(if (target == null) Modifier.aspectRatio(POSTER_ASPECT) else Modifier)
+    } else {
+        Modifier.width(width).aspectRatio(POSTER_ASPECT)
+    }
     Box(
-        modifier = (if (width == null) modifier.fillMaxWidth() else modifier.width(width))
-            .aspectRatio(POSTER_ASPECT)
+        modifier = modifier
+            .then(sizeModifier)
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
@@ -934,8 +937,8 @@ private fun ContestPoster(url: String, width: Dp? = null, modifier: Modifier = M
                 model = target,
                 imageLoader = imageLoader,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                modifier = if (width == null) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+                contentScale = if (width == null) ContentScale.Fit else ContentScale.Crop,
             )
         }
     }

@@ -55,12 +55,13 @@ private const val COVER_ASPECT = 0.703f
 /**
  * 书籍封面。
  *
- * 给了 url 就按站点封面地址加载真图：加载期间露占位底色与书图标，成功后真图盖住；
+ * 给了 url 就按站点封面原图地址加载真图：加载期间露占位底色与书图标，成功后真图盖住；
  * 失败才叠一层重试图标（retryable 时点一下重新请求）。没 url 时保持占位块，卡片高度不跳。
+ * fullWidth 时铺满父布局并按原图比例完整显示，用于简介页把封面整张摆在上方。
  */
 @Composable
 fun KakuyomuCoverImage(
-    width: Dp,
+    width: Dp = 0.dp,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 6.dp,
     tint: Color? = null,
@@ -68,6 +69,7 @@ fun KakuyomuCoverImage(
     compact: Boolean = true,
     retryable: Boolean = false,
     contentDescription: String? = null,
+    fullWidth: Boolean = false,
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { YunmengImageLoader.get(context) }
@@ -75,10 +77,17 @@ fun KakuyomuCoverImage(
     var attempt by remember(requestUrl) { mutableIntStateOf(0) }
     var failed by remember(requestUrl) { mutableStateOf(false) }
     val canRetry = retryable && requestUrl != null
+    // 整宽封面由图片自身比例定高；没有图时才退回 0.703 的占位比例，避免高度塌成 0。
+    val sizeModifier = if (fullWidth) {
+        Modifier
+            .fillMaxWidth()
+            .then(if (requestUrl == null) Modifier.aspectRatio(COVER_ASPECT) else Modifier)
+    } else {
+        Modifier.width(width).aspectRatio(COVER_ASPECT)
+    }
     Box(
         modifier = modifier
-            .width(width)
-            .aspectRatio(COVER_ASPECT)
+            .then(sizeModifier)
             .clip(RoundedCornerShape(cornerRadius))
             .background(tint ?: MaterialTheme.colorScheme.surfaceContainerHighest)
             .then(
@@ -105,8 +114,8 @@ fun KakuyomuCoverImage(
                     model = requestUrl,
                     imageLoader = imageLoader,
                     contentDescription = contentDescription,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
+                    modifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+                    contentScale = if (fullWidth) ContentScale.Fit else ContentScale.Crop,
                     onSuccess = { failed = false },
                     onError = { failed = true },
                 )
@@ -124,14 +133,13 @@ fun KakuyomuCoverImage(
 }
 
 /**
- * 小尺寸封面（列表、相关书籍）只值一张小图，kdkw 的 cover_1000 换成 cover_500，省一多半流量；
- * 详情页主封面按原地址取大图。地址不像 http(s) 的一律当没有封面。
+ * 封面一律按站点原图地址取：列表、相关书籍、简介页都不再换缩略图，避免糊图；
+ * compact 参数只为兼容既有调用点保留。地址不像 http(s) 的一律当没有封面。
  */
 private fun coverRequestUrl(url: String?, compact: Boolean): String? {
     val trimmed = url?.trim().orEmpty()
     if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
-    if (!compact) return trimmed
-    return trimmed.replace("cover_1000", "cover_500")
+    return trimmed
 }
 
 /** 介质角标（小说 / 漫画 / 影像 / 书籍）。 */

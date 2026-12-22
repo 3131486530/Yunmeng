@@ -191,7 +191,7 @@ private fun PublicationBody(
 @Composable
 private fun PublicationHeader(detail: KakuyomuPublicationDetail) {
     val accent = parseHexColor(detail.coverBackgroundColor) ?: MaterialTheme.colorScheme.primary
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -201,18 +201,19 @@ private fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                 ),
             )
             .padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 书籍封面整张摆上面（原图比例、不裁边），书名与作者等信息排在封面下面。
         KakuyomuCoverImage(
-            width = 116.dp,
             cornerRadius = 8.dp,
             tint = parseHexColor(detail.coverBackgroundColor),
             url = detail.coverUrl,
             compact = false,
             retryable = true,
             contentDescription = detail.title,
+            fullWidth = true,
         )
-        Column(modifier = Modifier.weight(1f)) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
