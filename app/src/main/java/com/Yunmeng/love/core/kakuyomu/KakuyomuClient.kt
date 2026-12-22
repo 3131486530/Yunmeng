@@ -719,6 +719,44 @@ object KakuyomuClient {
             KakuyomuContestParser.parseDetail(html, segment, closed)
         }
 
+    /**
+     * 自主企划首页：`/user_events` 一次给出開催中与最新结束两段，站点不分页。
+     *
+     * 開催中实测五百多条一起下发，响应体约 1MB，但只发一次请求，
+     * 比照赛事的 GraphQL 分页更省事：站点这边本来就没有分页参数。
+     */
+    suspend fun fetchUserEvents(): KakuyomuUserEventFeed = withContext(Dispatchers.IO) {
+        val html = getText(USER_EVENTS_PATH)
+        if (!html.contains("userEvents-inProgress") && !html.contains("userEvents-ended")) {
+            throw KakuyomuException(MESSAGE_USER_EVENT_MISSING)
+        }
+        KakuyomuUserEventParser.parseFeed(html)
+    }
+
+    /** 已结束的自主企划：站点每页 150 条，翻页靠 `/user_events/closed?page=N`。 */
+    suspend fun fetchClosedUserEvents(page: Int = 1): KakuyomuUserEventClosedFeed =
+        withContext(Dispatchers.IO) {
+            val safePage = if (page < 1) 1 else page
+            val path = if (safePage > 1) "$USER_EVENTS_CLOSED_PATH?page=$safePage" else USER_EVENTS_CLOSED_PATH
+            val html = getText(path)
+            if (!html.contains("userEvents-ended")) {
+                throw KakuyomuException(MESSAGE_USER_EVENT_MISSING)
+            }
+            KakuyomuUserEventParser.parseClosedFeed(html, safePage)
+        }
+
+    /** 自主企划详情：地址只有数字 ID，`closed`、`new` 这类入口不算企划。 */
+    suspend fun fetchUserEventDetail(id: String): KakuyomuUserEventDetail = withContext(Dispatchers.IO) {
+        val eventId = id.trim().substringBefore('?').trimEnd('/').substringAfterLast('/')
+        if (eventId.isEmpty() || !eventId.all { it.isDigit() }) {
+            throw KakuyomuException(MESSAGE_USER_EVENT_MISSING)
+        }
+        val html = getText("$USER_EVENTS_PATH/$eventId")
+        val detail = KakuyomuUserEventParser.parseDetail(html, eventId)
+        if (detail.isEmpty) throw KakuyomuException(MESSAGE_USER_EVENT_MISSING)
+        detail
+    }
+
     /** 赛事地址可能带查询串或整条 URL，统一按最后一段当 slug。 */
     private fun contestSegmentOf(slug: String): String {
         val segment = slug.trim().substringBefore('?').trimEnd('/').substringAfterLast('/')
@@ -800,6 +838,9 @@ object KakuyomuClient {
     private const val CONTEST_OPEN_LIMIT = 50
     private const val CONTEST_CLOSED_PAGE_SIZE = 40
     private const val MESSAGE_CONTEST_MISSING = "没有取到这场赛事，可能站点结构已调整"
+    private const val USER_EVENTS_PATH = "/user_events"
+    private const val USER_EVENTS_CLOSED_PATH = "/user_events/closed"
+    private const val MESSAGE_USER_EVENT_MISSING = "没有取到这个自主企划，可能站点结构已调整"
     private const val CONTEST_NODE_FIELDS =
         "pathSegment title catchphrase mainImagePath appliedWorkCount closedAt " +
             "isInApplicationPeriod isInSelectionPeriod isClosed"

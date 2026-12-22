@@ -67,6 +67,14 @@ object Routes {
         "kakuyomu_author/${Uri.encode(screenName)}?name=${Uri.encode(authorName)}" +
             "&workId=${Uri.encode(currentWorkId)}"
 
+    // 自主企划（用户动态）：列表两栏在同一个页面切，详情按企划 ID 进
+    const val KAKUYOMU_USER_EVENTS = "kakuyomu_user_events"
+
+    // 企划详情：id 是站点数字 ID，title 只用于加载期顶栏，取不到时留空
+    const val KAKUYOMU_USER_EVENT_DETAIL_ROUTE = "kakuyomu_user_event_detail/{eventId}?title={title}"
+    fun kakuyomuUserEventDetail(eventId: String, title: String) =
+        "kakuyomu_user_event_detail/${Uri.encode(eventId)}?title=${Uri.encode(title)}"
+
     // 书籍化作品详情：slug 是站点书籍标识，title 只用于加载期顶栏，取不到时留空
     const val KAKUYOMU_PUBLICATION_ROUTE = "kakuyomu_publication/{slug}?title={title}"
     fun kakuyomuPublication(slug: String, title: String) =

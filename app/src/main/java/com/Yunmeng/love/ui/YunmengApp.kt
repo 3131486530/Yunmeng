@@ -37,6 +37,8 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventDetailScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
@@ -116,6 +118,7 @@ fun YunmengApp() {
                     onOpenFavorites = { navController.navigate(Routes.KAKUYOMU_FAVORITES) },
                     onOpenPublications = { navController.navigate(Routes.KAKUYOMU_PUBLICATIONS) },
                     onOpenContests = { navController.navigate(Routes.KAKUYOMU_CONTESTS) },
+                    onOpenUserEvents = { navController.navigate(Routes.KAKUYOMU_USER_EVENTS) },
                 )
             }
             composable(Routes.KAKUYOMU_CONTESTS) {
@@ -189,6 +192,34 @@ fun YunmengApp() {
                                 category = category,
                             )
                         )
+                    },
+                )
+            }
+            composable(Routes.KAKUYOMU_USER_EVENTS) {
+                KakuyomuUserEventsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenDetail = { id, title ->
+                        navController.navigate(Routes.kakuyomuUserEventDetail(eventId = id, title = title))
+                    },
+                )
+            }
+            composable(
+                Routes.KAKUYOMU_USER_EVENT_DETAIL_ROUTE,
+                arguments = listOf(
+                    navArgument("eventId") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                KakuyomuUserEventDetailScreen(
+                    id = entry.arguments?.getString("eventId").orEmpty(),
+                    initialTitle = entry.arguments?.getString("title").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { workId ->
+                        navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
                     },
                 )
             }
