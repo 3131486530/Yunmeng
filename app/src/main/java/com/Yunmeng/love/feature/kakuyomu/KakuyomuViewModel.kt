@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
+import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFeedPage
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.kakuyomu.KakuyomuRankingGenre
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -41,6 +43,7 @@ data class KakuyomuUiState(
     val hideRead: Boolean = false,
     val history: List<String> = emptyList(),
     val readWorkIds: Set<String> = emptySet(),
+    val favorites: List<KakuyomuFavorite> = emptyList(),
 ) {
 
     /** 有关键词即搜索模式：此时显示排序项，标题不再写「周榜」。 */
@@ -78,6 +81,7 @@ class KakuyomuViewModel(private val store: KakuyomuLocalStore) : ViewModel() {
     private suspend fun restore() {
         val prefs = runCatching { store.readSearchPrefs() }.getOrDefault(KakuyomuSearchPrefs())
         val readIds = runCatching { store.readWorkIds() }.getOrDefault(emptySet())
+        val favorites = runCatching { store.favoritesFlow().first() }.getOrDefault(emptyList())
         _state.update { current ->
             current.copy(
                 restoring = false,
@@ -93,6 +97,7 @@ class KakuyomuViewModel(private val store: KakuyomuLocalStore) : ViewModel() {
                 hideRead = prefs.hideRead,
                 history = prefs.history,
                 readWorkIds = readIds,
+                favorites = favorites,
             )
         }
         refresh()
@@ -102,7 +107,8 @@ class KakuyomuViewModel(private val store: KakuyomuLocalStore) : ViewModel() {
     fun refreshReadIds() {
         viewModelScope.launch {
             val readIds = runCatching { store.readWorkIds() }.getOrNull() ?: return@launch
-            _state.update { it.copy(readWorkIds = readIds) }
+            val favorites = runCatching { store.favoritesFlow().first() }.getOrDefault(_state.value.favorites)
+            _state.update { it.copy(readWorkIds = readIds, favorites = favorites) }
         }
     }
 

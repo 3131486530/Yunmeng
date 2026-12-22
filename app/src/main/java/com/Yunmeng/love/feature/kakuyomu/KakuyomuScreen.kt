@@ -1,11 +1,14 @@
 package com.Yunmeng.love.feature.kakuyomu
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,19 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +42,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,10 +79,10 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 轻小说首页：搜索、筛选、最近搜索、只看未读与滚动续页。
+ * 轻小说首页：对齐旧版 KakuyomuPage 的层次。
  *
- * 搜索框固定在标题下方，筛选条跟着列表滚，与旧版 KakuyomuPage 的层次一致；
- * 关键词为空看榜单，有关键词看搜索结果，两边的筛选条按模式切换。
+ * 标题、收藏入口、搜索框、最近搜索与筛选条都固定在顶部，只有作品列表滚动；
+ * 关键词为空看榜单，有关键词看搜索结果，筛选项按模式切换成排序或题材周期篇幅。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,333 +106,407 @@ fun KakuyomuScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.kakuyomu_title)) },
-                actions = {
-                    IconButton(onClick = onOpenFavorites) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = stringResource(R.string.kakuyomu_favorites_title),
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            KakuyomuSearchField(
-                keyword = state.keyword,
-                onSearch = viewModel::submitSearch,
-                onClear = viewModel::clearSearch,
-            )
-            if (!state.searching && state.history.isNotEmpty()) {
-                SearchHistoryRow(
-                    history = state.history,
-                    onPick = viewModel::submitSearch,
-                    onForget = viewModel::forgetKeyword,
-                    onClearAll = viewModel::clearHistory,
+    // 输入框内容与已生效关键词分开：敲字时筛选条立刻切模式，回车才真正搜
+    var draft by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.keyword) { draft = state.keyword }
+    val searching = draft.trim().isNotEmpty()
+
+    Scaffold(modifier = modifier.fillMaxSize()) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                 )
-            }
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                when {
-                    state.initialLoading -> LoadingBlock()
-                    state.failed -> FailureBlock(onRetry = viewModel::refresh)
-                    else -> FeedList(
-                        state = state,
-                        onOpenWork = onOpenWork,
-                        onOpenFavorites = onOpenFavorites,
-                        onRefresh = viewModel::refresh,
-                        onLoadMore = viewModel::loadMore,
-                        onGenre = viewModel::setGenre,
-                        onPeriod = viewModel::setPeriod,
-                        onLength = viewModel::setLength,
-                        onOrder = viewModel::setOrder,
-                        onToggleHideRead = viewModel::toggleHideRead,
+                Spacer(Modifier.height(12.dp))
+                val latestFavorite = remember(state.favorites) { state.favorites.maxByOrNull { it.savedAt } }
+                FavoriteEntryCard(
+                    count = state.favorites.size,
+                    latestTitle = latestFavorite?.title.orEmpty(),
+                    onClick = onOpenFavorites,
+                )
+                Spacer(Modifier.height(12.dp))
+                KakuyomuSearchField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    onSubmit = { viewModel.submitSearch(draft) },
+                    onClear = {
+                        draft = ""
+                        viewModel.clearSearch()
+                    },
+                )
+                if (draft.isEmpty() && state.history.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    SearchHistoryRow(
+                        history = state.history,
+                        onPick = { keyword ->
+                            draft = keyword
+                            viewModel.submitSearch(keyword)
+                        },
+                        onClear = { viewModel.clearHistory() },
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                FilterBar(
+                    searching = searching,
+                    genre = state.genre,
+                    period = state.period,
+                    length = state.length,
+                    order = state.order,
+                    hideRead = state.hideRead,
+                    onGenre = viewModel::setGenre,
+                    onPeriod = viewModel::setPeriod,
+                    onLength = viewModel::setLength,
+                    onOrder = viewModel::setOrder,
+                    onToggleHideRead = { viewModel.toggleHideRead() },
+                )
             }
+            FeedBody(
+                state = state,
+                onRefresh = { viewModel.refresh() },
+                onOpenWork = onOpenWork,
+            )
         }
     }
 }
 
+/** 搜索框：圆角输入框，左侧放大镜，右侧清空与提交。 */
 @Composable
 private fun KakuyomuSearchField(
-    keyword: String,
-    onSearch: (String) -> Unit,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
     onClear: () -> Unit,
 ) {
-    var draft by rememberSaveable { mutableStateOf(keyword) }
-    LaunchedEffect(keyword) { draft = keyword }
-
     OutlinedTextField(
-        value = draft,
-        onValueChange = { draft = it },
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        placeholder = { Text(stringResource(R.string.kakuyomu_search_hint)) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        shape = RoundedCornerShape(12.dp),
+        placeholder = {
+            Text(
+                text = stringResource(R.string.kakuyomu_search_hint),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        leadingIcon = {
+            Icon(imageVector = Icons.Filled.Search, contentDescription = null)
+        },
         trailingIcon = {
-            if (draft.isNotEmpty()) {
-                IconButton(onClick = { draft = ""; onClear() }) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.kakuyomu_search_clear))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = onClear) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.kakuyomu_search_clear),
+                        )
+                    }
+                }
+                IconButton(onClick = onSubmit) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = stringResource(R.string.kakuyomu_search_history),
+                    )
                 }
             }
         },
+        textStyle = MaterialTheme.typography.bodyMedium,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch(draft) }),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
     )
 }
 
-/** 最近搜索：点词回填并重新搜索，长按删除单条，右侧一键清空。 */
+/** 最近搜索：标题行带清除，下面是可横滚的关键词。 */
 @Composable
 private fun SearchHistoryRow(
     history: List<String>,
     onPick: (String) -> Unit,
-    onForget: (String) -> Unit,
-    onClearAll: () -> Unit,
+    onClear: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.kakuyomu_search_history),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            TextButton(onClick = onClearAll) {
-                Text(stringResource(R.string.kakuyomu_search_history_clear))
+            TextButton(onClick = onClear) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_search_history_clear),
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            history.forEach { word ->
-                AssistChip(
-                    onClick = { onPick(word) },
-                    label = { Text(word, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.kakuyomu_search_history_clear),
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable { onForget(word) },
-                        )
-                    },
-                )
+            history.forEach { keyword ->
+                HistoryChip(keyword = keyword, onClick = { onPick(keyword) })
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FeedList(
-    state: KakuyomuUiState,
-    onOpenWork: (KakuyomuWork) -> Unit,
-    onOpenFavorites: () -> Unit,
-    onRefresh: () -> Unit,
-    onLoadMore: () -> Unit,
+private fun HistoryChip(keyword: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(modifier = Modifier.padding(end = 8.dp)) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = keyword,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 筛选条：搜索模式一条排序，榜单模式题材一行、周期与篇幅一行。
+ *
+ * 「只看未读」是本地开关，两种模式都挂在最后一条末尾。
+ */
+@Composable
+private fun FilterBar(
+    searching: Boolean,
+    genre: KakuyomuRankingGenre,
+    period: KakuyomuRankingPeriod,
+    length: KakuyomuRankingLength,
+    order: KakuyomuSearchOrder,
+    hideRead: Boolean,
     onGenre: (KakuyomuRankingGenre) -> Unit,
     onPeriod: (KakuyomuRankingPeriod) -> Unit,
     onLength: (KakuyomuRankingLength) -> Unit,
     onOrder: (KakuyomuSearchOrder) -> Unit,
     onToggleHideRead: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val reachedEnd by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - 2
+    val hideReadChip: @Composable () -> Unit = {
+        FilterChipItem(
+            label = stringResource(R.string.kakuyomu_hide_read),
+            selected = hideRead,
+            onClick = onToggleHideRead,
+        )
+    }
+    if (searching) {
+        ChipRow {
+            KakuyomuSearchOrder.entries.forEach { item ->
+                FilterChipItem(
+                    label = item.label,
+                    selected = order == item,
+                    onClick = { onOrder(item) },
+                )
+            }
+            FilterSeparator()
+            hideReadChip()
+        }
+        return
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ChipRow {
+            KakuyomuRankingGenre.entries.forEach { item ->
+                FilterChipItem(
+                    label = item.label,
+                    selected = genre == item,
+                    onClick = { onGenre(item) },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        ChipRow {
+            KakuyomuRankingPeriod.entries.forEach { item ->
+                FilterChipItem(
+                    label = item.label,
+                    selected = period == item,
+                    onClick = { onPeriod(item) },
+                )
+            }
+            FilterSeparator()
+            KakuyomuRankingLength.entries.forEach { item ->
+                FilterChipItem(
+                    label = item.label,
+                    selected = length == item,
+                    onClick = { onLength(item) },
+                )
+            }
+            FilterSeparator()
+            hideReadChip()
         }
     }
-    LaunchedEffect(reachedEnd) {
-        if (reachedEnd) onLoadMore()
-    }
+}
 
+@Composable
+private fun ChipRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun FilterChipItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Box(modifier = Modifier.padding(end = 8.dp)) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (selected) colors.secondaryContainer else Color.Transparent)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) colors.secondaryContainer else colors.outline.copy(alpha = 0.4f),
+                    shape = shape,
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterSeparator() {
+    Box(modifier = Modifier.padding(end = 8.dp)) {
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        )
+    }
+}
+
+/** 列表主体：加载中转圈，其余情况一律可下拉刷新。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FeedBody(
+    state: KakuyomuUiState,
+    onRefresh: () -> Unit,
+    onOpenWork: (KakuyomuWork) -> Unit,
+) {
+    if (state.initialLoading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+    val listState = rememberLazyListState()
+    val visible = state.visible
     PullToRefreshBox(
         isRefreshing = state.loading && state.works.isNotEmpty(),
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            item { FavoriteEntryCard(onClick = onOpenFavorites) }
-            item {
-                FilterBar(
-                    state = state,
-                    onGenre = onGenre,
-                    onPeriod = onPeriod,
-                    onLength = onLength,
-                    onOrder = onOrder,
-                    onToggleHideRead = onToggleHideRead,
-                )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val error = state.error
+            when {
+                error != null && state.works.isEmpty() -> item {
+                    ViewportSlot {
+                        MessageBlock(message = error, retryable = true, onRetry = onRefresh)
+                    }
+                }
+
+                state.works.isEmpty() -> item {
+                    ViewportSlot {
+                        MessageBlock(
+                            message = stringResource(
+                                if (state.searching) R.string.kakuyomu_search_empty else R.string.kakuyomu_rank_empty,
+                            ),
+                            retryable = false,
+                            onRetry = onRefresh,
+                        )
+                    }
+                }
+
+                // 只看未读把这一页全滤掉：有下一页说明还在往后找，没有就说清楚怎么恢复
+                visible.isEmpty() -> item {
+                    ViewportSlot {
+                        MessageBlock(
+                            message = stringResource(
+                                if (state.hasNextPage) R.string.kakuyomu_filling else R.string.kakuyomu_filtered_all,
+                            ),
+                            retryable = false,
+                            onRetry = onRefresh,
+                        )
+                    }
+                }
+
+                else -> {
+                    items(items = visible, key = { it.id }) { work ->
+                        WorkCard(
+                            work = work,
+                            read = work.id in state.readWorkIds,
+                            onClick = { onOpenWork(work) },
+                        )
+                    }
+                    item { ListFooter(loadingMore = state.loadingMore, hasNextPage = state.hasNextPage) }
+                }
             }
-            item {
-                Text(
-                    text = if (state.searching) {
-                        stringResource(R.string.kakuyomu_search_result_title)
-                    } else {
-                        stringResource(R.string.kakuyomu_rank_title, state.genre.label, state.period.label)
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            items(items = state.visible, key = { it.id }) { work ->
-                RankRow(work = work, read = work.id in state.readWorkIds, onClick = { onOpenWork(work) })
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 68.dp)
-                        .height(0.5.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant),
-                )
-            }
-            item {
-                ListFooter(
-                    state = state,
-                    onRetry = onRefresh,
-                    onToggleHideRead = onToggleHideRead,
-                )
-            }
-            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }
 
+/** 空态与错误态也撑满一屏，保证仍能下拉刷新。 */
 @Composable
-private fun FilterBar(
-    state: KakuyomuUiState,
-    onGenre: (KakuyomuRankingGenre) -> Unit,
-    onPeriod: (KakuyomuRankingPeriod) -> Unit,
-    onLength: (KakuyomuRankingLength) -> Unit,
-    onOrder: (KakuyomuSearchOrder) -> Unit,
-    onToggleHideRead: () -> Unit,
-) {
-    Row(
+private fun androidx.compose.foundation.lazy.LazyItemScope.ViewportSlot(content: @Composable () -> Unit) {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .fillParentMaxHeight()
+            .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        FilterMenuChip(
-            title = stringResource(R.string.kakuyomu_filter_genre),
-            current = state.genre.label,
-            options = KakuyomuRankingGenre.entries.map { genre -> genre.label to { onGenre(genre) } },
-        )
-        FilterMenuChip(
-            title = stringResource(R.string.kakuyomu_filter_period),
-            current = state.period.label,
-            options = KakuyomuRankingPeriod.entries.map { period -> period.label to { onPeriod(period) } },
-        )
-        if (state.searching) {
-            FilterMenuChip(
-                title = stringResource(R.string.kakuyomu_filter_order),
-                current = state.order.label,
-                options = KakuyomuSearchOrder.entries.map { order -> order.label to { onOrder(order) } },
-            )
-        } else {
-            FilterMenuChip(
-                title = stringResource(R.string.kakuyomu_filter_length),
-                current = state.length.label,
-                options = KakuyomuRankingLength.entries.map { length -> length.label to { onLength(length) } },
-            )
-        }
-        FilterChip(
-            selected = state.hideRead,
-            onClick = onToggleHideRead,
-            label = { Text(stringResource(R.string.kakuyomu_hide_read)) },
-        )
+        content()
     }
 }
 
 @Composable
-private fun FilterMenuChip(
-    title: String,
-    current: String,
-    options: List<Pair<String, () -> Unit>>,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
-            onClick = { expanded = true },
-            label = { Text(stringResource(R.string.kakuyomu_filter_value, title, current)) },
-            trailingIcon = {
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-            },
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (label, action) ->
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    onClick = {
-                        expanded = false
-                        action()
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ListFooter(
-    state: KakuyomuUiState,
-    onRetry: () -> Unit,
-    onToggleHideRead: () -> Unit,
-) {
-    val hint = when {
-        state.loadingMore -> stringResource(R.string.kakuyomu_filling)
-        state.hideRead && state.filteredAll && state.hasNextPage -> stringResource(R.string.kakuyomu_filling)
-        state.hideRead && state.filteredAll -> stringResource(R.string.kakuyomu_filtered_all)
-        state.works.isEmpty() && state.searching -> stringResource(R.string.kakuyomu_search_empty)
-        state.works.isEmpty() -> stringResource(R.string.kakuyomu_rank_empty)
-        state.error != null -> state.error.orEmpty()
-        !state.hasNextPage -> stringResource(R.string.kakuyomu_no_more)
-        else -> null
-    }
-
+private fun MessageBlock(message: String, retryable: Boolean, onRetry: () -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+        modifier = Modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (state.loadingMore) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-        if (hint != null) {
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (state.hideRead && state.filteredAll) {
-            TextButton(onClick = onToggleHideRead) {
-                Text(stringResource(R.string.kakuyomu_hide_read))
-            }
-        }
-        if (state.error != null && state.works.isNotEmpty()) {
-            TextButton(onClick = onRetry) {
+        Text(
+            text = message,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (retryable) {
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onRetry) {
                 Text(stringResource(R.string.kakuyomu_retry))
             }
         }
@@ -442,177 +514,218 @@ private fun ListFooter(
 }
 
 @Composable
-private fun LoadingBlock() {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator()
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(stringResource(R.string.kakuyomu_loading))
-    }
-}
-
-@Composable
-private fun FailureBlock(onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.CloudOff,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.outline,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(stringResource(R.string.kakuyomu_failed), style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(8.dp))
-        IconButton(onClick = onRetry) {
-            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_retry))
+private fun ListFooter(loadingMore: Boolean, hasNextPage: Boolean) {
+    when {
+        loadingMore -> Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
         }
-        Text(stringResource(R.string.kakuyomu_retry), style = MaterialTheme.typography.labelLarge)
-    }
-}
 
-/** 一行作品：名次、标题、作者与题材、更新日期，右侧已读标记。 */
-@Composable
-fun RankRow(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = if (work.rank > 0) work.rank.toString() else "·",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (work.rank in 1..3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.width(36.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        hasNextPage -> Spacer(Modifier.height(16.dp))
+
+        else -> Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = work.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                text = stringResource(R.string.kakuyomu_no_more),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val meta = listOf(
-                work.author,
-                kakuyomuGenreLabelOf(work.genre),
-                work.serialStatusLabel,
-            ).filter { it.isNotBlank() }.joinToString(separator = " · ")
+        }
+    }
+}
+
+/** 榜单条目：名次、标题、状态徽标一行，元信息与简介依次往下。 */
+@Composable
+fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val status = work.serialStatusLabel
+    val hasStatus = status.isNotBlank() && status != "状態不明" && status != "状态不明"
+    val episodeMeta = if (work.episodeCount > 0) {
+        stringResource(R.string.kakuyomu_episode_count, work.episodeCount)
+    } else {
+        ""
+    }
+    val characterMeta = if (work.characterCount > 0) {
+        stringResource(R.string.kakuyomu_character_count, work.characterCount)
+    } else {
+        ""
+    }
+    val updatedMeta = updatedDay(work.updatedAt)
+        ?.let { day -> stringResource(R.string.kakuyomu_updated_prefix, day) }
+        .orEmpty()
+    val meta = listOf(
+        work.author,
+        kakuyomuGenreLabelOf(work.genre),
+        episodeMeta,
+        characterMeta,
+        updatedMeta,
+    ).filter { it.isNotBlank() }.joinToString(separator = " · ")
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(modifier = Modifier.clickable(onClick = onClick).padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                if (work.rank > 0) {
+                    RankBadge(rank = work.rank)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = work.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (read) {
+                    Spacer(Modifier.width(8.dp))
+                    ReadBadge()
+                }
+                if (hasStatus) {
+                    Spacer(Modifier.width(8.dp))
+                    StatusBadge(label = status)
+                }
+            }
             if (meta.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = meta,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            val episodeMeta = if (work.episodeCount > 0) {
-                stringResource(R.string.kakuyomu_episode_meta, work.episodeCount, work.characterCount)
-            } else {
-                ""
-            }
-            val updatedMeta = updatedDay(work.updatedAt)
-                ?.let { day -> stringResource(R.string.kakuyomu_updated_prefix, day) }
-                .orEmpty()
-            val detail = listOf(episodeMeta, updatedMeta)
-                .filter { it.isNotEmpty() }
-                .joinToString(separator = " · ")
-            if (detail.isNotEmpty()) {
+            if (work.introduction.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = detail,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
+                    text = work.introduction.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (read) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-            ) {
-                Text(
-                    text = stringResource(R.string.kakuyomu_read_badge),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    }
+}
+
+/** 榜单名次徽标：前三名用强调色区分，其余走中性色。 */
+@Composable
+private fun RankBadge(rank: Int) {
+    val colors = MaterialTheme.colorScheme
+    val top = rank <= 3
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (top) colors.tertiaryContainer else colors.secondaryContainer,
+    ) {
+        Text(
+            text = stringResource(R.string.kakuyomu_rank_position, rank),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (top) colors.onTertiaryContainer else colors.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
+}
+
+/** 本地有阅读进度就标一个「已读」。 */
+@Composable
+private fun ReadBadge() {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Text(
+            text = stringResource(R.string.kakuyomu_read_badge),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** 连载状态徽标：站点状态文案固定映射配色，未知状态走中性灰。 */
+@Composable
+private fun StatusBadge(label: String) {
+    val color = kakuyomuStatusColor(label)
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
+private fun kakuyomuStatusColor(label: String): Color = when (label) {
+    "連載中", "连载中" -> Color(0xFF1B7F4B)
+    "完結", "完结" -> Color(0xFF1B5E9B)
+    "休載中", "休载中" -> Color(0xFF9A5B00)
+    "公開終了", "公开结束" -> Color(0xFF6B6B6B)
+    else -> Color(0xFF7A7A7A)
 }
 
 /** 收藏入口：有收藏时顺带说最近收藏了哪本。 */
 @Composable
-fun FavoriteEntryCard(onClick: () -> Unit) {
-    val application = LocalContext.current.applicationContext as YunmengApplication
-    val favorites by application.container.kakuyomuLocal.favoritesFlow()
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val latest = favorites.maxByOrNull { it.savedAt }
+fun FavoriteEntryCard(count: Int, latestTitle: String, onClick: () -> Unit) {
     val subtitle = when {
-        favorites.isEmpty() -> stringResource(R.string.kakuyomu_entry_empty)
-        latest == null -> stringResource(R.string.kakuyomu_entry_count, favorites.size)
-        else -> stringResource(R.string.kakuyomu_entry_latest, favorites.size, displayTitleOf(latest))
+        count <= 0 -> stringResource(R.string.kakuyomu_favorites_entry_empty)
+        latestTitle.isBlank() -> stringResource(R.string.kakuyomu_favorites_entry_count, count)
+        else -> stringResource(R.string.kakuyomu_favorites_entry_latest, count, latestTitle)
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Star,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.kakuyomu_favorites_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(8.dp).size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_favorites_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
     }
 }
 
