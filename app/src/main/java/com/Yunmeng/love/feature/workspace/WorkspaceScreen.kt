@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import java.time.Instant
 import java.time.ZoneId
