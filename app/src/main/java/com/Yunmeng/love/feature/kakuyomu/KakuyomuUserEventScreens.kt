@@ -91,65 +91,70 @@ fun KakuyomuUserEventsScreen(
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.kakuyomu_user_event_list_title),
                 onBack = onBack,
-            )
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                UserEventSearchField(
-                    keyword = state.keyword,
-                    onKeywordChange = viewModel::setKeyword,
-                    onClear = viewModel::clearKeyword,
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.tab == KakuyomuUserEventTab.Opened,
-                        onClick = {
-                            viewModel.setTab(KakuyomuUserEventTab.Opened)
-                            scope.launch { listState.scrollToItem(0) }
-                        },
-                        label = { Text(stringResource(R.string.kakuyomu_user_event_tab_opened)) },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    UserEventSearchField(
+                        keyword = state.keyword,
+                        onKeywordChange = viewModel::setKeyword,
+                        onClear = viewModel::clearKeyword,
                     )
-                    FilterChip(
-                        selected = state.tab == KakuyomuUserEventTab.Closed,
-                        onClick = {
-                            viewModel.setTab(KakuyomuUserEventTab.Closed)
-                            scope.launch { listState.scrollToItem(0) }
-                        },
-                        label = { Text(stringResource(R.string.kakuyomu_user_event_tab_closed)) },
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(
-                            R.string.kakuyomu_user_event_section_matched,
-                            state.matched.toString(),
-                            state.loaded.toString(),
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    // 刷新入口收成紧凑样式，别让一个 48dp 的按钮白占一行
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = viewModel::refresh)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.tab == KakuyomuUserEventTab.Opened,
+                            onClick = {
+                                viewModel.setTab(KakuyomuUserEventTab.Opened)
+                                scope.launch { listState.scrollToItem(0) }
+                            },
+                            label = { Text(stringResource(R.string.kakuyomu_user_event_tab_opened)) },
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.kakuyomu_user_event_refresh),
-                            style = MaterialTheme.typography.labelSmall,
+                        FilterChip(
+                            selected = state.tab == KakuyomuUserEventTab.Closed,
+                            onClick = {
+                                viewModel.setTab(KakuyomuUserEventTab.Closed)
+                                scope.launch { listState.scrollToItem(0) }
+                            },
+                            label = { Text(stringResource(R.string.kakuyomu_user_event_tab_closed)) },
                         )
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(
+                                R.string.kakuyomu_user_event_section_matched,
+                                state.matched.toString(),
+                                state.loaded.toString(),
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        // 刷新入口收成紧凑样式，别让一个 48dp 的按钮白占一行
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = viewModel::refresh)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.kakuyomu_user_event_refresh),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
                 }
+                HorizontalDivider()
             }
-            HorizontalDivider()
 
             LazyColumn(
                 state = listState,

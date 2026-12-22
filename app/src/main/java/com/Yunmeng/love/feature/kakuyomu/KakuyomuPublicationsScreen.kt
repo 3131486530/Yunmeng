@@ -159,42 +159,43 @@ fun KakuyomuPublicationsScreen(
                         )
                     }
                 },
-            )
-            GenreKindBar(
-                genre = state.genre,
-                onGenre = viewModel::setGenre,
-                kind = state.kind,
-                onKind = viewModel::setKind,
-            )
-            SearchBlock(
-                draft = draft,
-                onDraftChange = { draft = it },
-                onSubmit = { viewModel.submitKeyword(draft) },
-                onClear = {
-                    draft = ""
-                    viewModel.clearKeyword()
-                },
-                history = state.history,
-                onPickHistory = {
-                    draft = it
-                    viewModel.submitKeyword(it)
-                },
-                onForgetHistory = viewModel::forgetKeyword,
-                onClearHistory = viewModel::clearHistory,
-            )
-            FilterRow(
-                release = state.release,
-                onRelease = viewModel::setRelease,
-                months = state.months,
-                month = state.month,
-                onMonth = viewModel::setMonth,
-                filtered = state.filtered,
-                onClearFilters = {
-                    draft = state.keyword
-                    viewModel.clearFilters()
-                },
-            )
-            SummaryLine(state = state)
+            ) {
+                GenreKindBar(
+                    genre = state.genre,
+                    onGenre = viewModel::setGenre,
+                    kind = state.kind,
+                    onKind = viewModel::setKind,
+                )
+                SearchBlock(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    onSubmit = { viewModel.submitKeyword(draft) },
+                    onClear = {
+                        draft = ""
+                        viewModel.clearKeyword()
+                    },
+                    history = state.history,
+                    onPickHistory = {
+                        draft = it
+                        viewModel.submitKeyword(it)
+                    },
+                    onForgetHistory = viewModel::forgetKeyword,
+                    onClearHistory = viewModel::clearHistory,
+                )
+                FilterRow(
+                    release = state.release,
+                    onRelease = viewModel::setRelease,
+                    months = state.months,
+                    month = state.month,
+                    onMonth = viewModel::setMonth,
+                    filtered = state.filtered,
+                    onClearFilters = {
+                        draft = state.keyword
+                        viewModel.clearFilters()
+                    },
+                )
+                SummaryLine(state = state)
+            }
             PublicationBody(
                 state = state,
                 gridState = gridState,
