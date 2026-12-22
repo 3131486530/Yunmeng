@@ -2,9 +2,13 @@ package com.Yunmeng.love.core.kakuyomu
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import org.jsoup.Jsoup
+import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 
 /** 轻小说榜单条目。 */
@@ -51,7 +55,7 @@ object KakuyomuClient {
             .build()
         val html = client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
-            response.body?.string().orEmpty()
+            response.body.string()
         }
         if (html.isBlank()) error("empty response")
         parseRanking(html)
@@ -113,4 +117,206 @@ object KakuyomuClient {
         }
         return ranks
     }
+
+    /**
+     * 作品详情：详情字段与完整章节目录都走站点 GraphQL，一次往返同时拿到。
+     *
+     * 结果做了一次最近最少使用缓存：详情页打开某话再返回时不必重拉目录。
+     */
+    suspend fun fetchWorkDetail(workId: String): KakuyomuWorkDetail = withContext(Dispatchers.IO) {
+        detailCache[workId]?.let { return@withContext it }
+        val data = postGraphql(WORK_DETAIL_QUERY, JSONObject().put("id", workId))
+        val work = data.optJSONObject("work")
+            ?: throw KakuyomuException(MESSAGE_WORK_MISSING)
+        val detail = parseWorkDetail(work)
+        detailCache[workId] = detail
+        detail
+    }
+
+    /** 章节正文：站点把正文按段落放在章节页的 .widget-episodeBody 里。 */
+    suspend fun fetchEpisodeText(workId: String, episodeId: String): String =
+        withContext(Dispatchers.IO) {
+            val html = getText("/works/$workId/episodes/$episodeId")
+            val text = parseEpisodeBody(html)
+            if (text.isBlank()) throw KakuyomuException(MESSAGE_EPISODE_EMPTY)
+            text
+        }
+
+    /** 目录里展平后的全部话，复用详情缓存，不再单独请求。 */
+    suspend fun fetchAllEpisodes(workId: String): List<KakuyomuEpisode> =
+        fetchWorkDetail(workId).episodes
+
+    /**
+     * 一话正文与相邻话：正文来自章节页，前后话从详情目录里定位。
+     *
+     * 目录取不到不影响正文展示，只是没有上下话按钮。
+     */
+    suspend fun fetchEpisodeContent(workId: String, episodeId: String): KakuyomuEpisodeContent {
+        val text = fetchEpisodeText(workId, episodeId)
+        val episodes = runCatching { fetchAllEpisodes(workId) }.getOrDefault(emptyList())
+        val index = episodes.indexOfFirst { it.id == episodeId }
+        return KakuyomuEpisodeContent(
+            title = episodes.getOrNull(index)?.title.orEmpty(),
+            text = text,
+            previous = if (index > 0) episodes[index - 1] else null,
+            next = if (index >= 0) episodes.getOrNull(index + 1) else null,
+        )
+    }
+
+    private fun parseWorkDetail(work: JSONObject): KakuyomuWorkDetail {
+        val author = work.optJSONObject("author")
+        val screenName = author?.optString("name").orEmpty().trim()
+        val authorName = author?.optString("activityName").orEmpty().trim().ifBlank {
+            screenName.ifBlank { "作者不明" }
+        }
+        val tags = mutableListOf<String>()
+        work.optJSONArray("tagLabels")?.let { array ->
+            for (index in 0 until array.length()) {
+                val tag = array.optString(index).trim()
+                if (tag.isNotEmpty()) tags += tag
+            }
+        }
+        val chapters = mutableListOf<KakuyomuChapterGroup>()
+        val episodes = mutableListOf<KakuyomuEpisode>()
+        work.optJSONArray("tableOfContents")?.let { tableOfContents ->
+            for (index in 0 until tableOfContents.length()) {
+                val group = tableOfContents.optJSONObject(index) ?: continue
+                val groupTitle = group.optJSONObject("chapter")
+                    ?.optString("title").orEmpty().trim().ifEmpty { null }
+                val unions = group.optJSONArray("episodeUnions") ?: continue
+                val groupEpisodes = mutableListOf<KakuyomuEpisode>()
+                for (unionIndex in 0 until unions.length()) {
+                    val node = unions.optJSONObject(unionIndex) ?: continue
+                    // 联合类型里可能夹带非 Episode 的节点，只收 Episode
+                    if (node.optString("__typename") != "Episode") continue
+                    val episodeId = node.optString("id").trim()
+                    if (episodeId.isEmpty()) continue
+                    groupEpisodes += KakuyomuEpisode(
+                        id = episodeId,
+                        title = node.optString("title").trim(),
+                        publishedAt = node.optString("publishedAt").trim().ifEmpty { null },
+                    )
+                }
+                if (groupEpisodes.isEmpty()) continue
+                chapters += KakuyomuChapterGroup(title = groupTitle, episodes = groupEpisodes)
+                episodes += groupEpisodes
+            }
+        }
+        return KakuyomuWorkDetail(
+            id = work.optString("id").trim(),
+            title = work.optString("title").trim(),
+            catchphrase = work.optString("catchphrase").trim(),
+            introduction = work.optString("introduction").trim(),
+            authorName = authorName,
+            authorScreenName = screenName,
+            episodeCount = work.optInt("publicEpisodeCount"),
+            characterCount = work.optInt("totalCharacterCount"),
+            updatedAt = work.optString("lastEpisodePublishedAt").trim().ifEmpty { null },
+            tags = tags,
+            chapters = chapters,
+            episodes = episodes,
+        )
+    }
+
+    /** 正文解析：一段一行，中间的空段落是作者的分段意图，原样保留。 */
+    private fun parseEpisodeBody(html: String): String {
+        if (html.isBlank()) return ""
+        val body = Jsoup.parse(html, BASE_URL).selectFirst(".widget-episodeBody") ?: return ""
+        val paragraphs = body.select("p")
+        if (paragraphs.isEmpty()) return nodeText(body).trim()
+        val lines = paragraphs.map { nodeText(it).replace('\u00a0', ' ').trimEnd().trim() }
+        return lines.dropWhile { it.isEmpty() }.dropLastWhile { it.isEmpty() }.joinToString("\n")
+    }
+
+    /** 拼纯文本：rt/rp 是注音，读起来会重复，直接丢掉；br 视为换行。 */
+    private fun nodeText(node: org.jsoup.nodes.Node): String {
+        if (node is org.jsoup.nodes.TextNode) return node.text()
+        if (node !is org.jsoup.nodes.Element) {
+            return node.childNodes().joinToString(separator = "") { child -> nodeText(child) }
+        }
+        val tag = node.normalName()
+        if (tag == "rt" || tag == "rp") return ""
+        if (tag == "br") return "\n"
+        return node.childNodes().joinToString(separator = "") { child -> nodeText(child) }
+    }
+
+    private fun getText(path: String): String {
+        val request = Request.Builder()
+            .url(BASE_URL + path)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "ja,en;q=0.8")
+            .header("Referer", "$BASE_URL/")
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (response.code == 403) throw KakuyomuException(MESSAGE_FORBIDDEN)
+            if (!response.isSuccessful) throw KakuyomuException("站点返回 HTTP ${response.code}")
+            response.body.string()
+        }
+    }
+
+    private fun postGraphql(query: String, variables: JSONObject): JSONObject {
+        val payload = JSONObject()
+            .put("query", query)
+            .put("variables", variables)
+            .toString()
+        val request = Request.Builder()
+            .url(BASE_URL + GRAPHQL_PATH)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Accept-Language", "ja,en;q=0.8")
+            .header("Referer", "$BASE_URL/")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val text = client.newCall(request).execute().use { response ->
+            if (response.code == 403) throw KakuyomuException(MESSAGE_FORBIDDEN)
+            if (!response.isSuccessful) throw KakuyomuException("站点返回 HTTP ${response.code}")
+            response.body.string()
+        }
+        val decoded = runCatching { JSONObject(text) }.getOrNull()
+            ?: throw KakuyomuException("站点返回了无法识别的内容")
+        return decoded.optJSONObject("data")
+            ?: throw KakuyomuException("站点没有返回作品数据")
+    }
+
+    private const val GRAPHQL_PATH = "/graphql"
+    private const val DETAIL_CACHE_SIZE = 4
+    private const val MESSAGE_WORK_MISSING = "作品不存在或已下架"
+    private const val MESSAGE_EPISODE_EMPTY = "这一话没有取到正文，可能是会员限定内容"
+    private const val MESSAGE_FORBIDDEN = "站点拒绝了这次访问，请稍后再试"
+
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    /** 详情缓存，按最近使用排序，只留几部，避免长篇目录一直占内存。 */
+    private val detailCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, KakuyomuWorkDetail>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, KakuyomuWorkDetail>?,
+            ): Boolean = size > DETAIL_CACHE_SIZE
+        },
+    )
+
+    /** 详情查询：字段与旧版 _workDetailQuery 一致，目录分组取自 tableOfContents。 */
+    private val WORK_DETAIL_QUERY = """
+        query(${'$'}id: ID!) {
+          work(id: ${'$'}id) {
+            id
+            title
+            catchphrase
+            introduction
+            publicEpisodeCount
+            totalCharacterCount
+            lastEpisodePublishedAt
+            tagLabels
+            author { id activityName name }
+            tableOfContents {
+              chapter { title }
+              episodeUnions {
+                __typename
+                ... on Episode { id title publishedAt }
+              }
+            }
+          }
+        }
+    """.trimIndent()
 }

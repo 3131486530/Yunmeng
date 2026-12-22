@@ -28,7 +28,9 @@ import androidx.navigation.navArgument
 import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuEpisodeScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
 import com.Yunmeng.love.feature.search.SearchScreen
@@ -48,8 +50,9 @@ fun YunmengApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    // 底栏只在根页面显示；子页面（作品详情、正文）不带底栏
+    val isRootPage = TopLevelDestination.entries.any { it.route == currentRoute }
     val currentBaseRoute = currentRoute?.substringBefore('/')
-    val isRootPage = TopLevelDestination.entries.any { it.route == currentBaseRoute }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -97,7 +100,47 @@ fun YunmengApp() {
                 )
             }
             composable(Routes.KAKUYOMU) {
-                KakuyomuScreen()
+                KakuyomuScreen(
+                    onOpenWork = { work ->
+                        navController.navigate(Routes.kakuyomuWork(workId = work.id, rank = work.rank))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KAKUYOMU_WORK_ROUTE,
+                arguments = listOf(
+                    navArgument("workId") { type = NavType.StringType },
+                    navArgument("rank") { type = NavType.IntType },
+                ),
+            ) { entry ->
+                val workId = entry.arguments?.getString("workId").orEmpty()
+                val rank = entry.arguments?.getInt("rank") ?: 0
+                KakuyomuWorkScreen(
+                    workId = workId,
+                    initialTitle = "",
+                    initialRank = rank,
+                    onBack = { navController.popBackStack() },
+                    onOpenEpisode = { id, episodeId ->
+                        navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episodeId))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KAKUYOMU_EPISODE_ROUTE,
+                arguments = listOf(
+                    navArgument("workId") { type = NavType.StringType },
+                    navArgument("episodeId") { type = NavType.StringType },
+                ),
+            ) { entry ->
+                val workId = entry.arguments?.getString("workId").orEmpty()
+                val episodeId = entry.arguments?.getString("episodeId").orEmpty()
+                KakuyomuEpisodeScreen(
+                    workId = workId,
+                    episodeId = episodeId,
+                    initialTitle = "",
+                    onBack = { navController.popBackStack() },
+                    onOpenEpisode = { id, episode -> navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) },
+                )
             }
             composable(Routes.STATS) {
                 StatsScreen(onBack = { navController.popBackStack() })

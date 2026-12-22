@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.kakuyomu
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,33 +43,29 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 /**
  * 轻小说根页面。
  *
- * 与旧版一致作为底部导航的第二项，进来即展示 kakuyomu 周榜；
- * 榜单失败时给出错误文案与重试入口，不隐藏失败原因。
+ * 进来直接拉站点全站周榜；条目点进去是作品详情与章节目录。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KakuyomuScreen(
     modifier: Modifier = Modifier,
+    onOpenWork: (KakuyomuWork) -> Unit = {},
     viewModel: KakuyomuViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(title = { Text(stringResource(R.string.kakuyomu_title)) })
         },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (val current = state) {
                 is KakuyomuUiState.Loading -> {
                     Column(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(16.dp))
@@ -81,16 +79,15 @@ fun KakuyomuScreen(
 
                 is KakuyomuUiState.Failure -> {
                     Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 32.dp),
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CloudOff,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.outline,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
@@ -123,7 +120,7 @@ fun KakuyomuScreen(
                             )
                         }
                         items(items = current.works, key = { it.id }) { work ->
-                            RankRow(work = work)
+                            RankRow(work = work, onClick = { onOpenWork(work) })
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -137,12 +134,13 @@ fun KakuyomuScreen(
     }
 }
 
-/** 榜单条目：左侧名次，右侧书名与作者、类型。 */
+/** 榜单条目：左侧名次，右侧书名与作者、类型，点击进入作品详情。 */
 @Composable
-private fun RankRow(work: KakuyomuWork) {
+private fun RankRow(work: KakuyomuWork, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -154,7 +152,10 @@ private fun RankRow(work: KakuyomuWork) {
             textAlign = TextAlign.Center,
             modifier = Modifier.width(36.dp),
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
                 text = work.title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -175,5 +176,11 @@ private fun RankRow(work: KakuyomuWork) {
                 )
             }
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

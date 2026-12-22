@@ -38,6 +38,13 @@ object Routes {
 
     const val EDITOR_ROUTE = "editor/{novelId}/{chapterId}"
     fun editor(novelId: Long, chapterId: Long) = "editor/$novelId/$chapterId"
+
+    // 轻小说子页面：作品详情与目录、单话正文
+    const val KAKUYOMU_WORK_ROUTE = "kakuyomu_work/{workId}/{rank}"
+    fun kakuyomuWork(workId: String, rank: Int) = "kakuyomu_work/$workId/$rank"
+
+    const val KAKUYOMU_EPISODE_ROUTE = "kakuyomu_episode/{workId}/{episodeId}"
+    fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 }
 
 /**
