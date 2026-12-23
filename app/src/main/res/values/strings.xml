@@ -82,6 +82,16 @@
     <string name="settings_install_permission">请允许安装未知来源应用后重试</string>
     <string name="settings_download_failed">下载失败：%1$s</string>
     <string name="settings_install_launched">已调起系统安装器</string>
+    <string name="settings_section_diagnostics">诊断</string>
+    <string name="settings_crash_log">崩溃记录</string>
+    <string name="settings_crash_log_empty">暂无崩溃记录</string>
+    <string name="settings_crash_log_count">最近 %1$d 条 · 最新 %2$s</string>
+    <string name="settings_crash_log_view">查看</string>
+    <string name="settings_crash_log_title">崩溃记录</string>
+    <string name="settings_crash_log_copy">复制</string>
+    <string name="settings_crash_log_close">关闭</string>
+    <string name="settings_crash_log_clear">清空</string>
+    <string name="settings_crash_log_clear_confirm">确认清空？</string>
 
     <!-- 阅读模式 -->
     <string name="reader_toc">目录</string>

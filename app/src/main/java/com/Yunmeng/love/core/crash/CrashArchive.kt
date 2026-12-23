@@ -34,6 +34,13 @@ object CrashArchive {
         }
     }
 
+    /** 一条崩溃记录。 */
+    data class Record(
+        val name: String,
+        val timeLabel: String,
+        val content: String,
+    )
+
     /** 返回最近一条崩溃记录，没有则返回 null。 */
     fun latest(context: Context): String? =
         crashDir(context).listFiles()
@@ -41,8 +48,28 @@ object CrashArchive {
             ?.maxByOrNull { it.lastModified() }
             ?.let { runCatching { it.readText() }.getOrNull() }
 
-    fun clear(context: Context) {
-        runCatching { crashDir(context).listFiles()?.forEach { it.delete() } }
+    /** 按时间倒序返回全部崩溃记录，读取失败的文件直接跳过。 */
+    fun records(context: Context): List<Record> {
+        val files = crashDir(context).listFiles()?.filter { it.isFile } ?: return emptyList()
+        val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        return files
+            .sortedByDescending { it.lastModified() }
+            .mapNotNull { file ->
+                val content = runCatching { file.readText() }.getOrNull() ?: return@mapNotNull null
+                Record(
+                    name = file.name,
+                    timeLabel = formatter.format(Date(file.lastModified())),
+                    content = content,
+                )
+            }
+    }
+
+    /** 清空全部崩溃记录，返回删除的文件数量。 */
+    fun clear(context: Context): Int {
+        val files = crashDir(context).listFiles()?.filter { it.isFile } ?: return 0
+        var removed = 0
+        files.forEach { if (it.delete()) removed++ }
+        return removed
     }
 
     private fun crashDir(context: Context): File =
