@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -110,67 +111,70 @@ fun KakuyomuScreen(
     LaunchedEffect(state.keyword) { draft = state.keyword }
     val searching = draft.trim().isNotEmpty()
 
-    Scaffold(modifier = modifier.fillMaxSize()) { padding ->
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_title),
             ) {
-                Text(
-                    text = stringResource(R.string.kakuyomu_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(10.dp))
-                EntryShortcutRow(
-                    favoriteCount = state.favorites.size,
-                    onOpenPublications = onOpenPublications,
-                    onOpenContests = onOpenContests,
-                    onOpenUserEvents = onOpenUserEvents,
-                    onOpenFavorites = onOpenFavorites,
-                )
-                Spacer(Modifier.height(10.dp))
-                KakuyomuSearchField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    onSubmit = { viewModel.submitSearch(draft) },
-                    onClear = {
-                        draft = ""
-                        viewModel.clearSearch()
-                    },
-                )
-                if (draft.isEmpty() && state.history.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    SearchHistoryRow(
-                        history = state.history,
-                        onPick = { keyword ->
-                            draft = keyword
-                            viewModel.submitSearch(keyword)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 8.dp),
+                ) {
+                    EntryShortcutRow(
+                        favoriteCount = state.favorites.size,
+                        onOpenPublications = onOpenPublications,
+                        onOpenContests = onOpenContests,
+                        onOpenUserEvents = onOpenUserEvents,
+                        onOpenFavorites = onOpenFavorites,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    KakuyomuSearchField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        onSubmit = { viewModel.submitSearch(draft) },
+                        onClear = {
+                            draft = ""
+                            viewModel.clearSearch()
                         },
-                        onClear = { viewModel.clearHistory() },
+                    )
+                    if (draft.isEmpty() && state.history.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        SearchHistoryRow(
+                            history = state.history,
+                            onPick = { keyword ->
+                                draft = keyword
+                                viewModel.submitSearch(keyword)
+                            },
+                            onClear = { viewModel.clearHistory() },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FilterBar(
+                        searching = searching,
+                        genre = state.genre,
+                        period = state.period,
+                        length = state.length,
+                        order = state.order,
+                        hideRead = state.hideRead,
+                        onGenre = viewModel::setGenre,
+                        onPeriod = viewModel::setPeriod,
+                        onLength = viewModel::setLength,
+                        onOrder = viewModel::setOrder,
+                        onToggleHideRead = { viewModel.toggleHideRead() },
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                FilterBar(
-                    searching = searching,
-                    genre = state.genre,
-                    period = state.period,
-                    length = state.length,
-                    order = state.order,
-                    hideRead = state.hideRead,
-                    onGenre = viewModel::setGenre,
-                    onPeriod = viewModel::setPeriod,
-                    onLength = viewModel::setLength,
-                    onOrder = viewModel::setOrder,
-                    onToggleHideRead = { viewModel.toggleHideRead() },
+            }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                FeedBody(
+                    state = state,
+                    onRefresh = { viewModel.refresh() },
+                    onOpenWork = onOpenWork,
                 )
             }
-            FeedBody(
-                state = state,
-                onRefresh = { viewModel.refresh() },
-                onOpenWork = onOpenWork,
-            )
         }
     }
 }
