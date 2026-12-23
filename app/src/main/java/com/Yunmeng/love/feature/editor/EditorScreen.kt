@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MatchCase
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -447,11 +446,11 @@ private fun FindReplacePanel(
                     onClick = { caseSensitive = !caseSensitive },
                     enabled = true,
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.MatchCase,
-                        contentDescription = stringResource(R.string.editor_find_case),
-                        modifier = Modifier.size(20.dp),
-                        tint = if (caseSensitive) {
+                    Text(
+                        text = "Aa",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (caseSensitive) FontWeight.Bold else FontWeight.Normal,
+                        color = if (caseSensitive) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

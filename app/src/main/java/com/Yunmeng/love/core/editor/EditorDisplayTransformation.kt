@@ -3,10 +3,12 @@ package com.Yunmeng.love.core.editor
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
@@ -54,7 +56,7 @@ class EditorDisplayTransformation(
 
         // 倒序插入，避免前面的插入位置失效
         for (index in gapPositions.indices.reversed()) {
-            insert(gapPositions[index], GAP_MARKER)
+            replace(gapPositions[index], gapPositions[index], GAP_MARKER)
         }
 
         if (firstLineIndentChars > 0) {
