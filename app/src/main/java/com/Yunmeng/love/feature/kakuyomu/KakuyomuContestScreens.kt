@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -538,6 +539,8 @@ fun KakuyomuContestDetailScreen(
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // 站点报名表只在网页里有，这里给一个直达入口，避免用户找不到
+    val uriHandler = LocalUriHandler.current
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -680,8 +683,27 @@ fun KakuyomuContestDetailScreen(
                             item(key = "open-works") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                    horizontalArrangement = Arrangement.Center,
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        space = 12.dp,
+                                        alignment = Alignment.CenterHorizontally,
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    TextButton(
+                                        onClick = {
+                                            uriHandler.openUri("https://kakuyomu.jp/contests/${detail.slug}")
+                                        },
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (detail.closed) {
+                                                    R.string.kakuyomu_contest_open_site_closed
+                                                } else {
+                                                    R.string.kakuyomu_contest_open_site
+                                                },
+                                            ),
+                                        )
+                                    }
                                     TextButton(onClick = { onOpenWorks(detail.slug, detail.title, 0) }) {
                                         Text(stringResource(R.string.kakuyomu_contest_open_works))
                                     }

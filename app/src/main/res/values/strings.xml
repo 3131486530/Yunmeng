@@ -255,6 +255,8 @@
     <string name="kakuyomu_contest_work_count">共 %1$s 件作品</string>
     <string name="kakuyomu_contest_closed_label">%1$s 公布结果</string>
     <string name="kakuyomu_contest_open_works">参赛作品</string>
+    <string name="kakuyomu_contest_open_site">去站点报名</string>
+    <string name="kakuyomu_contest_open_site_closed">在站点查看</string>
     <string name="kakuyomu_contest_open_detail">赛事要项</string>
     <string name="kakuyomu_contest_empty_open">现在没有进行中的赛事</string>
     <string name="kakuyomu_contest_empty_closed">还没有公布结果的赛事</string>
