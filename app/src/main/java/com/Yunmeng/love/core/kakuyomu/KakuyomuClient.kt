@@ -371,7 +371,9 @@ object KakuyomuClient {
         KakuyomuPublicationFeed(
             publications = list,
             page = safePage,
-            totalCount = if (totalCount > 0) totalCount else list.size,
+            // 站点没给总数就留 0 表示未知，不拿本页条数冒充：翻页后 feed.totalCount 会变成本页
+            // 的 40，拿它比「已加载条数」会把还有下一页误判成已到底。展示时再按已加载条数兜底。
+            totalCount = if (totalCount > 0) totalCount else 0,
             hasNextPage = hasNextPage && list.isNotEmpty(),
         )
     }

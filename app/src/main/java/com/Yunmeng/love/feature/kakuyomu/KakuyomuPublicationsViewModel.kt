@@ -66,6 +66,16 @@ data class KakuyomuPublicationsState(
     val error: String = "",
     val moreError: String = "",
 ) {
+    /**
+     * 还能不能继续翻。
+     *
+     * 站点给的 hasNextPage 不能单独作数：分类件数已经追平时它仍可能是 true，
+     * 界面就会留一个点了没反应的「加载更多」，纯属误导。这里以已加载条数是否还小于
+     * 分类总数为准，总数未知（0）时才退回站点口径。
+     */
+    val canLoadMore: Boolean
+        get() = hasNextPage && items.isNotEmpty() && (totalCount <= 0 || items.size < totalCount)
+
     /** 有筛选条件时计数行要说清楚是「筛出几件」，不是分类总数。 */
     val filtered: Boolean
         get() = keyword.isNotBlank() || release != KakuyomuPublicationRelease.All || month.isNotEmpty()
@@ -246,7 +256,7 @@ class KakuyomuPublicationsViewModel(
 
     fun loadMore() {
         val current = _state.value
-        if (current.loading || current.loadingMore || !current.hasNextPage) return
+        if (current.loading || current.loadingMore || !current.canLoadMore) return
         viewModelScope.launch {
             _state.update { it.copy(loadingMore = true, moreError = "") }
             runCatching {
@@ -266,8 +276,11 @@ class KakuyomuPublicationsViewModel(
                             items = merged,
                             page = feed.page,
                             totalCount = feed.totalCount,
-                            // 站点游标翻不动的页（老给同一批）就地收尾，别让界面一直续下去
-                            hasNextPage = feed.hasNextPage && merged.size > state.items.size,
+                            // 站点游标翻不动的页（老给同一批）、或已追平分类总数的，就地收尾，
+                            // 别让界面一直挂着一个点了没反应的「加载更多」
+                            hasNextPage = feed.hasNextPage &&
+                                merged.size > state.items.size &&
+                                (feed.totalCount <= 0 || merged.size < feed.totalCount),
                             loadingMore = false,
                         )
                     }
@@ -297,7 +310,9 @@ class KakuyomuPublicationsViewModel(
                         items = feed.publications,
                         page = feed.page,
                         totalCount = feed.totalCount,
-                        hasNextPage = feed.hasNextPage,
+                        hasNextPage = feed.hasNextPage &&
+                            feed.publications.isNotEmpty() &&
+                            (feed.totalCount <= 0 || feed.publications.size < feed.totalCount),
                         refreshing = false,
                         error = "",
                     )
@@ -336,7 +351,9 @@ class KakuyomuPublicationsViewModel(
                         items = feed.publications,
                         page = feed.page,
                         totalCount = feed.totalCount,
-                        hasNextPage = feed.hasNextPage,
+                        hasNextPage = feed.hasNextPage &&
+                            feed.publications.isNotEmpty() &&
+                            (feed.totalCount <= 0 || feed.publications.size < feed.totalCount),
                         loading = false,
                     )
                 }

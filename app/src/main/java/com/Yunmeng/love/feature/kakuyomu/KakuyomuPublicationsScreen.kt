@@ -392,7 +392,7 @@ private fun SummaryLine(state: KakuyomuPublicationsState) {
             R.string.kakuyomu_publication_list_summary_filtered,
             tag,
             state.visible.size,
-            state.totalCount,
+            if (state.totalCount > 0) state.totalCount else state.items.size,
         )
         state.totalCount > 0 -> stringResource(
             R.string.kakuyomu_publication_list_summary,
@@ -454,7 +454,7 @@ private fun PublicationBody(
         snapshotFlow { scrollInfo() }.collectLatest { (first, last, total) ->
             val nearEnd = last >= 0 && total > 0 && last >= total - 2
             val current = latest.value
-            if (nearEnd && first != lastAnchor && current.hasNextPage && !current.loadingMore) {
+            if (nearEnd && first != lastAnchor && current.canLoadMore && !current.loadingMore) {
                 lastAnchor = first
                 loadMoreLatest.value()
             }
@@ -719,14 +719,18 @@ private fun LoadMoreFooter(
                 Text(state.moreError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = onRetry) { Text(stringResource(R.string.kakuyomu_publication_list_retry)) }
             }
-            state.hasNextPage -> {
+            state.canLoadMore -> {
                 // 自动续页交给列表滚动监听：这里自己发起会在「加载完仍停在底部」时反复触发，点了才翻
                 TextButton(onClick = onLoadMore) {
                     Text(stringResource(R.string.kakuyomu_publication_list_footer_more))
                 }
             }
-            state.totalCount > 0 -> Text(
-                text = stringResource(R.string.kakuyomu_publication_list_footer_all, state.totalCount),
+            // 没有下一页就给结论，别再留一个点了没反应的按钮
+            state.items.isNotEmpty() -> Text(
+                text = stringResource(
+                    R.string.kakuyomu_publication_list_footer_all,
+                    if (state.totalCount > 0) state.totalCount else state.items.size,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
