@@ -118,51 +118,48 @@ fun KakuyomuContestsScreen(
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_contest_retry))
                         }
                 },
-            )
+            ) {
+                // 搜索与年份筛选属于固定区，跟顶部一起常驻，不再随列表滚走
+                ContestSearchField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        viewModel.setKeyword(it)
+                    },
+                    onClear = {
+                        draft = ""
+                        viewModel.clearKeyword()
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                if (state.years.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item(key = "year-all") {
+                            FilterChip(
+                                selected = state.year == 0,
+                                onClick = { viewModel.setYear(0) },
+                                label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
+                            )
+                        }
+                        items(state.years, key = { "year-$it" }) { year ->
+                            FilterChip(
+                                selected = state.year == year,
+                                onClick = { viewModel.setYear(year) },
+                                label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
+                            )
+                        }
+                    }
+                }
+            }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(bottom = 88.dp),
                 ) {
-                    item(key = "search") {
-                        ContestSearchField(
-                            value = draft,
-                            onValueChange = {
-                                draft = it
-                                viewModel.setKeyword(it)
-                            },
-                            onClear = {
-                                draft = ""
-                                viewModel.clearKeyword()
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    if (state.years.isNotEmpty()) {
-                        item(key = "years") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                item(key = "year-all") {
-                                    FilterChip(
-                                        selected = state.year == 0,
-                                        onClick = { viewModel.setYear(0) },
-                                        label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
-                                    )
-                                }
-                                items(state.years, key = { "year-$it" }) { year ->
-                                    FilterChip(
-                                        selected = state.year == year,
-                                        onClick = { viewModel.setYear(year) },
-                                        label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     item(key = "open-header") {
                         SectionHeaderRow(
                             title = stringResource(R.string.kakuyomu_contest_open_title),

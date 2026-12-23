@@ -269,7 +269,7 @@
     <string name="kakuyomu_contest_works_title">参赛作品</string>
     <string name="kakuyomu_contest_order_weekly">周间排名</string>
     <string name="kakuyomu_contest_order_latest">新着順</string>
-    <string name="kakuyomu_contest_department_all">综合</string>
+    <string name="kakuyomu_contest_department_all">全部</string>
     <string name="kakuyomu_contest_works_count">共 %1$s 件参赛作品</string>
     <string name="kakuyomu_contest_works_rank_range">已加载第 %1$s–%2$s 名</string>
     <string name="kakuyomu_contest_works_empty">这场赛事还没有公开的参赛作品</string>
