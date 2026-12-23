@@ -87,8 +87,8 @@ class EditorDisplayTransformation(
             return clamped + prefix[clamped]
         }
 
-        // 对话高亮：把成对引号包住的文字改成对话色，先于专注模式淡化应用，
-        // 因此非当前段落里的对话仍会被淡化，不会抢走专注模式的视觉焦点。
+        // 句首放大：每个句子的第一个字加粗放大，先于对话高亮与专注模式淡化应用，
+        // 因此非当前段落的句首仍会被淡化，不会抢走专注模式的视觉焦点。
         sentenceLeadStyle?.let { leadStyle ->
             var leadApplied = 0
             for (leadRange in collectSentenceLeadRanges(source)) {
@@ -102,6 +102,8 @@ class EditorDisplayTransformation(
             }
         }
 
+        // 对话高亮：把成对引号包住的文字改成对话色，先于专注模式淡化应用，
+        // 因此非当前段落里的对话仍会被淡化，不会抢走专注模式的视觉焦点。
         if (dialogueHighlight && dialogueColor.isSpecified) {
             val ranges = collectDialogueRanges(source)
             var applied = 0
@@ -193,47 +195,43 @@ class EditorDisplayTransformation(
     }
 
     /**
-     * 找出每行行首的第一句，返回闭区间列表（含句末标点）。
+     * 找出每个句子的第一个字，返回单字闭区间列表。
      *
-     * 行首空白跳过；扫到第一个句末标点为止；超过上限字数还没结束就当这行没有可识别
-     * 的句末标点，避免整章不写句号时把半章正文都放大。
+     * 句子边界为分句标点（，。；：！？…）与换行；章节开头、换行后、标点后都算新句子。
+     * 行首空白与引号括号本身不放大，标记其后的第一个正文字，例如「你好，世界！」只放大你、世。
      */
     private fun collectSentenceLeadRanges(source: CharSequence): List<IntRange> {
         val n = source.length
-        if (n < MIN_SENTENCE_LEAD_CHARS) return emptyList()
+        if (n == 0) return emptyList()
         val result = ArrayList<IntRange>()
-        var lineStart = 0
-        while (lineStart < n) {
-            var cursor = lineStart
-            while (cursor < n && isLeadPadding(source[cursor])) cursor++
-            if (cursor < n && source[cursor] != '\n' && source[cursor] != '\r') {
-                var end = cursor
-                var hitBoundary = false
-                while (end < n && end - cursor < MAX_SENTENCE_LEAD_CHARS) {
-                    val char = source[end]
-                    if (char == '\n' || char == '\r') {
-                        hitBoundary = true
-                        break
-                    }
-                    end++
-                    if (char in SENTENCE_TERMINATORS) {
-                        // 连续标点（……或？！）与紧随的收引号一并吃掉，
-                        // 避免只放大半个省略号、或把右引号漏在加粗范围外。
-                        while (end < n && end - cursor < MAX_SENTENCE_LEAD_CHARS &&
-                            (source[end] in SENTENCE_TERMINATORS || source[end] in CLOSING_BRACKETS)
-                        ) {
-                            end++
-                        }
-                        hitBoundary = true
-                        break
-                    }
-                }
-                if (end >= n) hitBoundary = true
-                // 撞到字数上限仍没出现句子边界，说明这行没有可识别的收尾，整行不动。
-                if (hitBoundary && end - cursor >= MIN_SENTENCE_LEAD_CHARS) result += cursor until end
+        var expectLead = true
+        var index = 0
+        while (index < n && result.size < MAX_SENTENCE_LEADS) {
+            val char = source[index]
+            if (char == '\n' || char == '\r') {
+                expectLead = true
+                index++
+                continue
             }
-            while (lineStart < n && source[lineStart] != '\n') lineStart++
-            lineStart++
+            if (char in SENTENCE_TERMINATORS) {
+                expectLead = true
+                index++
+                continue
+            }
+            if (isLeadPadding(char)) {
+                index++
+                continue
+            }
+            // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上。
+            if (char in QUOTE_BRACKETS) {
+                index++
+                continue
+            }
+            if (expectLead) {
+                result += index..index
+                expectLead = false
+            }
+            index++
         }
         return result
     }
@@ -288,20 +286,17 @@ class EditorDisplayTransformation(
         /** 单次最多着色的对话区间数量，长篇对话密集的章节也不会拖慢每一帧。 */
         const val MAX_DIALOGUE_RANGES = 500
 
-        /** 句首放大的最短字数，太短的一律不动。 */
-        const val MIN_SENTENCE_LEAD_CHARS = 2
+        /** 单章最多放大的句首字数，长篇密集标点也不会拖慢每一帧。 */
+        const val MAX_SENTENCE_LEADS = 3_000
 
-        /** 句首放大最长扫到的字数，超过就认为本行没有可识别的句末标点。 */
-        const val MAX_SENTENCE_LEAD_CHARS = 40
+        /** 分句标点：中文逗号句号到省略号，英文只留 ,;:!? 以免把小数点当成句末。 */
+        val SENTENCE_TERMINATORS: Set<Char> =
+            setOf('，', '。', '；', '：', '！', '？', '…', ',', ';', ':', '!', '?')
 
-        /** 单次最多放大的句首数量，与对话着色上限同量级。 */
-        const val MAX_SENTENCE_LEADS = 500
-
-        /** 句末标点：以中文全角与英文叹问为主，避开小数点把句子截断。 */
-        val SENTENCE_TERMINATORS: Set<Char> = setOf('。', '！', '？', '…', '；', '!', '?', ';')
-
-        /** 收尾引号与括号：紧跟在句末标点后时要一起纳入放大范围，否则右侧会缺一截。 */
-        val CLOSING_BRACKETS: Set<Char> = setOf('」', '』', '”', '’', '"', '】', '》', '）')
+        /** 引号与括号：本身不放大，取它们后面第一个正文字作为句首。 */
+        val QUOTE_BRACKETS: Set<Char> = setOf(
+            '「', '」', '『', '』', '“', '”', '‘', '’', '"', '【', '】', '《', '》', '（', '）',
+        )
 
         /** 左引号到右引号的映射，英文直引号左右同形。 */
         val LEFT_TO_RIGHT: Map<Char, Char> = mapOf(
