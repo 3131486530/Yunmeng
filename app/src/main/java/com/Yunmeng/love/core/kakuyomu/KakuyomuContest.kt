@@ -108,6 +108,8 @@ data class KakuyomuContestWork(
     val updatedAt: String = "",
     val updatedLabel: String = "",
     val freshNote: String = "",
+    /** 结果公布页的奖项说明：受賞作是奖项名，入围作品是部门名；作品榜页留空。 */
+    val awardLabel: String = "",
 ) {
     val hasRank: Boolean get() = rank > 0
 
@@ -118,6 +120,8 @@ data class KakuyomuContestWork(
     val hasAuthorPage: Boolean get() = authorScreenName.isNotEmpty()
 
     val hasFresh: Boolean get() = freshNote.isNotEmpty()
+
+    val hasAward: Boolean get() = awardLabel.isNotEmpty()
 
     val reviewLabel: String
         get() = if (reviewPoints > 0) "★" + kakuyomuContestCountText(reviewPoints) else ""

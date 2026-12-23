@@ -127,9 +127,6 @@ fun YunmengApp() {
                     onOpenWorks = { slug, title, _ ->
                         navController.navigate(Routes.kakuyomuContestWorks(slug = slug, title = title))
                     },
-                    onOpenDetail = { slug, title, closed ->
-                        navController.navigate(Routes.kakuyomuContestDetail(slug = slug, title = title, closed = closed))
-                    },
                 )
             }
             composable(

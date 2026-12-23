@@ -53,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,13 +87,21 @@ private const val WORK_LIST_POSTER_DP = 66
 fun KakuyomuContestsScreen(
     onBack: () -> Unit,
     onOpenWorks: (slug: String, title: String, closed: Boolean) -> Unit,
-    onOpenDetail: (slug: String, title: String, closed: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuContestsViewModel = viewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 年份只筛「结果公布」那一栏，点完直接把列表带到那一栏，否则停了在「报名中」看起来像没反应
+    val closedHeaderIndex = 1 + when {
+        state.openLoading || state.openError.isNotEmpty() || state.openEmpty -> 1
+        else -> state.visibleOpen.size
+    }
+    fun pickYear(year: Int) {
+        viewModel.setYear(year)
+        scope.launch { listState.animateScrollToItem(closedHeaderIndex) }
+    }
 
     var draft by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(state.keyword) { draft = state.keyword }
@@ -141,14 +148,14 @@ fun KakuyomuContestsScreen(
                         item(key = "year-all") {
                             FilterChip(
                                 selected = state.year == 0,
-                                onClick = { viewModel.setYear(0) },
+                                onClick = { pickYear(0) },
                                 label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
                             )
                         }
                         items(state.years, key = { "year-$it" }) { year ->
                             FilterChip(
                                 selected = state.year == year,
-                                onClick = { viewModel.setYear(year) },
+                                onClick = { pickYear(year) },
                                 label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
                             )
                         }
@@ -194,7 +201,6 @@ fun KakuyomuContestsScreen(
                             ContestCard(
                                 contest = contest,
                                 onOpenWorks = { onOpenWorks(contest.slug, contest.title, contest.closed) },
-                                onOpenDetail = { onOpenDetail(contest.slug, contest.title, contest.closed) },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
                         }
@@ -203,7 +209,12 @@ fun KakuyomuContestsScreen(
                     item(key = "closed-header") {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                         SectionHeaderRow(
-                            title = stringResource(R.string.kakuyomu_contest_closed_title),
+                            title = if (state.year == 0) {
+                                stringResource(R.string.kakuyomu_contest_closed_title)
+                            } else {
+                                stringResource(R.string.kakuyomu_contest_closed_title) + " ・ " +
+                                    stringResource(R.string.kakuyomu_contest_year_header, state.year.toString())
+                            },
                             count = stringResource(
                                 R.string.kakuyomu_contest_section_matched,
                                 state.closedMatched,
@@ -218,10 +229,10 @@ fun KakuyomuContestsScreen(
                         }
                         state.closedEmpty -> item(key = "closed-empty") {
                             EmptyRow(
-                                title = if (state.keywordActive) {
-                                    stringResource(R.string.kakuyomu_contest_empty_keyword)
-                                } else {
-                                    stringResource(R.string.kakuyomu_contest_empty_closed)
+                                title = when {
+                                    state.keywordActive -> stringResource(R.string.kakuyomu_contest_empty_keyword)
+                                    state.year != 0 -> stringResource(R.string.kakuyomu_contest_empty_year)
+                                    else -> stringResource(R.string.kakuyomu_contest_empty_closed)
                                 },
                                 hint = "",
                             )
@@ -260,7 +271,6 @@ fun KakuyomuContestsScreen(
                                     ContestCard(
                                         contest = contest,
                                         onOpenWorks = { onOpenWorks(contest.slug, contest.title, true) },
-                                        onOpenDetail = { onOpenDetail(contest.slug, contest.title, contest.closed) },
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                                     )
                                 }
@@ -458,7 +468,7 @@ fun KakuyomuContestWorksScreen(
                             )
                         }
                         else -> state.groups.forEach { group ->
-                            item(key = "group-${group.label}") {
+                            if (group.label.isNotEmpty()) item(key = "group-${group.label}") {
                                 Text(
                                     text = group.label,
                                     style = MaterialTheme.typography.labelLarge,
@@ -518,7 +528,8 @@ fun KakuyomuContestWorksScreen(
 /**
  * 赛事要项。
  *
- * 报名前真正要看的一页：件数、截止、部门、奖金、资格、评选方法都按站点分节顺序摆。
+ * 报名前真正要看的一页：件数、截止、募集部门按站点顺序摆；站点正文（奖金、资格、评选方法等）
+ * 不再铺在这一页，留在站点页里看。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -539,8 +550,6 @@ fun KakuyomuContestDetailScreen(
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    // 站点报名表只在网页里有，这里给一个直达入口，避免用户找不到
-    val uriHandler = LocalUriHandler.current
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -667,48 +676,6 @@ fun KakuyomuContestDetailScreen(
                                     }
                                 }
                             }
-                            items(detail.sections, key = { "section-${it.title}" }) { section ->
-                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                    Text(
-                                        text = section.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    section.lines.forEach { line ->
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(text = line, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                }
-                            }
-                            item(key = "open-works") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(
-                                        space = 12.dp,
-                                        alignment = Alignment.CenterHorizontally,
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            uriHandler.openUri("https://kakuyomu.jp/contests/${detail.slug}")
-                                        },
-                                    ) {
-                                        Text(
-                                            text = stringResource(
-                                                if (detail.closed) {
-                                                    R.string.kakuyomu_contest_open_site_closed
-                                                } else {
-                                                    R.string.kakuyomu_contest_open_site
-                                                },
-                                            ),
-                                        )
-                                    }
-                                    TextButton(onClick = { onOpenWorks(detail.slug, detail.title, 0) }) {
-                                        Text(stringResource(R.string.kakuyomu_contest_open_works))
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -763,12 +730,11 @@ fun ContestEntryCard(onClick: () -> Unit) {
     }
 }
 
-/** 赛事卡片：整宽赛事图在上，状态、件数、宣传语在下面，再给「参赛作品」「赛事要项」两个去处。 */
+/** 赛事卡片：整宽赛事图在上，状态、件数、宣传语在下面；整张卡片点开就是参赛作品榜，要项走榜页右上角。 */
 @Composable
 private fun ContestCard(
     contest: KakuyomuContest,
     onOpenWorks: () -> Unit,
-    onOpenDetail: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
@@ -813,18 +779,6 @@ private fun ContestCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onOpenWorks) {
-                    Text(stringResource(R.string.kakuyomu_contest_open_works))
-                }
-                TextButton(onClick = onOpenDetail) {
-                    Text(stringResource(R.string.kakuyomu_contest_open_detail))
-                }
             }
         }
     }
@@ -876,6 +830,15 @@ private fun ContestWorkCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
+                    )
+                }
+                if (work.hasAward) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = work.awardLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
                 val meta = listOf(

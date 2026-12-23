@@ -25,18 +25,87 @@ object KakuyomuContestParser {
         val doc = runCatching { Jsoup.parse(html) }.getOrNull()
             ?: return KakuyomuContestWorkFeed(slug = slug, page = page)
         val title = doc.textOf("#contestHeader-title").ifEmpty { slug }
-        val works = doc.select("#appliedWorksList-inner .widget-workBox").mapNotNull { parseWork(it) }
+        // 报名中、评选中的赛事给的是 appliedWorksList；已公布结果的赛事站点把这页换成了
+        // 「受賞作 + 最終選考対象作品」的名单，没有 appliedWorksList，得另走一套解析
+        val applied = doc.select("#appliedWorksList-inner .widget-workBox").mapNotNull { parseWork(it) }
+        val resultMode = applied.isEmpty()
+        val resultWorks = if (resultMode) parseResultWorks(doc) else emptyList()
+        val works = applied.ifEmpty { resultWorks }
+        // 结果页的部门是名单分组而不是筛选参数，给了也没法用，这里不再出部门下拉
+        val categories = if (resultMode && resultWorks.isNotEmpty()) emptyList() else parseCategories(doc)
         return KakuyomuContestWorkFeed(
             slug = slug,
             title = title,
             workCount = doc.textOf("#contestHeader-appliedWorkCount-count").toCountOrZero(),
-            categories = parseCategories(doc),
+            categories = categories,
             works = works,
             page = page,
-            hasNextPage = hasNextPage(doc, page),
+            // 名单页一次性给全，没有下一页按钮，别让「看后面的名次」白点
+            hasNextPage = !resultMode && hasNextPage(doc, page),
             ranked = doc.select(".widget-workBox-rank").isNotEmpty() || order == KakuyomuContestOrder.Weekly,
         )
     }
+
+    /**
+     * 已公布结果赛事的名单页：受賞作在 `#result-inner` 的各奖项下（`.prize-workInfo`），
+     * 最終選考対象作品在 `#nominatedWorksList` 里按部门分段（`.widget-workCatchphrase`）。
+     * 站点不给这一页的分页与部门参数，所以只按站点顺序把两段名单取回来。
+     */
+    private fun parseResultWorks(doc: Document): List<KakuyomuContestWork> {
+        val awarded = doc.select("#result-inner .prize-workInfo").mapNotNull { info ->
+            val link = info.selectFirst("h4.prize-title a")
+                ?: info.selectFirst(".prize-catchphrase a")
+                ?: return@mapNotNull null
+            val workId = workIdOf(link.attr("href"))
+            if (workId.isEmpty()) return@mapNotNull null
+            val author = info.selectFirst(".prize-author a")
+            KakuyomuContestWork(
+                workId = workId,
+                title = link.text().trim(),
+                catchphrase = info.textOf(".prize-catchphrase"),
+                authorName = author?.text()?.trim().orEmpty(),
+                authorScreenName = authorScreenNameOf(author?.attr("href").orEmpty()),
+                awardLabel = awardLabelOf(info),
+            )
+        }
+        val nominated = doc.select("#nominatedWorksList .widget-workCatchphrase").mapNotNull { node ->
+            val link = node.selectFirst("a.widget-workCatchphrase-titleLabel")
+                ?: node.selectFirst("h4 a")
+                ?: return@mapNotNull null
+            val workId = workIdOf(link.attr("href"))
+            if (workId.isEmpty()) return@mapNotNull null
+            val author = node.selectFirst("a.widget-workCatchphrase-authorLabel")
+            KakuyomuContestWork(
+                workId = workId,
+                title = link.text().trim(),
+                catchphrase = node.textOf(".widget-catchphrase-title"),
+                authorName = author?.text()?.trim().orEmpty(),
+                authorScreenName = authorScreenNameOf(author?.attr("href").orEmpty()),
+                awardLabel = departmentOf(node),
+            )
+        }
+        // 受賞作同时也出现在入围名单里，按作品号去重，受賞的那条排前面
+        val seen = LinkedHashSet<String>()
+        return (awarded + nominated).filter { seen.add(it.workId) }
+    }
+
+    /** 奖项名：站点有时放在外层 `.topic`，有时放在 `.category` 上，取最近一层带 h3 的 section。 */
+    private fun awardLabelOf(info: Element): String =
+        info.parents()
+            .firstOrNull { it.tagName() == "section" && it.selectFirst("h3") != null }
+            ?.selectFirst("h3")
+            ?.text()
+            ?.trim()
+            .orEmpty()
+
+    /** 入围作品的部门名：`#nominatedWorksList` 按 `.nominatedWorksList-category` 分段。 */
+    private fun departmentOf(node: Element): String =
+        node.parents()
+            .firstOrNull { it.hasClass("nominatedWorksList-category") }
+            ?.selectFirst("h3")
+            ?.text()
+            ?.trim()
+            .orEmpty()
 
     /** `/contests/{slug}/detail` 一节接一节地读，站点写什么顺序就照什么顺序给。 */
     fun parseDetail(html: String, slug: String, closed: Boolean): KakuyomuContestDetail {
@@ -159,7 +228,7 @@ object KakuyomuContestParser {
     }
 
     private fun authorScreenNameOf(href: String): String =
-        href.trim().trimStart('/').removePrefix("users/").trim('/')
+        href.trim().substringBefore('?').trimEnd('/').substringAfterLast('/')
 
     private fun Element.textOf(selector: String): String =
         selectFirst(selector)?.text()?.trim().orEmpty()

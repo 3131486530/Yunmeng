@@ -260,6 +260,7 @@
     <string name="kakuyomu_contest_open_detail">赛事要项</string>
     <string name="kakuyomu_contest_empty_open">现在没有进行中的赛事</string>
     <string name="kakuyomu_contest_empty_closed">还没有公布结果的赛事</string>
+    <string name="kakuyomu_contest_empty_year">这一年还没有公布结果的赛事</string>
     <string name="kakuyomu_contest_empty_keyword">已加载的赛事里没有命中的</string>
     <string name="kakuyomu_contest_empty_keyword_hint">关键词只筛已经取下来的赛事，可以往下多翻两页再看</string>
     <string name="kakuyomu_contest_load_more">看更早的赛事</string>
