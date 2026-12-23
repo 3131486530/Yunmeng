@@ -5,39 +5,55 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MatchCase
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,14 +62,22 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.editor.EditorCursorStore
+import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
+import com.Yunmeng.love.core.editor.FindMatches
+import com.Yunmeng.love.core.editor.FindReplaceEngine
+import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
+import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Suppress("DEPRECATION")
+@OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun EditorScreen(
     novelId: Long,
@@ -81,13 +105,29 @@ fun EditorScreen(
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+    val findMatches by viewModel.matches.collectAsStateWithLifecycle()
+    val activeMatchIndex by viewModel.activeMatchIndex.collectAsStateWithLifecycle()
 
     val editorPreferences = remember(application) { EditorPreferences(application) }
+    val paragraphPreferences = remember(application) { ParagraphFormatPreferences(application) }
+    val cursorStore = remember(application) { EditorCursorStore(application) }
     val editorStyle by editorPreferences.style.collectAsStateWithLifecycle(initialValue = EditorStyle())
+    val paragraphSettings by paragraphPreferences.settings
+        .collectAsStateWithLifecycle(initialValue = ParagraphFormatSettings())
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scrollState = rememberScrollState()
+
+    val appliedFormatMessage = stringResource(R.string.editor_format_applied)
+    val emptyFormatMessage = stringResource(R.string.editor_format_empty)
+    val unchangedFormatMessage = stringResource(R.string.editor_format_unchanged)
+    val replacedOneMessage = stringResource(R.string.editor_replace_one_done)
+    val noMatchMessage = stringResource(R.string.editor_find_none)
+    val replaceDoneTemplate = stringResource(R.string.editor_replace_done)
 
     var showRename by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
+    var showFind by remember { mutableStateOf(false) }
 
     val wordCount = remember(draft) { TextMetrics.countWords(draft) }
     val wordCountLabel = stringResource(R.string.editor_word_count, wordCount)
@@ -105,9 +145,60 @@ fun EditorScreen(
 
     val leaveEditor = {
         viewModel.saveNow()
+        val cursor = viewModel.textState.selection.end
+        val scroll = scrollState.value
+        scope.launch { cursorStore.save(chapterId, cursor, scroll) }
         onBack()
     }
     BackHandler(onBack = leaveEditor)
+
+    // 章节内容就绪后恢复上次退出时的光标与滚动位置，只恢复一次
+    var positionRestored by remember(chapterId) { mutableStateOf(false) }
+    LaunchedEffect(chapter?.id) {
+        val loadedChapter = chapter ?: return@LaunchedEffect
+        if (positionRestored) return@LaunchedEffect
+        val saved = cursorStore.positionOf(loadedChapter.id).first()
+        if (saved.cursor > 0) viewModel.restoreCursor(saved.cursor)
+        if (saved.scroll > 0) {
+            val reachable = withTimeoutOrNull(600L) {
+                snapshotFlow { scrollState.maxValue }.first { it > 0 }
+            }
+            if (reachable != null) {
+                scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
+            }
+        }
+        positionRestored = true
+    }
+
+    // 光标与滚动位置随手写随手记，避免退出时协程被取消导致丢失
+    LaunchedEffect(chapterId) {
+        snapshotFlow { viewModel.textState.selection.end to scrollState.value }
+            .debounce(400L)
+            .collect { (cursor, scroll) ->
+                cursorStore.save(chapterId, cursor, scroll)
+            }
+    }
+
+    val matchColor = MaterialTheme.colorScheme.tertiaryContainer
+    val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
+    val activeMatch = remember(findMatches, activeMatchIndex) {
+        findMatches.matches.getOrNull(activeMatchIndex)
+    }
+    val transformation = remember(editorStyle, paragraphSettings, findMatches, activeMatch, matchColor, activeMatchColor) {
+        EditorDisplayTransformation(
+            firstLineIndentChars = editorStyle.firstLineIndentChars,
+            paragraphGapEnabled = editorStyle.paragraphGapEnabled,
+            paragraphGap = if (editorStyle.paragraphGapEnabled) {
+                editorStyle.paragraphGapSp.sp
+            } else {
+                TextUnit.Unspecified
+            },
+            matches = findMatches.matches,
+            activeMatch = activeMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+        )
+    }
 
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = MaterialTheme.colorScheme.onSurface,
@@ -117,6 +208,7 @@ fun EditorScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = modifier,
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize()) {
@@ -139,6 +231,32 @@ fun EditorScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            val outcome = viewModel.formatParagraphs(paragraphSettings)
+                            scope.launch {
+                                val message = when (outcome) {
+                                    ParagraphFormatOutcome.Applied -> appliedFormatMessage
+                                    ParagraphFormatOutcome.Empty -> emptyFormatMessage
+                                    ParagraphFormatOutcome.Unchanged -> unchangedFormatMessage
+                                }
+                                snackbarHostState.showSnackbar(message)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.FormatAlignLeft,
+                            contentDescription = stringResource(R.string.editor_format_paragraph),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = { showFind = !showFind }) {
+                        Icon(
+                            imageVector = Icons.Filled.FindReplace,
+                            contentDescription = stringResource(R.string.editor_find_replace),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     IconButton(onClick = { showRename = true }) {
                         Icon(
                             imageVector = Icons.Filled.Edit,
@@ -154,32 +272,58 @@ fun EditorScreen(
                     }
                 },
             )
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                val scrollState = rememberScrollState()
+            if (showFind) {
+                FindReplacePanel(
+                    matches = findMatches,
+                    activeIndex = activeMatchIndex,
+                    onQueryChange = viewModel::setFindQuery,
+                    onCaseSensitiveChange = viewModel::setCaseSensitive,
+                    onPrevious = { viewModel.moveToPreviousMatch() },
+                    onNext = { viewModel.moveToNextMatch() },
+                    onReplaceCurrent = { replacement ->
+                        if (viewModel.replaceCurrent(replacement)) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(replacedOneMessage)
+                            }
+                        }
+                    },
+                    onReplaceAll = { replacement ->
+                        val count = viewModel.replaceAll(replacement)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (count > 0) replaceDoneTemplate.format(count) else noMatchMessage,
+                            )
+                        }
+                    },
+                    onClose = {
+                        viewModel.setFindQuery("")
+                        showFind = false
+                    },
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
                 BasicTextField(
-                    value = draft,
-                    onValueChange = viewModel::onDraftChange,
+                    state = viewModel.textState,
                     modifier = Modifier
                         .padding(innerPadding)
-                        .fillMaxWidth()
-                        .imePadding()
-                        .verticalScroll(scrollState)
+                        .fillMaxSize()
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     textStyle = bodyStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { innerTextField ->
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (draft.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.editor_placeholder),
-                                    style = bodyStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
+                    lineLimits = TextFieldLineLimits.MultiLine(),
+                    outputTransformation = transformation,
+                    scrollState = scrollState,
                 )
+                if (draft.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.editor_placeholder),
+                        style = bodyStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                    )
+                }
             }
         }
     }
@@ -198,11 +342,143 @@ fun EditorScreen(
     if (showStyle) {
         EditorStyleDialog(
             style = editorStyle,
+            paragraphSettings = paragraphSettings,
             onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
             onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
+            onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
+            onToggleParagraphGap = { enabled ->
+                scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
+            },
+            onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
+            onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
+            onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
+            onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
+            onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
             onReset = { scope.launch { editorPreferences.reset() } },
             onDismiss = { showStyle = false },
         )
+    }
+
+}
+
+@Composable
+private fun FindReplacePanel(
+    matches: FindMatches,
+    activeIndex: Int,
+    onQueryChange: (String) -> Unit,
+    onCaseSensitiveChange: (Boolean) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onReplaceCurrent: (String) -> Unit,
+    onReplaceAll: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var caseSensitive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query) { onQueryChange(query) }
+    LaunchedEffect(caseSensitive) { onCaseSensitiveChange(caseSensitive) }
+
+    Surface(tonalElevation = 3.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.editor_find_hint)) },
+                )
+                val counterText = when {
+                    query.isEmpty() -> ""
+                    matches.count == 0 -> stringResource(R.string.editor_find_none)
+                    else -> "${activeIndex + 1}/${matches.count}"
+                }
+                if (counterText.isNotEmpty()) {
+                    Text(
+                        text = counterText,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
+                IconButton(onClick = onPrevious, enabled = matches.count > 0) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.editor_find_previous),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onNext, enabled = matches.count > 0) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.editor_find_next),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.editor_find_close),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = replacement,
+                    onValueChange = { replacement = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.editor_replace_hint)) },
+                )
+                IconButton(
+                    onClick = { caseSensitive = !caseSensitive },
+                    enabled = true,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MatchCase,
+                        contentDescription = stringResource(R.string.editor_find_case),
+                        modifier = Modifier.size(20.dp),
+                        tint = if (caseSensitive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                TextButton(
+                    onClick = { onReplaceCurrent(replacement) },
+                    enabled = matches.count > 0,
+                ) {
+                    Text(stringResource(R.string.editor_replace_one))
+                }
+                TextButton(
+                    onClick = { onReplaceAll(replacement) },
+                    enabled = matches.count > 0,
+                ) {
+                    Text(stringResource(R.string.editor_replace_all))
+                }
+            }
+            if (matches.truncated) {
+                Text(
+                    text = stringResource(R.string.editor_find_truncated, FindReplaceEngine.MAX_MATCHES),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -244,16 +520,30 @@ private fun RenameChapterDialog(
 @Composable
 private fun EditorStyleDialog(
     style: EditorStyle,
+    paragraphSettings: ParagraphFormatSettings,
     onStepFontSize: (Int) -> Unit,
     onStepLineHeight: (Float) -> Unit,
+    onStepIndent: (Int) -> Unit,
+    onToggleParagraphGap: (Boolean) -> Unit,
+    onStepParagraphGap: (Int) -> Unit,
+    onToggleBreakMark: (Char) -> Unit,
+    onAddCustomMarks: (String) -> Unit,
+    onToggleFormatIndent: (Boolean) -> Unit,
+    onToggleFormatBlankLine: (Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var customMarks by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_style_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.editor_style_section_body),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 StyleStepperRow(
                     label = stringResource(R.string.editor_style_font_size, style.fontSizeSp),
                     canDecrease = style.fontSizeSp > EditorStyle.MIN_FONT_SIZE,
@@ -268,6 +558,112 @@ private fun EditorStyleDialog(
                     onDecrease = { onStepLineHeight(-EditorStyle.LINE_HEIGHT_STEP) },
                     onIncrease = { onStepLineHeight(EditorStyle.LINE_HEIGHT_STEP) },
                 )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_indent,
+                        stringResource(R.string.editor_style_indent_value, style.firstLineIndentChars),
+                    ),
+                    canDecrease = style.firstLineIndentChars > EditorStyle.MIN_INDENT_CHARS,
+                    canIncrease = style.firstLineIndentChars < EditorStyle.MAX_INDENT_CHARS,
+                    onDecrease = { onStepIndent(-1) },
+                    onIncrease = { onStepIndent(1) },
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_paragraph_gap,
+                        if (style.paragraphGapEnabled) {
+                            stringResource(R.string.editor_style_paragraph_gap_value, style.paragraphGapSp)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    canDecrease = style.paragraphGapEnabled,
+                    canIncrease = !style.paragraphGapEnabled ||
+                        style.paragraphGapSp < EditorStyle.MAX_PARAGRAPH_GAP_SP,
+                    onDecrease = {
+                        if (style.paragraphGapSp <= EditorStyle.MIN_PARAGRAPH_GAP_SP) {
+                            onToggleParagraphGap(false)
+                        } else {
+                            onStepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP)
+                        }
+                    },
+                    onIncrease = {
+                        if (!style.paragraphGapEnabled) onToggleParagraphGap(true)
+                        onStepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP)
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.editor_style_section_paragraph),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_format_indent,
+                        if (paragraphSettings.indent) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    canDecrease = false,
+                    canIncrease = paragraphSettings.indent,
+                    onDecrease = {},
+                    onIncrease = { onToggleFormatIndent(!paragraphSettings.indent) },
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_format_blank_line,
+                        if (paragraphSettings.blankLine) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    canDecrease = false,
+                    canIncrease = paragraphSettings.blankLine,
+                    onDecrease = {},
+                    onIncrease = { onToggleFormatBlankLine(!paragraphSettings.blankLine) },
+                )
+                Text(
+                    text = stringResource(R.string.editor_style_break_marks),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    ParagraphFormatSettings.BUILTIN_OPTIONS.forEach { mark ->
+                        val selected = paragraphSettings.breakMarks.contains(mark)
+                        AssistChip(
+                            onClick = { onToggleBreakMark(mark) },
+                            label = { Text(mark.toString()) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = customMarks,
+                        onValueChange = { customMarks = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.editor_style_break_marks_custom)) },
+                    )
+                    TextButton(
+                        onClick = {
+                            onAddCustomMarks(customMarks)
+                            customMarks = ""
+                        },
+                    ) {
+                        Text(stringResource(R.string.editor_style_break_marks_add))
+                    }
+                }
             }
         },
         confirmButton = {

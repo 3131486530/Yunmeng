@@ -1,15 +1,29 @@
 package com.Yunmeng.love.feature.editor
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.edit
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.editor.FindMatch
+import com.Yunmeng.love.core.editor.FindMatches
+import com.Yunmeng.love.core.editor.FindReplaceEngine
+import com.Yunmeng.love.core.editor.ParagraphFormatOutput
+import com.Yunmeng.love.core.editor.ParagraphFormatSettings
+import com.Yunmeng.love.core.editor.ParagraphFormatter
 import com.Yunmeng.love.core.text.TextMetrics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,9 +35,18 @@ enum class SaveState {
     Saved,
 }
 
+/** 段落整理的执行结果，用于给出准确的界面提示。 */
+enum class ParagraphFormatOutcome {
+    Applied,
+    Empty,
+    Unchanged,
+}
+
 /**
- * 单章编辑器状态：内存草稿 + 防抖落库，落库后回写章节字数与作品统计。
- * 同时维护内存级撤销/重做历史，历史只覆盖本次编辑会话，不落库。
+ * 写作台章节编辑器。
+ *
+ * 正文状态由 Compose 的 [TextFieldState] 持有，撤销重做直接使用其内置的 UndoState，
+ * 不再在 ViewModel 里维护字符串历史栈，撤销粒度、合并策略与选区恢复都由框架按原生规则处理。
  */
 class EditorViewModel(
     private val novelDao: NovelDao,
@@ -32,115 +55,74 @@ class EditorViewModel(
     private val chapterId: Long,
 ) : ViewModel() {
 
-    private val _chapter = MutableStateFlow<ChapterEntity?>(null)
-    val chapter: StateFlow<ChapterEntity?> = _chapter
+    /** 正文编辑状态，界面直接把它交给 BasicTextField。 */
+    val textState: TextFieldState = TextFieldState()
 
-    private val _draft = MutableStateFlow("")
-    val draft: StateFlow<String> = _draft
+    private val _chapter = MutableStateFlow<ChapterEntity?>(null)
+    val chapter: StateFlow<ChapterEntity?> = _chapter.asStateFlow()
 
     private val _saveState = MutableStateFlow(SaveState.Idle)
-    val saveState: StateFlow<SaveState> = _saveState
+    val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
 
-    private val _canUndo = MutableStateFlow(false)
-    val canUndo: StateFlow<Boolean> = _canUndo
+    /** 当前正文文本，供字数统计与排版使用。 */
+    val draft: StateFlow<String> = snapshotFlow { textState.text.toString() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    private val _canRedo = MutableStateFlow(false)
-    val canRedo: StateFlow<Boolean> = _canRedo
+    val canUndo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canUndo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val canRedo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canRedo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _findQuery = MutableStateFlow("")
+    private val _caseSensitive = MutableStateFlow(false)
+    private val _matches = MutableStateFlow(FindMatches.Empty)
+    private val _activeMatchIndex = MutableStateFlow(-1)
+
+    val findQuery: StateFlow<String> = _findQuery.asStateFlow()
+    val caseSensitive: StateFlow<Boolean> = _caseSensitive.asStateFlow()
+    val matches: StateFlow<FindMatches> = _matches.asStateFlow()
+    val activeMatchIndex: StateFlow<Int> = _activeMatchIndex.asStateFlow()
 
     private var savedSnapshot: String = ""
     private var saveJob: Job? = null
-
-    private val undoStack = ArrayDeque<String>()
-    private val redoStack = ArrayDeque<String>()
-    private var lastHistoryAt: Long = 0L
+    private var loaded = false
     private val writeMutex = Mutex()
 
     init {
         viewModelScope.launch {
-            val loaded = chapterDao.findById(chapterId)
-            if (loaded != null) {
-                _chapter.value = loaded
-                _draft.value = loaded.content
-                savedSnapshot = loaded.content
+            val chapter = chapterDao.findById(chapterId)
+            if (chapter != null) {
+                _chapter.value = chapter
+                savedSnapshot = chapter.content
+                textState.edit {
+                    replace(0, length, chapter.content)
+                    selection = TextRange(0)
+                }
+                // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
+                textState.undoState.clearHistory()
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle
             }
+            loaded = true
+            observeTextChanges()
         }
     }
 
-    fun onDraftChange(text: String) {
-        if (text != _draft.value) {
-            pushHistory(_draft.value)
-        }
-        applyDraft(text)
-    }
-
-    fun undo() {
-        val previous = undoStack.removeLastOrNull() ?: return
-        if (_draft.value != previous) {
-            redoStack.addLast(_draft.value)
-        }
-        lastHistoryAt = 0L
-        applyDraft(previous)
-        syncHistoryFlags()
-    }
-
-    fun redo() {
-        val next = redoStack.removeLastOrNull() ?: return
-        if (_draft.value != next) {
-            undoStack.addLast(_draft.value)
-        }
-        lastHistoryAt = 0L
-        applyDraft(next)
-        syncHistoryFlags()
-    }
-
-    fun renameChapter(rawTitle: String) {
-        val title = rawTitle.trim()
-        val current = _chapter.value ?: return
-        if (title.isEmpty() || title == current.title) return
-        _chapter.value = current.copy(
-            title = title,
-            updatedAt = System.currentTimeMillis(),
-        )
+    private fun observeTextChanges() {
         viewModelScope.launch {
-            writeMutex.withLock {
-                val latest = _chapter.value ?: return@withLock
-                chapterDao.update(latest)
-            }
+            snapshotFlow { textState.text.toString() }
+                .drop(1)
+                .collect { text ->
+                    if (!loaded) return@collect
+                    scheduleAutoSave(text)
+                    refreshMatches()
+                }
         }
     }
 
-    fun saveNow() {
-        saveJob?.cancel()
-        val snapshot = _draft.value
-        if (snapshot == savedSnapshot) return
-        viewModelScope.launch { persist(snapshot) }
-    }
-
-    private fun pushHistory(previous: String) {
-        val now = System.currentTimeMillis()
-        if (now - lastHistoryAt < HISTORY_MERGE_MS && undoStack.isNotEmpty()) {
-            lastHistoryAt = now
-            return
-        }
-        lastHistoryAt = now
-        undoStack.addLast(previous)
-        while (undoStack.size > HISTORY_LIMIT) {
-            undoStack.removeFirst()
-        }
-        redoStack.clear()
-        syncHistoryFlags()
-    }
-
-    private fun syncHistoryFlags() {
-        _canUndo.value = undoStack.isNotEmpty()
-        _canRedo.value = redoStack.isNotEmpty()
-    }
-
-    private fun applyDraft(text: String) {
-        _draft.value = text
+    private fun scheduleAutoSave(text: String) {
         if (text == savedSnapshot) {
             saveJob?.cancel()
             _saveState.value = SaveState.Saved
@@ -152,6 +134,161 @@ class EditorViewModel(
             delay(AUTO_SAVE_DELAY_MS)
             persist(text)
         }
+    }
+
+    fun undo() {
+        textState.undoState.undo()
+    }
+
+    fun redo() {
+        textState.undoState.redo()
+    }
+
+    fun renameChapter(rawTitle: String) {
+        val title = rawTitle.trim()
+        val current = _chapter.value ?: return
+        if (title.isEmpty() || title == current.title) return
+        val updated = current.copy(title = title, updatedAt = System.currentTimeMillis())
+        _chapter.value = updated
+        viewModelScope.launch {
+            writeMutex.withLock { chapterDao.update(updated) }
+        }
+    }
+
+    fun saveNow() {
+        saveJob?.cancel()
+        val snapshot = textState.text.toString()
+        if (snapshot == savedSnapshot) return
+        viewModelScope.launch { persist(snapshot) }
+    }
+
+    /**
+     * 按设置整理正文：忽略行内软换行，依据句末标点重新断段，光标停在整理前所在的同一句话。
+     */
+    fun formatParagraphs(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
+        val current = textState.text.toString()
+        if (current.isEmpty()) return ParagraphFormatOutcome.Empty
+        val caret = textState.selection.end
+        val output: ParagraphFormatOutput = ParagraphFormatter.format(
+            source = current,
+            caret = caret,
+            breakMarks = settings.breakMarks,
+            indent = settings.indent,
+            blankLine = settings.blankLine,
+        )
+        if (output.text == current) return ParagraphFormatOutcome.Unchanged
+        textState.edit {
+            replace(0, length, output.text)
+            val target = output.cursor.coerceIn(0, length)
+            selection = TextRange(target)
+        }
+        refreshMatches()
+        return ParagraphFormatOutcome.Applied
+    }
+
+    // ---- 查找替换 ----
+
+    fun setFindQuery(query: String) {
+        _findQuery.value = query
+        refreshMatches()
+    }
+
+    fun setCaseSensitive(caseSensitive: Boolean) {
+        _caseSensitive.value = caseSensitive
+        refreshMatches()
+    }
+
+    fun refreshMatches() {
+        val query = _findQuery.value
+        if (query.isEmpty()) {
+            _matches.value = FindMatches.Empty
+            _activeMatchIndex.value = -1
+            return
+        }
+        val found = FindReplaceEngine.findAll(textState.text, query, _caseSensitive.value)
+        _matches.value = found
+        val current = _activeMatchIndex.value
+        _activeMatchIndex.value = when {
+            found.matches.isEmpty() -> -1
+            current in found.matches.indices -> current
+            else -> -1
+        }
+    }
+
+    /** 选中的当前命中，供高亮与滚动使用。 */
+    fun activeMatch(): FindMatch? {
+        val index = _activeMatchIndex.value
+        val list = _matches.value.matches
+        return if (index in list.indices) list[index] else null
+    }
+
+    /** 跳到下一处命中，返回该命中以便界面滚动到可见位置。 */
+    fun moveToNextMatch(): FindMatch? {
+        val list = _matches.value.matches
+        if (list.isEmpty()) return null
+        val nextIndex = (_activeMatchIndex.value + 1).coerceIn(0, list.lastIndex)
+        return selectMatch(nextIndex)
+    }
+
+    /** 跳到上一处命中。 */
+    fun moveToPreviousMatch(): FindMatch? {
+        val list = _matches.value.matches
+        if (list.isEmpty()) return null
+        val current = _activeMatchIndex.value
+        val previousIndex = if (current <= 0) list.lastIndex else current - 1
+        return selectMatch(previousIndex)
+    }
+
+    private fun selectMatch(index: Int): FindMatch? {
+        val list = _matches.value.matches
+        if (index !in list.indices) return null
+        val match = list[index]
+        textState.selection = TextRange(match.start, match.end)
+        _activeMatchIndex.value = index
+        return match
+    }
+
+    /** 替换当前选中的命中。 */
+    fun replaceCurrent(replacement: String): Boolean {
+        val match = activeMatch() ?: return false
+        val current = textState.text.toString()
+        val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
+        textState.edit {
+            replace(0, length, newText)
+            selection = TextRange(caret.coerceIn(0, length))
+        }
+        _activeMatchIndex.value = -1
+        refreshMatches()
+        return true
+    }
+
+    /** 替换全部命中，返回替换处数。 */
+    fun replaceAll(replacement: String): Int {
+        val query = _findQuery.value
+        if (query.isEmpty()) return 0
+        val current = textState.text.toString()
+        val found = FindReplaceEngine.findAll(current, query, _caseSensitive.value)
+        if (found.matches.isEmpty()) return 0
+        val replaced = FindReplaceEngine.replaceAll(
+            text = current,
+            query = query,
+            replacement = replacement,
+            caseSensitive = _caseSensitive.value,
+            matches = found,
+        ) ?: return 0
+        textState.edit {
+            replace(0, length, replaced)
+            selection = TextRange(0)
+        }
+        _activeMatchIndex.value = -1
+        refreshMatches()
+        return found.count
+    }
+
+    /** 恢复上次退出时的光标位置。 */
+    fun restoreCursor(cursor: Int) {
+        val max = textState.text.length
+        textState.selection = TextRange(cursor.coerceIn(0, max))
     }
 
     private suspend fun persist(text: String) {
@@ -190,9 +327,7 @@ class EditorViewModel(
         )
     }
 
-    companion object {
-        private const val AUTO_SAVE_DELAY_MS = 700L
-        private const val HISTORY_MERGE_MS = 600L
-        private const val HISTORY_LIMIT = 100
+    private companion object {
+        const val AUTO_SAVE_DELAY_MS = 700L
     }
 }
