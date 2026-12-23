@@ -111,10 +111,8 @@ fun KakuyomuCompactSearchField(
                 keyboardOptions = KeyboardOptions(
                     imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Done,
                 ),
-                onKeyboardAction = if (onSubmit != null) {
-                    KeyboardActionHandler { onSubmit?.invoke() }
-                } else {
-                    null
+                onKeyboardAction = onSubmit?.let { submit ->
+                    KeyboardActionHandler { submit() }
                 },
             )
         }

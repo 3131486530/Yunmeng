@@ -271,10 +271,11 @@ class KakuyomuUserEventDetailViewModelFactory(
     private val id: String,
     private val initialTitle: String,
 ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(KakuyomuUserEventDetailViewModel::class.java)) {
             "未知的 ViewModel：${modelClass.name}"
         }
-        return modelClass.cast(KakuyomuUserEventDetailViewModel(id = id, initialTitle = initialTitle))
+        return KakuyomuUserEventDetailViewModel(id = id, initialTitle = initialTitle) as T
     }
 }

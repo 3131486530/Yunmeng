@@ -426,11 +426,12 @@ class KakuyomuPublicationsViewModel(
 class KakuyomuPublicationsViewModelFactory(
     private val store: KakuyomuLocalStore,
 ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(KakuyomuPublicationsViewModel::class.java)) {
             "未知的 ViewModel：${modelClass.name}"
         }
-        return modelClass.cast(KakuyomuPublicationsViewModel(store = store))
+        return KakuyomuPublicationsViewModel(store = store) as T
     }
 }
 

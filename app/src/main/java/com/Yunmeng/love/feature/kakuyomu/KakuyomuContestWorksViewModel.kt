@@ -293,18 +293,17 @@ class KakuyomuContestWorksViewModelFactory(
     private val startCategory: Int,
     private val startOrder: KakuyomuContestOrder,
 ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(KakuyomuContestWorksViewModel::class.java)) {
             "未知的 ViewModel：${modelClass.name}"
         }
-        return modelClass.cast(
-            KakuyomuContestWorksViewModel(
-                slug = slug,
-                initialTitle = initialTitle,
-                startCategory = startCategory,
-                startOrder = startOrder,
-            ),
-        )
+        return KakuyomuContestWorksViewModel(
+            slug = slug,
+            initialTitle = initialTitle,
+            startCategory = startCategory,
+            startOrder = startOrder,
+        ) as T
     }
 }
 
@@ -313,12 +312,15 @@ class KakuyomuContestDetailViewModelFactory(
     private val initialTitle: String,
     private val closed: Boolean,
 ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(KakuyomuContestDetailViewModel::class.java)) {
             "未知的 ViewModel：${modelClass.name}"
         }
-        return modelClass.cast(
-            KakuyomuContestDetailViewModel(slug = slug, initialTitle = initialTitle, closed = closed),
-        )
+        return KakuyomuContestDetailViewModel(
+            slug = slug,
+            initialTitle = initialTitle,
+            closed = closed,
+        ) as T
     }
 }
