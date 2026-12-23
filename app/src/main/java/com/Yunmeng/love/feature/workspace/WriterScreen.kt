@@ -48,6 +48,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

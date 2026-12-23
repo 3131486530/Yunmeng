@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.text.TextMetrics
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

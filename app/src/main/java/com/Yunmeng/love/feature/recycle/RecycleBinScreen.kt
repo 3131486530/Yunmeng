@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

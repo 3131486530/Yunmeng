@@ -63,6 +63,7 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.reader.ReaderTheme
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
