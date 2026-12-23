@@ -376,7 +376,7 @@ private val KAKUYOMU_TAG_EXTRA_TERMS: List<Pair<String, String>> = listOf(
     "惑星" to "行星",
     "異星人" to "外星人",
     "アンドロイド" to "人造人",
-    "人工知能" to "人工智能",
+    "人工知能" to "AI",
     "AI" to "AI",
     "ロボティクス" to "机器人技术",
     "機械" to "机械",
@@ -542,7 +542,7 @@ private fun kakuyomuTagLookupKeyOf(value: String): String {
 
 /** 常见英文缩写的标签写法，只用于整条都是字母的短标签。 */
 private val KAKUYOMU_LATIN_TAG_LABELS: Map<String, String> = mapOf(
-    "ai" to "人工智能",
+    "ai" to "AI",
     "it" to "信息技术",
     "bl" to "男性恋爱",
     "gl" to "女性恋爱",
@@ -601,31 +601,31 @@ private fun kakuyomuTagFullPart1(): Map<String, String> = buildMap {
     put("88歳", "88岁")
     put("90年代", "90年代")
     put("adhd", "注意缺陷多动")
-    put("ai", "人工智能")
-    put("ai(登場人物)", "人工智能（登场人物）")
-    put("aiイラスト", "人工智能插画")
-    put("ai一部使用", "部分使用人工智能")
-    put("ai一部利用", "部分使用人工智能")
-    put("ai不使用", "不使用人工智能")
-    put("ai使用", "使用人工智能")
-    put("ai利用", "使用人工智能")
-    put("ai創作", "人工智能创作")
-    put("ai完全不使用", "完全不使用人工智能")
-    put("ai小説", "人工智能小说")
-    put("ai本文一部利用", "正文部分使用人工智能")
-    put("ai本文使用", "人工智能文本使用")
-    put("ai本文利用", "人工智能文本利用")
-    put("ai本文活用", "人工智能文本活用")
-    put("ai校正", "人工智能校对")
-    put("ai活用", "运用人工智能")
-    put("ai生成", "人工智能生成")
-    put("ai直接使用", "直接使用人工智能")
-    put("ai補助", "人工智能辅助")
-    put("ai補助使用", "人工智能辅助使用")
-    put("ai補助利用", "人工智能辅助创作")
-    put("ai補助利用(誤字脱字チェック)", "人工智能辅助（错字检查）")
-    put("ai論争", "人工智能之争")
-    put("ai非使用", "不使用人工智能")
+    put("ai", "AI")
+    put("ai(登場人物)", "AI（登场人物）")
+    put("aiイラスト", "AI插画")
+    put("ai一部使用", "部分使用AI")
+    put("ai一部利用", "部分使用AI")
+    put("ai不使用", "不使用AI")
+    put("ai使用", "使用AI")
+    put("ai利用", "使用AI")
+    put("ai創作", "AI创作")
+    put("ai完全不使用", "完全不使用AI")
+    put("ai小説", "AI小说")
+    put("ai本文一部利用", "正文部分使用AI")
+    put("ai本文使用", "AI文本使用")
+    put("ai本文利用", "AI文本利用")
+    put("ai本文活用", "AI文本活用")
+    put("ai校正", "AI校对")
+    put("ai活用", "运用AI")
+    put("ai生成", "AI生成")
+    put("ai直接使用", "直接使用AI")
+    put("ai補助", "AI辅助")
+    put("ai補助使用", "AI辅助使用")
+    put("ai補助利用", "AI辅助创作")
+    put("ai補助利用(誤字脱字チェック)", "AI辅助（错字检查）")
+    put("ai論争", "AI之争")
+    put("ai非使用", "不使用AI")
     put("axis", "AXIS")
     put("bl", "男性恋爱")
     put("bl要素あり", "含男性恋爱要素")
@@ -1732,7 +1732,7 @@ private fun kakuyomuTagFullPart3(): Map<String, String> = buildMap {
     put("人外主人公", "人外主角")
     put("人外転生", "人外转生")
     put("人妻", "人妻")
-    put("人工知能", "人工智能")
+    put("人工知能", "AI")
     put("人工衛星", "人造卫星")
     put("人形", "人偶")
     put("人怖", "人心恐怖")
@@ -2804,7 +2804,7 @@ private fun kakuyomuTagFullPart6(): Map<String, String> = buildMap {
     put("未練", "留恋")
     put("本", "书")
     put("本屋", "书店")
-    put("本文ai利用", "人工智能文本利用")
+    put("本文ai利用", "AI文本利用")
     put("本格", "正统")
     put("本格ファンタジー", "正统奇幻")
     put("本格ミステリ", "正统悬疑")
@@ -3116,7 +3116,7 @@ private fun kakuyomuTagFullPart7(): Map<String, String> = buildMap {
     put("生存戦略", "生存战略")
     put("生徒会", "学生会")
     put("生徒会長", "学生会长")
-    put("生成ai", "生成式人工智能")
+    put("生成ai", "生成式AI")
     put("生活", "生活")
     put("生活保護", "生活救济")
     put("生活改善", "生活改善")
@@ -3211,7 +3211,7 @@ private fun kakuyomuTagFullPart7(): Map<String, String> = buildMap {
     put("監禁", "监禁")
     put("目", "眼")
     put("盲目", "失明")
-    put("直接ai利用", "直接使用人工智能")
+    put("直接ai利用", "直接使用AI")
     put("相合傘", "共伞")
     put("相棒", "搭档")
     put("盾", "盾")
@@ -3637,7 +3637,7 @@ private fun kakuyomuTagFullPart8(): Map<String, String> = buildMap {
     put("超ラノベgp", "超轻小说大奖赛")
     put("超常現象", "超常现象")
     put("超知能", "超智能")
-    put("超知能ai", "超级人工智能")
+    put("超知能ai", "超级AI")
     put("超短編", "超短篇")
     put("超能力", "超能力")
     put("超能力者", "超能力者")
