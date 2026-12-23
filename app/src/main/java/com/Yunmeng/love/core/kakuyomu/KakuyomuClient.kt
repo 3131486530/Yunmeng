@@ -39,6 +39,10 @@ object KakuyomuClient {
     private const val BASE_URL = "https://kakuyomu.jp"
     /** 榜单满页条数：站点一页给 100 条。 */
     private const val RANKING_PAGE_SIZE = 100
+    /** 站点缓存里榜单查询的键名前缀，完整键还带着 first/period 这些查询参数。 */
+    private const val RANKED_WORKS_KEY = "rankedWorks"
+    /** 站点缓存里搜索查询的键名前缀，完整键还带着 query/order 这些查询参数。 */
+    private const val SEARCH_WORKS_KEY = "searchWorks"
     /** 搜索满页条数：站点一页给 20 条。 */
     private const val SEARCH_PAGE_SIZE = 20
     private const val USER_AGENT =
@@ -95,11 +99,18 @@ object KakuyomuClient {
             response.body.string()
         }
         if (html.isBlank()) error("empty response")
-        val works = parseFeed(html, ranked)
+        val cachedFeed = parseCachedFeed(
+            html = html,
+            queryKey = if (ranked) RANKED_WORKS_KEY else SEARCH_WORKS_KEY,
+            page = page,
+            ranked = ranked,
+        )
+        val works = cachedFeed?.first ?: parseFeed(html, ranked)
         KakuyomuFeedPage(
             works = works,
             page = page,
-            hasNextPage = works.size >= if (ranked) RANKING_PAGE_SIZE else SEARCH_PAGE_SIZE,
+            hasNextPage = cachedFeed?.second
+                ?: (works.size >= if (ranked) RANKING_PAGE_SIZE else SEARCH_PAGE_SIZE),
         )
     }
 
@@ -143,6 +154,66 @@ object KakuyomuClient {
         }
         if (!ranked) return collected
         return collected.sortedBy { if (it.rank == 0) Int.MAX_VALUE else it.rank }
+    }
+
+    /**
+     * 结果列表优先从页面内嵌的 Apollo 缓存里读。
+     *
+     * 站点把这一页的查询结果整段写进 `__APOLLO_STATE__`：榜单的 nodes 顺序就是名次，
+     * `pageInfo.hasNextPage` 直接说有没有下一页。这比在 DOM 上按名次容器找兄弟节点稳
+     * （站点改类名不影响名次，推荐位也不会混进来），也比「这页是否满 100 条」的猜测准，
+     * 最后一页正好满页时不会再多请求一次空页。
+     *
+     * 缓存里没有对应查询时返回 null，由 [parseFeed] 的 DOM 方案兜底。
+     */
+    private fun parseCachedFeed(
+        html: String,
+        queryKey: String,
+        page: Int,
+        ranked: Boolean,
+    ): Pair<List<KakuyomuWork>, Boolean>? {
+        val state = apolloStateOf(nextPageProps(html)) ?: return null
+        val root = state.optJSONObject("ROOT_QUERY") ?: return null
+        val keys = root.keys()
+        var cached: JSONObject? = null
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (!key.startsWith(queryKey)) continue
+            cached = root.optJSONObject(key)
+            break
+        }
+        val nodes = cached?.optJSONArray("nodes") ?: return null
+        if (nodes.length() == 0) return null
+
+        val offset = if (ranked) (page - 1).coerceAtLeast(0) * RANKING_PAGE_SIZE else 0
+        val collected = mutableListOf<KakuyomuWork>()
+        val seen = mutableSetOf<String>()
+        for (index in 0 until nodes.length()) {
+            val work = deref(state, nodes.opt(index)) ?: continue
+            val workId = work.optString("id")
+            if (workId.isEmpty() || !seen.add(workId)) continue
+            val title = work.optString("title")
+            if (title.isEmpty()) continue
+            collected.add(
+                KakuyomuWork(
+                    id = workId,
+                    rank = if (ranked) offset + index + 1 else 0,
+                    title = title,
+                    author = authorOf(state, work),
+                    genre = work.optString("genre"),
+                    introduction = work.optString("introduction"),
+                    episodeCount = work.optInt("publicEpisodeCount"),
+                    characterCount = work.optInt("totalCharacterCount"),
+                    serialStatusLabel = serialStatusLabelOf(work.optString("serialStatus")),
+                    updatedAt = work.optString("lastEpisodePublishedAt").takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
+        if (collected.isEmpty()) return null
+        val pageInfo = cached?.optJSONObject("pageInfo")
+        val hasNext = pageInfo?.optBoolean("hasNextPage")
+            ?: (collected.size >= if (ranked) RANKING_PAGE_SIZE else SEARCH_PAGE_SIZE)
+        return collected to hasNext
     }
 
     private fun authorOf(state: JSONObject, work: JSONObject): String {
