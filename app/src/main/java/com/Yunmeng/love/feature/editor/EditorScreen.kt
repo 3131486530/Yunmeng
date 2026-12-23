@@ -92,6 +92,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
+import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorTextAlign
