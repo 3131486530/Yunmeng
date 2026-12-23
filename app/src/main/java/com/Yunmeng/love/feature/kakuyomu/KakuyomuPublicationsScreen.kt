@@ -190,11 +190,6 @@ fun KakuyomuPublicationsScreen(
                     months = state.months,
                     month = state.month,
                     onMonth = viewModel::setMonth,
-                    filtered = state.filtered,
-                    onClearFilters = {
-                        draft = state.keyword
-                        viewModel.clearFilters()
-                    },
                 )
                 SummaryLine(state = state)
             }
@@ -205,10 +200,6 @@ fun KakuyomuPublicationsScreen(
                 onOpen = onOpenPublication,
                 onLoadMore = viewModel::loadMore,
                 onRetry = viewModel::retry,
-                onClearFilters = {
-                    draft = ""
-                    viewModel.clearFilters()
-                },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -336,8 +327,6 @@ private fun FilterRow(
     months: List<String>,
     month: String,
     onMonth: (String) -> Unit,
-    filtered: Boolean,
-    onClearFilters: () -> Unit,
 ) {
     var monthMenu by remember { mutableStateOf(false) }
     Row(
@@ -388,18 +377,6 @@ private fun FilterRow(
                 }
             }
         }
-        if (filtered) {
-            // 清筛选收成紧凑样式，避免 48dp 按钮把筛选行撑高
-            Text(
-                text = stringResource(R.string.kakuyomu_publication_list_clear_filter),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onClearFilters)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
-        }
     }
 }
 
@@ -444,7 +421,6 @@ private fun PublicationBody(
     onOpen: (slug: String, title: String) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
-    onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sections = remember(state.visible) { sectionsOf(state.visible) }
@@ -452,7 +428,7 @@ private fun PublicationBody(
         state.loading && state.items.isEmpty() -> SkeletonBody(modifier)
         state.error.isNotEmpty() && state.items.isEmpty() -> FailureBody(state.error, onRetry, modifier)
         state.items.isEmpty() -> CenterHint(stringResource(R.string.kakuyomu_publication_list_empty_category), modifier)
-        state.visible.isEmpty() -> CenterHint(emptyFilteredHint(state), modifier, action = onClearFilters)
+        state.visible.isEmpty() -> CenterHint(emptyFilteredHint(state), modifier)
         state.view == KakuyomuPublicationView.Wall -> LazyVerticalGrid(
             columns = GridCells.Fixed(WALL_COLUMNS),
             state = gridState,
@@ -754,7 +730,7 @@ private fun FailureBody(message: String, onRetry: () -> Unit, modifier: Modifier
 }
 
 @Composable
-private fun CenterHint(text: String, modifier: Modifier = Modifier, action: (() -> Unit)? = null) {
+private fun CenterHint(text: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -766,10 +742,6 @@ private fun CenterHint(text: String, modifier: Modifier = Modifier, action: (() 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        if (action != null) {
-            Spacer(Modifier.height(12.dp))
-            TextButton(onClick = action) { Text(stringResource(R.string.kakuyomu_publication_list_clear_filter)) }
-        }
     }
 }
 

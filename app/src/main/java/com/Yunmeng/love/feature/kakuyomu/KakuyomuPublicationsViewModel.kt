@@ -226,16 +226,6 @@ class KakuyomuPublicationsViewModel(
         persist()
     }
 
-    fun clearFilters() {
-        _state.update {
-            it.copy(
-                keyword = "",
-                release = KakuyomuPublicationRelease.All,
-                month = "",
-            )
-        }
-        persist()
-    }
 
     fun forgetKeyword(keyword: String) {
         val next = _state.value.history.filter { it != keyword }

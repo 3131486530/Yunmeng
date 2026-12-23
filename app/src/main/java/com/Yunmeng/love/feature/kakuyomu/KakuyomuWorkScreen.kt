@@ -443,25 +443,23 @@ private fun WorkHeader(
                 }
             }
         }
-        if (detail.tags.isNotEmpty()) {
+        val tagLabels = detail.tags.map { kakuyomuTagTextOf(it) }.filter { it.isNotEmpty() }
+        if (tagLabels.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                detail.tags.forEach { tag ->
-                    val label = kakuyomuTagTextOf(tag)
-                    if (label.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+                tagLabels.forEach { label ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
                     }
                 }
             }
