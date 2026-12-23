@@ -15,10 +15,10 @@ android {
 
     defaultConfig {
         applicationId = "com.Yunmeng.love"
-        minSdk = 26
+        minSdk = 28
         targetSdk = 37
-        versionCode = 834
-        versionName = "5.4.52"
+        versionCode = 835
+        versionName = "5.4.53"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.gif)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

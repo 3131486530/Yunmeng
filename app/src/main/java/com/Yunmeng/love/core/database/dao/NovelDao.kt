@@ -57,6 +57,9 @@ interface NovelDao {
     @Query("UPDATE novels SET is_pinned = :pinned, updated_at = :now WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean, now: Long)
 
+    @Query("UPDATE novels SET cover_url = :coverName, updated_at = :now WHERE id = :id")
+    suspend fun setCoverName(id: Long, coverName: String?, now: Long)
+
     /** 移入回收站，重复调用不会刷新已记录的删除时间。 */
     @Query("UPDATE novels SET deleted_at = :now WHERE id = :id AND deleted_at = 0")
     suspend fun moveToRecycleBin(id: Long, now: Long): Int

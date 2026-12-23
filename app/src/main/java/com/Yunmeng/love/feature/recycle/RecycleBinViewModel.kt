@@ -3,6 +3,7 @@ package com.Yunmeng.love.feature.recycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.cover.CoverStore
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
@@ -35,6 +36,7 @@ class RecycleBinViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
     private val readProgressDao: ReadProgressDao,
+    private val coverStore: CoverStore,
 ) : ViewModel() {
 
     val books: StateFlow<List<NovelEntity>> = novelDao.observeRecycled()
@@ -137,8 +139,11 @@ class RecycleBinViewModel(
 
     fun deleteBookPermanently(id: Long) {
         viewModelScope.launch {
+            // 封面文件先取名字，行删掉之后就查不到了。
+            val coverName = novelDao.findByIdIncludingDeleted(id)?.coverUrl
             readProgressDao.delete(id)
             novelDao.deleteById(id)
+            coverStore.delete(coverName)
             _message.value = R.string.recycle_delete_done
         }
     }
@@ -146,8 +151,10 @@ class RecycleBinViewModel(
     fun deleteBooksPermanently(ids: Set<Long>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
+            val coverNames = ids.mapNotNull { novelDao.findByIdIncludingDeleted(it)?.coverUrl }
             ids.forEach { readProgressDao.delete(it) }
             novelDao.purgeRecycledBatch(ids.toList())
+            coverNames.forEach { coverStore.delete(it) }
             _message.value = R.string.recycle_delete_done
         }
     }
@@ -173,8 +180,10 @@ class RecycleBinViewModel(
     /** 清空回收站：先删回收站内作品（章节随外键级联），再删残留的章节回收项。 */
     fun emptyRecycleBin() {
         viewModelScope.launch {
+            val coverNames = books.value.mapNotNull { it.coverUrl }
             books.value.forEach { readProgressDao.delete(it.id) }
             novelDao.purgeRecycled()
+            coverNames.forEach { coverStore.delete(it) }
             chapterDao.purgeRecycled()
             _message.value = R.string.recycle_empty_done
         }

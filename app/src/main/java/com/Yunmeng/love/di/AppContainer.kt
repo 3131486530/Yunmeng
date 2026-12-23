@@ -1,6 +1,7 @@
 package com.Yunmeng.love.di
 
 import android.content.Context
+import com.Yunmeng.love.core.cover.CoverStore
 import com.Yunmeng.love.core.database.YunmengDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
@@ -25,6 +26,9 @@ class AppContainer(context: Context) {
     val readProgressDao: ReadProgressDao by lazy { database.readProgressDao() }
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
+
+    /** 作品封面文件仓库，数据库只存文件名，文件本体由它管理。 */
+    val coverStore: CoverStore by lazy { CoverStore(appContext) }
 
     /** 轻小说的阅读进度与收藏，与站点请求分开管理。 */
     val kakuyomuLocal: KakuyomuLocalStore by lazy { KakuyomuLocalStore(appContext) }

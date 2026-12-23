@@ -76,6 +76,7 @@ fun RecycleBinScreen(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
                     readProgressDao = application.container.readProgressDao,
+                    coverStore = application.container.coverStore,
                 )
             }
         },

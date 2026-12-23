@@ -15,6 +15,11 @@
     <string name="bookshelf_pin">置顶</string>
     <string name="bookshelf_unpin">取消置顶</string>
     <string name="bookshelf_delete">删除作品</string>
+    <string name="bookshelf_cover_add">添加封面</string>
+    <string name="bookshelf_cover_change">更换封面</string>
+    <string name="bookshelf_cover_clear">清除封面</string>
+    <string name="bookshelf_cover_applied">封面已更新</string>
+    <string name="bookshelf_cover_failed">这张图片读不出来，换一张试试</string>
 
     <string name="novel_untitled">未命名作品</string>
     <string name="novel_unknown_author">佚名</string>

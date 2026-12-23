@@ -1,6 +1,17 @@
 package com.Yunmeng.love.feature.bookshelf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.filled.HideImage
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.ContentScale
+import android.widget.Toast
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import java.io.InputStream
+import com.Yunmeng.love.core.image.YunmengImageLoader
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -84,6 +95,9 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import kotlin.math.floor
 import kotlin.math.max
 
+/** 新建作品对话框里选中的封面，用 0 与真实作品 id 区分。 */
+private const val NewNovelCoverTarget = 0L
+
 /** 网格理想卡片宽度，与旧版 _mobileIdealItemWidth 一致。 */
 private val IdealItemWidth = 132.dp
 
@@ -121,6 +135,7 @@ fun BookshelfScreen(
                 BookshelfViewModel(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
+                    coverStore = application.container.coverStore,
                 )
             }
         },
@@ -143,6 +158,29 @@ fun BookshelfScreen(
         }.getOrNull()
         if (!text.isNullOrBlank()) {
             viewModel.importNovel(fileName = name, content = text)
+        }
+    }
+
+    // 封面选择走系统照片选择器：13 起是系统组件，13 以下由 Google Play 服务提供同样界面，
+    // 全程零权限，且原样返回用户选中的文件，动图不会被中转压成静态图。
+    var coverTargetNovelId by remember { mutableStateOf<Long?>(null) }
+    var dialogCoverUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val target = coverTargetNovelId
+        coverTargetNovelId = null
+        if (uri == null || target == null) return@rememberLauncherForActivityResult
+        if (target == NewNovelCoverTarget) {
+            dialogCoverUri = uri
+        } else {
+            viewModel.attachCover(novelId = target) { context.contentResolver.openInputStream(uri) }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.coverResult.collect { applied ->
+            val message = if (applied) R.string.bookshelf_cover_applied else R.string.bookshelf_cover_failed
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -188,6 +226,13 @@ fun BookshelfScreen(
                     onOpenNovel = onOpenNovel,
                     onTogglePin = viewModel::togglePinned,
                     onDeleteNovel = viewModel::deleteNovel,
+                    onPickCover = { novel ->
+                        coverTargetNovelId = novel.id
+                        coverPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onClearCover = viewModel::clearCover,
                     onToggleSelect = { id ->
                         selectedIds = if (selectedIds.contains(id)) selectedIds - id else selectedIds + id
                     },
@@ -216,9 +261,27 @@ fun BookshelfScreen(
 
     if (showCreateDialog) {
         CreateNovelDialog(
-            onDismiss = { showCreateDialog = false },
+            coverUri = dialogCoverUri,
+            onPickCover = {
+                coverTargetNovelId = NewNovelCoverTarget
+                coverPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onDismiss = {
+                showCreateDialog = false
+                dialogCoverUri = null
+            },
             onConfirm = { title, author ->
-                viewModel.createNovel(title = title, author = author)
+                val picked = dialogCoverUri
+                val coverProvider: (() -> InputStream?)? = if (picked == null) {
+                    null
+                } else {
+                    val open: () -> InputStream? = { context.contentResolver.openInputStream(picked) }
+                    open
+                }
+                viewModel.createNovel(title = title, author = author, cover = coverProvider)
+                dialogCoverUri = null
                 showCreateDialog = false
             },
         )
@@ -320,6 +383,8 @@ private fun BookGrid(
     onOpenNovel: (Long) -> Unit,
     onTogglePin: (NovelEntity) -> Unit,
     onDeleteNovel: (NovelEntity) -> Unit,
+    onPickCover: (NovelEntity) -> Unit,
+    onClearCover: (NovelEntity) -> Unit,
     onToggleSelect: (Long) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -352,6 +417,8 @@ private fun BookGrid(
                     },
                     onTogglePin = { onTogglePin(novel) },
                     onDelete = { onDeleteNovel(novel) },
+                    onPickCover = { onPickCover(novel) },
+                    onClearCover = { onClearCover(novel) },
                 )
             }
         }
@@ -370,9 +437,27 @@ private fun BookCoverItem(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
+    onPickCover: () -> Unit,
+    onClearCover: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val context = LocalContext.current
+    val coverStore = remember(context) {
+        (context.applicationContext as YunmengApplication).container.coverStore
+    }
+    val imageLoader = remember(context) { YunmengImageLoader.get(context) }
+    // 封面文件名带写入时间戳，换封面即换路径，这里跟着文件名重建即可刷新。
+    val coverFile = remember(novel.coverUrl) { coverStore.locate(novel.coverUrl) }
+    // 图就在应用私有目录里，再进 Coil 磁盘缓存等于每张封面存两份，这里显式关掉。
+    val coverRequest = remember(coverFile) {
+        coverFile?.let { file ->
+            ImageRequest.Builder(context)
+                .data(file)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    }
 
     Box {
         Column(
@@ -403,6 +488,16 @@ private fun BookCoverItem(
                     color = Color.White.copy(alpha = 0.92f),
                     textAlign = TextAlign.Center,
                 )
+                if (coverFile != null) {
+                    // 原始字节交给解码器按卡片尺寸采样；GIF 与动图 WebP 由动图解码器逐帧播放。
+                    AsyncImage(
+                        model = coverRequest,
+                        imageLoader = imageLoader,
+                        contentDescription = novel.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 if (novel.isPinned && !batchMode) {
                     Icon(
                         imageVector = Icons.Filled.PushPin,
@@ -447,6 +542,30 @@ private fun BookCoverItem(
         }
 
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (novel.coverUrl == null) R.string.bookshelf_cover_add else R.string.bookshelf_cover_change,
+                        ),
+                    )
+                },
+                leadingIcon = { Icon(imageVector = Icons.Filled.Image, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onPickCover()
+                },
+            )
+            if (novel.coverUrl != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.bookshelf_cover_clear)) },
+                    leadingIcon = { Icon(imageVector = Icons.Filled.HideImage, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onClearCover()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(if (novel.isPinned) R.string.bookshelf_unpin else R.string.bookshelf_pin)) },
                 leadingIcon = {
@@ -619,16 +738,60 @@ private fun FloatingActionGroup(
 /** 新建作品弹窗。 */
 @Composable
 private fun CreateNovelDialog(
+    coverUri: android.net.Uri?,
+    onPickCover: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (title: String, author: String) -> Unit,
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var author by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_new_novel_title)) },
         text = {
             Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(54.dp)
+                            .aspectRatio(3f / 4f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(defaultCoverBrush()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (coverUri == null) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = Color.White.copy(alpha = 0.9f),
+                            )
+                        } else {
+                            AsyncImage(
+                                model = remember(coverUri) {
+                                    ImageRequest.Builder(context)
+                                        .data(coverUri)
+                                        .diskCachePolicy(CachePolicy.DISABLED)
+                                        .build()
+                                },
+                                imageLoader = remember(context) { YunmengImageLoader.get(context) },
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    TextButton(onClick = onPickCover) {
+                        Text(
+                            stringResource(
+                                if (coverUri == null) R.string.bookshelf_cover_add else R.string.bookshelf_cover_change,
+                            ),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },

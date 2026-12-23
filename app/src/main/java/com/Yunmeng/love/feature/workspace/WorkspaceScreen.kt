@@ -55,6 +55,7 @@ fun WorkspaceScreen(
             initializer { BookshelfViewModel(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
+                    coverStore = application.container.coverStore,
                 ) }
         },
     )

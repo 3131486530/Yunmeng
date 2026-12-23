@@ -2,14 +2,19 @@ package com.Yunmeng.love.feature.bookshelf
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.Yunmeng.love.core.cover.CoverStore
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.InputStream
 
 /**
  * 书架视图模型。
@@ -20,7 +25,13 @@ import kotlinx.coroutines.launch
 class BookshelfViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
+    private val coverStore: CoverStore,
 ) : ViewModel() {
+
+    private val _coverResult = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+
+    /** 封面写入结果：true 表示已换成新封面，false 表示这张图读不出来。 */
+    val coverResult: SharedFlow<Boolean> = _coverResult.asSharedFlow()
 
     val novels: StateFlow<List<NovelEntity>> = novelDao.observeAll()
         .stateIn(
@@ -29,12 +40,12 @@ class BookshelfViewModel(
             initialValue = emptyList(),
         )
 
-    fun createNovel(title: String, author: String = "") {
+    fun createNovel(title: String, author: String = "", cover: (() -> InputStream?)? = null) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
         val now = System.currentTimeMillis()
         viewModelScope.launch {
-            novelDao.upsert(
+            val novelId = novelDao.upsert(
                 NovelEntity(
                     title = trimmedTitle,
                     author = author.trim(),
@@ -42,6 +53,41 @@ class BookshelfViewModel(
                     updatedAt = now,
                 ),
             )
+            if (cover == null) return@launch
+            val name = coverStore.save(novelId = novelId, previous = null, open = cover)
+            if (name == null) {
+                _coverResult.tryEmit(false)
+                return@launch
+            }
+            novelDao.setCoverName(id = novelId, coverName = name, now = now)
+        }
+    }
+
+    /**
+     * 保存用户选中的封面。
+     *
+     * 选图给到的是 content:// 一次性授权，进程重启后即失效，所以立刻把字节复制进
+     * 应用私有目录，数据库只记录文件名：既不会因为授权失效而白块，也不会因为
+     * 沙盒路径变化而失联。
+     */
+    fun attachCover(novelId: Long, open: () -> InputStream?) {
+        viewModelScope.launch {
+            val novel = novelDao.findByIdIncludingDeleted(novelId)
+            val name = coverStore.save(novelId = novelId, previous = novel?.coverUrl, open = open)
+            if (name == null) {
+                _coverResult.tryEmit(false)
+                return@launch
+            }
+            novelDao.setCoverName(id = novelId, coverName = name, now = System.currentTimeMillis())
+            _coverResult.tryEmit(true)
+        }
+    }
+
+    /** 清除封面：先断开数据库引用再删文件，界面不会指向已删除的图片。 */
+    fun clearCover(novel: NovelEntity) {
+        viewModelScope.launch {
+            novelDao.setCoverName(id = novel.id, coverName = null, now = System.currentTimeMillis())
+            coverStore.delete(novel.coverUrl)
         }
     }
 
