@@ -255,7 +255,7 @@ fun ReadingScreen(
             }
             KakuyomuCompactTopBar(
                 title = headerReaderTitle,
-                onBack = leaveReader,
+                onBack = { leaveReader() },
                 containerColor = palette.background,
                 contentColor = palette.content,
                 actions = {
