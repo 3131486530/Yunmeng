@@ -433,7 +433,7 @@ private fun PublicationBody(
             columns = GridCells.Fixed(WALL_COLUMNS),
             state = gridState,
             modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(WALL_SPACING_DP.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -452,7 +452,7 @@ private fun PublicationBody(
         else -> LazyColumn(
             state = listState,
             modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
         ) {
             sections.forEach { section ->
                 item(key = "month_" + section.key) {

@@ -298,9 +298,9 @@ fun KakuyomuFavoritesScreen(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 12.dp,
-                                    end = 12.dp,
-                                    bottom = 24.dp,
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    bottom = 32.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
