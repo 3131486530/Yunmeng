@@ -13,9 +13,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
@@ -58,11 +64,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -87,6 +99,7 @@ import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
 import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -228,6 +241,18 @@ fun EditorScreen(
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
+    // 句首放大只放大字号与字重，行高仍由 bodyStyle 统一控制，避免每行高度跳动。
+    val sentenceLeadStyle = if (
+        editorStyle.sentenceLeadEnabled &&
+        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE
+    ) {
+        SpanStyle(
+            fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    } else {
+        null
+    }
     val transformation = remember(
         editorStyle,
         paragraphSettings,
@@ -251,6 +276,7 @@ fun EditorScreen(
             activeMatch = activeMatch,
             matchColor = matchColor,
             activeMatchColor = activeMatchColor,
+            sentenceLeadStyle = sentenceLeadStyle,
             dialogueHighlight = editorStyle.dialogueHighlightEnabled,
             dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
             focusRange = focusRange,
@@ -443,6 +469,25 @@ fun EditorScreen(
                     },
                 )
             }
+            if (editorStyle.chapterHeaderVisible) {
+                Text(
+                    text = chapterTitleLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        .fillMaxWidth()
+                        .padding(
+                            start = bodyHorizontalPadding,
+                            end = bodyHorizontalPadding,
+                            top = 8.dp,
+                            bottom = 2.dp,
+                        ),
+                    )
+            }
             Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
                 BasicTextField(
                     state = viewModel.textState,
@@ -461,6 +506,15 @@ fun EditorScreen(
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
                     scrollState = scrollState,
+                )
+                EditorScrollBar(
+                    scrollState = scrollState,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(innerPadding)
+                        .fillMaxHeight()
+                        .width(SCROLL_BAR_WIDTH_DP.dp),
                 )
                 if (draft.isEmpty()) {
                     Text(
@@ -507,6 +561,10 @@ fun EditorScreen(
             onToggleDialogueHighlight = { enabled ->
                 scope.launch { editorPreferences.setDialogueHighlight(enabled) }
             },
+            onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
+            onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
+            onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
+            onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
             onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
             onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
             onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
@@ -689,6 +747,10 @@ private fun EditorStyleDialog(
     onStepBottomPadding: (Int) -> Unit,
     onStepTextColor: () -> Unit,
     onToggleDialogueHighlight: (Boolean) -> Unit,
+    onToggleChapterHeader: (Boolean) -> Unit,
+    onStepChapterHeaderColor: () -> Unit,
+    onToggleSentenceLead: (Boolean) -> Unit,
+    onStepSentenceLeadScale: (Float) -> Unit,
     onToggleBreakMark: (Char) -> Unit,
     onAddCustomMarks: (String) -> Unit,
     onToggleFormatIndent: (Boolean) -> Unit,
@@ -807,6 +869,49 @@ private fun EditorStyleDialog(
                     ),
                     checked = style.dialogueHighlightEnabled,
                     onCheckedChange = { enabled -> onToggleDialogueHighlight(enabled) },
+                )
+                StyleSwitchRow(
+                    label = stringResource(
+                        R.string.editor_style_chapter_header,
+                        if (style.chapterHeaderVisible) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    checked = style.chapterHeaderVisible,
+                    onCheckedChange = { visible -> onToggleChapterHeader(visible) },
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_chapter_header_color,
+                        stringResource(style.chapterHeaderColor.labelRes()),
+                    ),
+                    canDecrease = true,
+                    canIncrease = true,
+                    onDecrease = onStepChapterHeaderColor,
+                    onIncrease = onStepChapterHeaderColor,
+                )
+                StyleSwitchRow(
+                    label = stringResource(
+                        R.string.editor_style_sentence_lead,
+                        if (style.sentenceLeadEnabled) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    checked = style.sentenceLeadEnabled,
+                    onCheckedChange = { enabled -> onToggleSentenceLead(enabled) },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_sentence_lead_scale, style.sentenceLeadPercent),
+                    canDecrease = style.sentenceLeadEnabled &&
+                        style.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE + 0.001f,
+                    canIncrease = style.sentenceLeadEnabled &&
+                        style.sentenceLeadScale < EditorStyle.MAX_SENTENCE_LEAD_SCALE - 0.001f,
+                    onDecrease = { onStepSentenceLeadScale(-EditorStyle.SENTENCE_LEAD_STEP) },
+                    onIncrease = { onStepSentenceLeadScale(EditorStyle.SENTENCE_LEAD_STEP) },
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -966,4 +1071,47 @@ private fun EditorTextColor.labelRes(): Int = when (this) {
     EditorTextColor.Sepia -> R.string.editor_style_text_color_sepia
     EditorTextColor.Green -> R.string.editor_style_text_color_green
     EditorTextColor.Navy -> R.string.editor_style_text_color_navy
+}
+
+/** 常驻滚动条宽度，细到不抢正文又不至于看不见。 */
+private const val SCROLL_BAR_WIDTH_DP = 3
+
+/** 常驻滚动条不透明度，滚动到哪一眼能看到，静止时也不刺眼。 */
+private const val SCROLL_BAR_ALPHA = 0.45f
+
+/** 滑块最短高度，短章节也要能被看到、被摸到。 */
+private const val MIN_SCROLL_BAR_THUMB_DP = 28
+
+/**
+ * 常驻滚动条：不依赖滚动时才出现的手势提示，长章节里始终给出当前位置。
+ *
+ * 滑块高度按可视区与总内容的比例换算，位置按当前 scrollState.value 换算出偏移，
+ * 只读 scrollState，不参与拖拽，避免和正文自身的滚动嵌套冲突。
+ */
+@Composable
+private fun EditorScrollBar(
+    scrollState: ScrollState,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    var viewportHeightPx by remember { mutableStateOf(0) }
+    Box(modifier = modifier.onSizeChanged { viewportHeightPx = it.height }) {
+        val maxScroll = scrollState.maxValue
+        val total = viewportHeightPx + maxScroll
+        if (viewportHeightPx > 0 && maxScroll > 0 && total > 0) {
+            val minThumbPx = with(density) { MIN_SCROLL_BAR_THUMB_DP.dp.toPx() }
+            val thumbHeightPx = (viewportHeightPx.toFloat() * viewportHeightPx / total)
+                .coerceAtLeast(minThumbPx)
+            val offsetPx = (viewportHeightPx.toFloat() * scrollState.value / total).roundToInt()
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(0, offsetPx) }
+                    .fillMaxWidth()
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(color),
+            )
+        }
+    }
 }

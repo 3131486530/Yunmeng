@@ -61,9 +61,16 @@ data class EditorStyle(
     val textColor: EditorTextColor = DEFAULT_TEXT_COLOR,
     val dialogueHighlightEnabled: Boolean = DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
     val focusModeEnabled: Boolean = DEFAULT_FOCUS_MODE_ENABLED,
+    val chapterHeaderVisible: Boolean = DEFAULT_CHAPTER_HEADER_VISIBLE,
+    val chapterHeaderColor: EditorTextColor = DEFAULT_CHAPTER_HEADER_COLOR,
+    val sentenceLeadEnabled: Boolean = DEFAULT_SENTENCE_LEAD_ENABLED,
+    val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
 ) {
     /** 段间距换算成段落行高，供显示层使用。 */
     val paragraphGapLineHeight: Float get() = paragraphGapSp.toFloat()
+
+    /** 句首放大的百分比整数表示，用于面板文案。 */
+    val sentenceLeadPercent: Int get() = Math.round(sentenceLeadScale * 100f)
 
     /** 字间距的百分比整数表示，用于面板文案。 */
     val letterSpacingPercent: Int get() = Math.round(letterSpacingEm * 100f)
@@ -112,6 +119,19 @@ data class EditorStyle(
 
         /** 对话高亮缺省关闭，避免偏好旧版习惯之外的读者被引号着色干扰。 */
         const val DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED = false
+
+        /** 章节标题缺省显示，长章节里能随时确认自己在写哪一章。 */
+        const val DEFAULT_CHAPTER_HEADER_VISIBLE = true
+
+        /** 标题配色缺省取主题主色，与正文形成层级差。 */
+        val DEFAULT_CHAPTER_HEADER_COLOR = EditorTextColor.Theme
+
+        /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
+        const val DEFAULT_SENTENCE_LEAD_ENABLED = false
+        const val DEFAULT_SENTENCE_LEAD_SCALE = 1.12f
+        const val MIN_SENTENCE_LEAD_SCALE = 1.0f
+        const val MAX_SENTENCE_LEAD_SCALE = 1.3f
+        const val SENTENCE_LEAD_STEP = 0.04f
     }
 }
 
@@ -129,6 +149,10 @@ private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
 private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
+private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_visible")
+private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
+private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
+private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
 
 class EditorPreferences(private val context: Context) {
 
@@ -154,6 +178,11 @@ class EditorPreferences(private val context: Context) {
             dialogueHighlightEnabled = prefs[KEY_DIALOGUE_HIGHLIGHT]
                 ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
+            chapterHeaderVisible = prefs[KEY_CHAPTER_HEADER] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE,
+            chapterHeaderColor = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]),
+            sentenceLeadEnabled = prefs[KEY_SENTENCE_LEAD] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED,
+            sentenceLeadScale = (prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE)
+                .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
         )
     }
 
@@ -246,6 +275,31 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setChapterHeader(visible: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_CHAPTER_HEADER] = visible }
+    }
+
+    suspend fun stepChapterHeaderColor() {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_CHAPTER_HEADER_COLOR] = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]).next().name
+        }
+    }
+
+    suspend fun setSentenceLead(enabled: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_SENTENCE_LEAD] = enabled }
+    }
+
+    suspend fun stepSentenceLeadScale(delta: Float) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
+            val rounded = Math.round((current + delta) * 100f) / 100f
+            prefs[KEY_SENTENCE_LEAD_SCALE] = rounded.coerceIn(
+                EditorStyle.MIN_SENTENCE_LEAD_SCALE,
+                EditorStyle.MAX_SENTENCE_LEAD_SCALE,
+            )
+        }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -260,6 +314,10 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_TEXT_COLOR] = EditorStyle.DEFAULT_TEXT_COLOR.name
             prefs[KEY_DIALOGUE_HIGHLIGHT] = EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED
             prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
+            prefs[KEY_CHAPTER_HEADER] = EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE
+            prefs[KEY_CHAPTER_HEADER_COLOR] = EditorStyle.DEFAULT_CHAPTER_HEADER_COLOR.name
+            prefs[KEY_SENTENCE_LEAD] = EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED
+            prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
         }
     }
 

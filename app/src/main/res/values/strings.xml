@@ -445,6 +445,10 @@
     <string name="editor_style_text_color_sepia">暖褐</string>
     <string name="editor_style_text_color_green">墨绿</string>
     <string name="editor_style_text_color_navy">深蓝</string>
+    <string name="editor_style_chapter_header">章节标题 %1$s</string>
+    <string name="editor_style_chapter_header_color">标题配色 %1$s</string>
+    <string name="editor_style_sentence_lead">句首加粗放大 %1$s</string>
+    <string name="editor_style_sentence_lead_scale">放大 %1$d%%</string>
     <string name="editor_style_dialogue_highlight">对话高亮 %1$s</string>
     <string name="editor_more">更多</string>
     <string name="editor_focus_mode_on">专注模式：已开启</string>
