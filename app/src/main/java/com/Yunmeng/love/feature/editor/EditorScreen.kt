@@ -440,22 +440,18 @@ fun EditorScreen(
                     modifier = Modifier
                         .padding(innerPadding)
                         .fillMaxSize()
-                        .padding(horizontal = bodyHorizontalPadding, vertical = 16.dp),
+                        // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
+                        .padding(
+                            start = bodyHorizontalPadding,
+                            end = bodyHorizontalPadding,
+                            top = 16.dp,
+                            bottom = 16.dp + bodyBottomPadding,
+                        ),
                     textStyle = bodyStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
                     scrollState = scrollState,
-                    decorationBox = { innerTextField: @Composable () -> Unit ->
-                        // 底边距作为滚动内容的一部分，让末行能停在键盘上方而不是被顶到底部。
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = bodyBottomPadding),
-                        ) {
-                            innerTextField()
-                        }
-                    },
                 )
                 if (draft.isEmpty()) {
                     Text(
