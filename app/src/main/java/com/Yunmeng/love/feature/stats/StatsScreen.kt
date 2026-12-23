@@ -6,26 +6,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -69,88 +64,84 @@ fun StatsScreen(
     val stats by viewModel.stats.collectAsStateWithLifecycle()
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.stats_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.stats_title),
+                onBack = onBack,
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            StatTile(
+                                value = stats.novelCount.toString(),
+                                label = stringResource(R.string.workspace_stat_novels),
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatTile(
+                                value = stats.chapterCount.toString(),
+                                label = stringResource(R.string.workspace_stat_chapters),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            StatTile(
+                                value = stats.totalWordCount.toString(),
+                                label = stringResource(R.string.workspace_stat_words),
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatTile(
+                                value = stats.todayWordCount.toString(),
+                                label = stringResource(R.string.stats_today_words),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    item {
+                        Text(
+                            text = stringResource(R.string.stats_book_rank),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
-                },
-            )
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    StatTile(
-                        value = stats.novelCount.toString(),
-                        label = stringResource(R.string.workspace_stat_novels),
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatTile(
-                        value = stats.chapterCount.toString(),
-                        label = stringResource(R.string.workspace_stat_chapters),
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (stats.bookRank.isEmpty()) {
+                        item {
+                            Text(
+                                text = stringResource(R.string.stats_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
+                    } else {
+                        items(items = stats.bookRank, key = { it.novelId }) { row ->
+                            BookRankRow(
+                                rank = row,
+                                maxWordCount = stats.bookRank.first().wordCount,
+                            )
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(24.dp)) }
                 }
             }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    StatTile(
-                        value = stats.totalWordCount.toString(),
-                        label = stringResource(R.string.workspace_stat_words),
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatTile(
-                        value = stats.todayWordCount.toString(),
-                        label = stringResource(R.string.stats_today_words),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            item {
-                Text(
-                    text = stringResource(R.string.stats_book_rank),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            if (stats.bookRank.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.stats_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp),
-                    )
-                }
-            } else {
-                items(items = stats.bookRank, key = { it.novelId }) { row ->
-                    BookRankRow(
-                        rank = row,
-                        maxWordCount = stats.bookRank.first().wordCount,
-                    )
-                }
-            }
-            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -29,7 +29,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,140 +112,136 @@ fun RecycleBinScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.recycle_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.recycle_title),
+                onBack = onBack,
                 actions = {
-                    if (!batchMode && (books.isNotEmpty() || chapters.isNotEmpty())) {
-                        TextButton(onClick = { batchMode = true }) {
-                            Text(stringResource(R.string.recycle_batch))
+                        if (!batchMode && (books.isNotEmpty() || chapters.isNotEmpty())) {
+                            TextButton(onClick = { batchMode = true }) {
+                                Text(stringResource(R.string.recycle_batch))
+                            }
+                            TextButton(onClick = { confirmEmpty = true }) {
+                                Text(stringResource(R.string.recycle_empty_action))
+                            }
                         }
-                        TextButton(onClick = { confirmEmpty = true }) {
-                            Text(stringResource(R.string.recycle_empty_action))
-                        }
-                    }
                 },
             )
-        },
-    ) { innerPadding ->
-        if (books.isEmpty() && chapters.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.recycle_empty_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.recycle_empty_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                if (batchMode) {
-                    RecycleBatchBar(
-                        selectedCount = selectedCount,
-                        allSelected = allSelected,
-                        onSelectAll = {
-                            if (allSelected) {
-                                selectedBookIds = emptySet()
-                                selectedChapterIds = emptySet()
-                            } else {
-                                selectedBookIds = books.map { it.id }.toSet()
-                                selectedChapterIds = chapters.map { it.chapter.id }.toSet()
-                            }
-                        },
-                        onRestore = {
-                            if (selectedBookIds.isNotEmpty()) {
-                                viewModel.restoreBooks(selectedBookIds)
-                            }
-                            if (selectedChapterIds.isNotEmpty()) {
-                                viewModel.restoreChapters(chapters, selectedChapterIds)
-                            }
-                            exitBatchMode()
-                        },
-                        onDelete = { if (selectedCount > 0) confirmBatchDelete = true },
-                        onExit = exitBatchMode,
-                    )
-                }
-                LazyColumn(
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (books.isEmpty() && chapters.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(innerPadding)
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                    if (books.isNotEmpty()) {
-                        item(key = "section-books") {
-                            SectionHeader(
-                                title = stringResource(R.string.recycle_section_books),
-                                count = books.size,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.recycle_empty_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                        }
-                        items(items = books, key = { "book-${it.id}" }) { book ->
-                            RecycleBookCard(
-                                book = book,
-                                selectionMode = batchMode,
-                                selected = selectedBookIds.contains(book.id),
-                                onToggleSelect = {
-                                    selectedBookIds = if (selectedBookIds.contains(book.id)) {
-                                        selectedBookIds - book.id
-                                    } else {
-                                        selectedBookIds + book.id
-                                    }
-                                },
-                                onRestore = { viewModel.restoreBook(book.id) },
-                                onDelete = { pendingBook = book },
+                            Text(
+                                text = stringResource(R.string.recycle_empty_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (chapters.isNotEmpty()) {
-                        item(key = "section-chapters") {
-                            SectionHeader(
-                                title = stringResource(R.string.recycle_section_chapters),
-                                count = chapters.size,
-                            )
-                        }
-                        items(items = chapters, key = { "chapter-${it.chapter.id}" }) { row ->
-                            RecycleChapterCard(
-                                row = row,
-                                selectionMode = batchMode,
-                                selected = selectedChapterIds.contains(row.chapter.id),
-                                onToggleSelect = {
-                                    selectedChapterIds = if (selectedChapterIds.contains(row.chapter.id)) {
-                                        selectedChapterIds - row.chapter.id
+                } else {
+                    Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        if (batchMode) {
+                            RecycleBatchBar(
+                                selectedCount = selectedCount,
+                                allSelected = allSelected,
+                                onSelectAll = {
+                                    if (allSelected) {
+                                        selectedBookIds = emptySet()
+                                        selectedChapterIds = emptySet()
                                     } else {
-                                        selectedChapterIds + row.chapter.id
+                                        selectedBookIds = books.map { it.id }.toSet()
+                                        selectedChapterIds = chapters.map { it.chapter.id }.toSet()
                                     }
                                 },
-                                onRestore = { viewModel.restoreChapter(row) },
-                                onDelete = { pendingChapter = row },
+                                onRestore = {
+                                    if (selectedBookIds.isNotEmpty()) {
+                                        viewModel.restoreBooks(selectedBookIds)
+                                    }
+                                    if (selectedChapterIds.isNotEmpty()) {
+                                        viewModel.restoreChapters(chapters, selectedChapterIds)
+                                    }
+                                    exitBatchMode()
+                                },
+                                onDelete = { if (selectedCount > 0) confirmBatchDelete = true },
+                                onExit = exitBatchMode,
                             )
                         }
-                    }
-                    item(key = "bottom-space") {
-                        Box(modifier = Modifier.padding(bottom = 24.dp))
+                        LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                            if (books.isNotEmpty()) {
+                                item(key = "section-books") {
+                                    SectionHeader(
+                                        title = stringResource(R.string.recycle_section_books),
+                                        count = books.size,
+                                    )
+                                }
+                                items(items = books, key = { "book-${it.id}" }) { book ->
+                                    RecycleBookCard(
+                                        book = book,
+                                        selectionMode = batchMode,
+                                        selected = selectedBookIds.contains(book.id),
+                                        onToggleSelect = {
+                                            selectedBookIds = if (selectedBookIds.contains(book.id)) {
+                                                selectedBookIds - book.id
+                                            } else {
+                                                selectedBookIds + book.id
+                                            }
+                                        },
+                                        onRestore = { viewModel.restoreBook(book.id) },
+                                        onDelete = { pendingBook = book },
+                                    )
+                                }
+                            }
+                            if (chapters.isNotEmpty()) {
+                                item(key = "section-chapters") {
+                                    SectionHeader(
+                                        title = stringResource(R.string.recycle_section_chapters),
+                                        count = chapters.size,
+                                    )
+                                }
+                                items(items = chapters, key = { "chapter-${it.chapter.id}" }) { row ->
+                                    RecycleChapterCard(
+                                        row = row,
+                                        selectionMode = batchMode,
+                                        selected = selectedChapterIds.contains(row.chapter.id),
+                                        onToggleSelect = {
+                                            selectedChapterIds = if (selectedChapterIds.contains(row.chapter.id)) {
+                                                selectedChapterIds - row.chapter.id
+                                            } else {
+                                                selectedChapterIds + row.chapter.id
+                                            }
+                                        },
+                                        onRestore = { viewModel.restoreChapter(row) },
+                                        onDelete = { pendingChapter = row },
+                                    )
+                                }
+                            }
+                            item(key = "bottom-space") {
+                                Box(modifier = Modifier.padding(bottom = 24.dp))
+                            }
+                        }
                     }
                 }
             }

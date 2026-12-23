@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,19 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,10 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
-import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthorWork
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
+import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 
 /**
  * 作者作品页：作者信息在头部，作品按站点给定的最后更新倒序排列，滚到底再取下一页。
@@ -71,69 +67,59 @@ fun KakuyomuAuthorScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.kakuyomu_back),
-                        )
-                    }
-                },
-            )
-        },
     ) { padding ->
-        when (val current = state) {
-            is KakuyomuAuthorUiState.Loading -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = title,
+                onBack = onBack,
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when (val current = state) {
+                    is KakuyomuAuthorUiState.Loading -> Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
 
-            is KakuyomuAuthorUiState.Failure -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = current.message.ifBlank { stringResource(R.string.kakuyomu_author_failed) },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = viewModel::retry) {
-                    Text(text = stringResource(R.string.kakuyomu_retry))
+                    is KakuyomuAuthorUiState.Failure -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = current.message.ifBlank { stringResource(R.string.kakuyomu_author_failed) },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = viewModel::retry) {
+                            Text(text = stringResource(R.string.kakuyomu_retry))
+                        }
+                    }
+
+                    is KakuyomuAuthorUiState.Content -> AuthorContent(
+                        author = current.author,
+                        currentWorkId = currentWorkId,
+                        loadingMore = current.loadingMore,
+                        refreshing = current.refreshing,
+                        onRefresh = { viewModel.load(silent = true) },
+                        onLoadMore = viewModel::loadMore,
+                        onOpenWork = onOpenWork,
+                        onOpenPublication = onOpenPublication,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                    )
                 }
             }
-
-            is KakuyomuAuthorUiState.Content -> AuthorContent(
-                author = current.author,
-                currentWorkId = currentWorkId,
-                loadingMore = current.loadingMore,
-                refreshing = current.refreshing,
-                onRefresh = { viewModel.load(silent = true) },
-                onLoadMore = viewModel::loadMore,
-                onOpenWork = onOpenWork,
-                onOpenPublication = onOpenPublication,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            )
         }
     }
 }

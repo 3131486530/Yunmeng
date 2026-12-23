@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,19 +21,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,67 +80,60 @@ fun KakuyomuPublicationScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
 
-    Scaffold(modifier = modifier, topBar = {
-        TopAppBar(
-            title = {
-                val title = when (val current = state) {
-                    is KakuyomuPublicationUiState.Content -> current.detail.title
-                    else -> initialTitle
-                }
-                Text(
-                    text = title.ifBlank { stringResource(R.string.kakuyomu_publications) },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.kakuyomu_back),
-                    )
-                }
-            },
-        )
-    }) { padding ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        ) {
-            when (val current = state) {
-                is KakuyomuPublicationUiState.Loading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-
-                is KakuyomuPublicationUiState.Failure -> Column(
+    Scaffold(
+        modifier = modifier,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize()) {
+        val headerPublicationTitle = when (val headerCurrent = state) {
+            is KakuyomuPublicationUiState.Content -> headerCurrent.detail.title
+            else -> initialTitle
+        }.ifBlank { stringResource(R.string.kakuyomu_publications) }
+            KakuyomuCompactTopBar(
+                title = headerPublicationTitle,
+                onBack = onBack,
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = viewModel::refresh,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(padding)
+                        .fillMaxSize(),
                 ) {
-                    Text(
-                        text = current.message.ifBlank {
-                            stringResource(R.string.kakuyomu_publication_failed)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    TextButton(onClick = viewModel::load) {
-                        Text(text = stringResource(R.string.kakuyomu_retry))
+                    when (val current = state) {
+                        is KakuyomuPublicationUiState.Loading -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+
+                        is KakuyomuPublicationUiState.Failure -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = current.message.ifBlank {
+                                    stringResource(R.string.kakuyomu_publication_failed)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(onClick = viewModel::load) {
+                                Text(text = stringResource(R.string.kakuyomu_retry))
+                            }
+                        }
+
+                        is KakuyomuPublicationUiState.Content -> PublicationBody(
+                            detail = current.detail,
+                            onOpenWork = onOpenWork,
+                            onOpenPublication = onOpenPublication,
+                        )
                     }
                 }
-
-                is KakuyomuPublicationUiState.Content -> PublicationBody(
-                    detail = current.detail,
-                    onOpenWork = onOpenWork,
-                    onOpenPublication = onOpenPublication,
-                )
             }
         }
     }

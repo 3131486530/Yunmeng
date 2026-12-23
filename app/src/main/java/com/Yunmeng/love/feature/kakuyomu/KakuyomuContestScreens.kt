@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
@@ -40,7 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -101,22 +99,8 @@ fun KakuyomuContestsScreen(
     LaunchedEffect(state.keyword) { draft = state.keyword }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.kakuyomu_back))
-                    }
-                },
-                title = { Text(stringResource(R.string.kakuyomu_contest_list_title)) },
-                actions = {
-                    IconButton(onClick = viewModel::refresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_contest_retry))
-                    }
-                },
-            )
-        },
         floatingActionButton = {
             if (listState.firstVisibleItemIndex > 8) {
                 FloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
@@ -125,164 +109,177 @@ fun KakuyomuContestsScreen(
             }
         },
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 88.dp),
-        ) {
-            item(key = "search") {
-                ContestSearchField(
-                    value = draft,
-                    onValueChange = {
-                        draft = it
-                        viewModel.setKeyword(it)
-                    },
-                    onClear = {
-                        draft = ""
-                        viewModel.clearKeyword()
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            if (state.years.isNotEmpty()) {
-                item(key = "years") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "year-all") {
-                            FilterChip(
-                                selected = state.year == 0,
-                                onClick = { viewModel.setYear(0) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
-                            )
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_contest_list_title),
+                onBack = onBack,
+                actions = {
+                        IconButton(onClick = viewModel::refresh) {
+                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_contest_retry))
                         }
-                        items(state.years, key = { "year-$it" }) { year ->
-                            FilterChip(
-                                selected = state.year == year,
-                                onClick = { viewModel.setYear(year) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
-                            )
+                },
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                ) {
+                    item(key = "search") {
+                        ContestSearchField(
+                            value = draft,
+                            onValueChange = {
+                                draft = it
+                                viewModel.setKeyword(it)
+                            },
+                            onClear = {
+                                draft = ""
+                                viewModel.clearKeyword()
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (state.years.isNotEmpty()) {
+                        item(key = "years") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "year-all") {
+                                    FilterChip(
+                                        selected = state.year == 0,
+                                        onClick = { viewModel.setYear(0) },
+                                        label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
+                                    )
+                                }
+                                items(state.years, key = { "year-$it" }) { year ->
+                                    FilterChip(
+                                        selected = state.year == year,
+                                        onClick = { viewModel.setYear(year) },
+                                        label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            item(key = "open-header") {
-                SectionHeaderRow(
-                    title = stringResource(R.string.kakuyomu_contest_open_title),
-                    count = stringResource(
-                        R.string.kakuyomu_contest_section_matched,
-                        state.openMatched,
-                        state.open.size,
-                    ),
-                )
-            }
-            when {
-                state.openLoading -> item(key = "open-loading") { LoadingRow() }
-                state.openError.isNotEmpty() -> item(key = "open-error") {
-                    ErrorRow(message = state.openError, onRetry = viewModel::retryOpen)
-                }
-                state.openEmpty -> item(key = "open-empty") {
-                    EmptyRow(
-                        title = if (state.keywordActive) {
-                            stringResource(R.string.kakuyomu_contest_empty_keyword)
-                        } else {
-                            stringResource(R.string.kakuyomu_contest_empty_open)
-                        },
-                        hint = if (state.keywordActive) {
-                            stringResource(R.string.kakuyomu_contest_empty_keyword_hint)
-                        } else {
-                            ""
-                        },
-                    )
-                }
-                else -> items(state.visibleOpen, key = { "open-${it.slug}" }) { contest ->
-                    ContestCard(
-                        contest = contest,
-                        onOpenWorks = { onOpenWorks(contest.slug, contest.title, contest.closed) },
-                        onOpenDetail = { onOpenDetail(contest.slug, contest.title, contest.closed) },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-            }
-
-            item(key = "closed-header") {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                SectionHeaderRow(
-                    title = stringResource(R.string.kakuyomu_contest_closed_title),
-                    count = stringResource(
-                        R.string.kakuyomu_contest_section_matched,
-                        state.closedMatched,
-                        state.closed.size,
-                    ),
-                )
-            }
-            when {
-                state.closedLoading -> item(key = "closed-loading") { LoadingRow() }
-                state.closedError.isNotEmpty() -> item(key = "closed-error") {
-                    ErrorRow(message = state.closedError, onRetry = viewModel::retryClosed)
-                }
-                state.closedEmpty -> item(key = "closed-empty") {
-                    EmptyRow(
-                        title = if (state.keywordActive) {
-                            stringResource(R.string.kakuyomu_contest_empty_keyword)
-                        } else {
-                            stringResource(R.string.kakuyomu_contest_empty_closed)
-                        },
-                        hint = "",
-                    )
-                }
-                else -> state.closedGroups.forEach { group ->
-                    val collapsed = state.isCollapsed(group.year)
-                    item(key = "group-${group.year}") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.toggleYearGroup(group.year) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_contest_year_header, group.year),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.kakuyomu_contest_section_matched, group.contests.size, group.contests.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = if (collapsed) "＋" else "－",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    item(key = "open-header") {
+                        SectionHeaderRow(
+                            title = stringResource(R.string.kakuyomu_contest_open_title),
+                            count = stringResource(
+                                R.string.kakuyomu_contest_section_matched,
+                                state.openMatched,
+                                state.open.size,
+                            ),
+                        )
+                    }
+                    when {
+                        state.openLoading -> item(key = "open-loading") { LoadingRow() }
+                        state.openError.isNotEmpty() -> item(key = "open-error") {
+                            ErrorRow(message = state.openError, onRetry = viewModel::retryOpen)
+                        }
+                        state.openEmpty -> item(key = "open-empty") {
+                            EmptyRow(
+                                title = if (state.keywordActive) {
+                                    stringResource(R.string.kakuyomu_contest_empty_keyword)
+                                } else {
+                                    stringResource(R.string.kakuyomu_contest_empty_open)
+                                },
+                                hint = if (state.keywordActive) {
+                                    stringResource(R.string.kakuyomu_contest_empty_keyword_hint)
+                                } else {
+                                    ""
+                                },
                             )
                         }
-                    }
-                    if (!collapsed) {
-                        items(group.contests, key = { "closed-${it.slug}" }) { contest ->
+                        else -> items(state.visibleOpen, key = { "open-${it.slug}" }) { contest ->
                             ContestCard(
                                 contest = contest,
-                                onOpenWorks = { onOpenWorks(contest.slug, contest.title, true) },
+                                onOpenWorks = { onOpenWorks(contest.slug, contest.title, contest.closed) },
                                 onOpenDetail = { onOpenDetail(contest.slug, contest.title, contest.closed) },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
                         }
                     }
-                }
-            }
 
-            item(key = "closed-footer") {
-                ClosedFooter(
-                    hasNext = state.closedHasNext,
-                    loading = state.closedLoadingMore,
-                    loaded = state.closed.size,
-                    error = state.closedMoreError,
-                    onLoadMore = viewModel::loadMoreClosed,
-                )
+                    item(key = "closed-header") {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        SectionHeaderRow(
+                            title = stringResource(R.string.kakuyomu_contest_closed_title),
+                            count = stringResource(
+                                R.string.kakuyomu_contest_section_matched,
+                                state.closedMatched,
+                                state.closed.size,
+                            ),
+                        )
+                    }
+                    when {
+                        state.closedLoading -> item(key = "closed-loading") { LoadingRow() }
+                        state.closedError.isNotEmpty() -> item(key = "closed-error") {
+                            ErrorRow(message = state.closedError, onRetry = viewModel::retryClosed)
+                        }
+                        state.closedEmpty -> item(key = "closed-empty") {
+                            EmptyRow(
+                                title = if (state.keywordActive) {
+                                    stringResource(R.string.kakuyomu_contest_empty_keyword)
+                                } else {
+                                    stringResource(R.string.kakuyomu_contest_empty_closed)
+                                },
+                                hint = "",
+                            )
+                        }
+                        else -> state.closedGroups.forEach { group ->
+                            val collapsed = state.isCollapsed(group.year)
+                            item(key = "group-${group.year}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.toggleYearGroup(group.year) }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.kakuyomu_contest_year_header, group.year),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.kakuyomu_contest_section_matched, group.contests.size, group.contests.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = if (collapsed) "＋" else "－",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (!collapsed) {
+                                items(group.contests, key = { "closed-${it.slug}" }) { contest ->
+                                    ContestCard(
+                                        contest = contest,
+                                        onOpenWorks = { onOpenWorks(contest.slug, contest.title, true) },
+                                        onOpenDetail = { onOpenDetail(contest.slug, contest.title, contest.closed) },
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "closed-footer") {
+                        ClosedFooter(
+                            hasNext = state.closedHasNext,
+                            loading = state.closedLoadingMore,
+                            loaded = state.closed.size,
+                            error = state.closedMoreError,
+                            onLoadMore = viewModel::loadMoreClosed,
+                        )
+                    }
+                }
             }
         }
     }
@@ -355,175 +352,168 @@ fun KakuyomuContestWorksScreen(
     LaunchedEffect(state.keyword) { draft = state.keyword }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.kakuyomu_back))
-                    }
-                },
-                title = {
-                    Text(
-                        text = state.title.ifEmpty { stringResource(R.string.kakuyomu_contest_works_title) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = state.title.ifEmpty { stringResource(R.string.kakuyomu_contest_works_title) },
+                onBack = onBack,
                 actions = {
-                    IconButton(onClick = onOpenDetail) {
-                        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.kakuyomu_contest_open_detail))
-                    }
+                        IconButton(onClick = onOpenDetail) {
+                            Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.kakuyomu_contest_open_detail))
+                        }
                 },
             )
-        },
-    ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
-            item(key = "count") {
-                Text(
-                    text = if (state.categoryName.isEmpty()) {
-                        stringResource(R.string.kakuyomu_contest_works_count, state.workCountText)
-                    } else {
-                        stringResource(R.string.kakuyomu_contest_works_count, state.workCountText) + " ・ " + kakuyomuContestDepartmentTextOf(state.categoryName)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-            item(key = "search") {
-                ContestSearchField(
-                    value = draft,
-                    onValueChange = {
-                        draft = it
-                        viewModel.setKeyword(it)
-                    },
-                    onClear = {
-                        draft = ""
-                        viewModel.clearKeyword()
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            item(key = "order") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    item(key = "order-weekly") {
-                        FilterChip(
-                            selected = state.order == KakuyomuContestOrder.Weekly,
-                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Weekly) },
-                            label = { Text(stringResource(R.string.kakuyomu_contest_order_weekly)) },
-                        )
-                    }
-                    item(key = "order-latest") {
-                        FilterChip(
-                            selected = state.order == KakuyomuContestOrder.Latest,
-                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Latest) },
-                            label = { Text(stringResource(R.string.kakuyomu_contest_order_latest)) },
-                        )
-                    }
-                }
-            }
-            if (state.categories.isNotEmpty()) {
-                item(key = "departments") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "dept-all") {
-                            FilterChip(
-                                selected = state.category == 0,
-                                onClick = { viewModel.setCategory(0) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
-                            )
-                        }
-                        items(state.categories, key = { "dept-${it.number}" }) { category ->
-                            FilterChip(
-                                selected = state.category == category.number,
-                                onClick = { viewModel.setCategory(category.number) },
-                                label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            when {
-                state.loading -> item(key = "loading") { LoadingRow() }
-                state.error.isNotEmpty() -> item(key = "error") {
-                    ErrorRow(message = state.error, onRetry = viewModel::retry)
-                }
-                state.empty -> item(key = "empty") {
-                    EmptyRow(
-                        title = if (state.keywordActive) {
-                            stringResource(R.string.kakuyomu_contest_works_empty_keyword, state.works.size)
-                        } else {
-                            stringResource(R.string.kakuyomu_contest_works_empty)
-                        },
-                        hint = "",
-                    )
-                }
-                state.ranked -> items(state.visible, key = { "work-${it.workId}" }) { work ->
-                    ContestWorkCard(
-                        work = work,
-                        onClick = { onOpenWork(work.workId) },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                else -> state.groups.forEach { group ->
-                    item(key = "group-${group.label}") {
+                    item(key = "count") {
                         Text(
-                            text = group.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            text = if (state.categoryName.isEmpty()) {
+                                stringResource(R.string.kakuyomu_contest_works_count, state.workCountText)
+                            } else {
+                                stringResource(R.string.kakuyomu_contest_works_count, state.workCountText) + " ・ " + kakuyomuContestDepartmentTextOf(state.categoryName)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                     }
-                    items(group.works, key = { "work-${it.workId}" }) { work ->
-                        ContestWorkCard(
-                            work = work,
-                            onClick = { onOpenWork(work.workId) },
+                    item(key = "search") {
+                        ContestSearchField(
+                            value = draft,
+                            onValueChange = {
+                                draft = it
+                                viewModel.setKeyword(it)
+                            },
+                            onClear = {
+                                draft = ""
+                                viewModel.clearKeyword()
+                            },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
-                }
-            }
+                    item(key = "order") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item(key = "order-weekly") {
+                                FilterChip(
+                                    selected = state.order == KakuyomuContestOrder.Weekly,
+                                    onClick = { viewModel.setOrder(KakuyomuContestOrder.Weekly) },
+                                    label = { Text(stringResource(R.string.kakuyomu_contest_order_weekly)) },
+                                )
+                            }
+                            item(key = "order-latest") {
+                                FilterChip(
+                                    selected = state.order == KakuyomuContestOrder.Latest,
+                                    onClick = { viewModel.setOrder(KakuyomuContestOrder.Latest) },
+                                    label = { Text(stringResource(R.string.kakuyomu_contest_order_latest)) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.categories.isNotEmpty()) {
+                        item(key = "departments") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "dept-all") {
+                                    FilterChip(
+                                        selected = state.category == 0,
+                                        onClick = { viewModel.setCategory(0) },
+                                        label = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
+                                    )
+                                }
+                                items(state.categories, key = { "dept-${it.number}" }) { category ->
+                                    FilterChip(
+                                        selected = state.category == category.number,
+                                        onClick = { viewModel.setCategory(category.number) },
+                                        label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-            item(key = "footer") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (state.lastRank > 0) {
-                        Text(
-                            text = stringResource(
-                                R.string.kakuyomu_contest_works_rank_range,
-                                state.firstRank.toString(),
-                                state.lastRank.toString(),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    if (state.moreError.isNotEmpty()) {
-                        Text(
-                            text = state.moreError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
                     when {
-                        state.loadingMore -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
-                        state.hasNextPage -> TextButton(onClick = viewModel::loadMore) {
-                            Text(stringResource(R.string.kakuyomu_contest_works_load_more))
+                        state.loading -> item(key = "loading") { LoadingRow() }
+                        state.error.isNotEmpty() -> item(key = "error") {
+                            ErrorRow(message = state.error, onRetry = viewModel::retry)
+                        }
+                        state.empty -> item(key = "empty") {
+                            EmptyRow(
+                                title = if (state.keywordActive) {
+                                    stringResource(R.string.kakuyomu_contest_works_empty_keyword, state.works.size)
+                                } else {
+                                    stringResource(R.string.kakuyomu_contest_works_empty)
+                                },
+                                hint = "",
+                            )
+                        }
+                        state.ranked -> items(state.visible, key = { "work-${it.workId}" }) { work ->
+                            ContestWorkCard(
+                                work = work,
+                                onClick = { onOpenWork(work.workId) },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        else -> state.groups.forEach { group ->
+                            item(key = "group-${group.label}") {
+                                Text(
+                                    text = group.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                            items(group.works, key = { "work-${it.workId}" }) { work ->
+                                ContestWorkCard(
+                                    work = work,
+                                    onClick = { onOpenWork(work.workId) },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "footer") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (state.lastRank > 0) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.kakuyomu_contest_works_rank_range,
+                                        state.firstRank.toString(),
+                                        state.lastRank.toString(),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            if (state.moreError.isNotEmpty()) {
+                                Text(
+                                    text = state.moreError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            when {
+                                state.loadingMore -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                state.hasNextPage -> TextButton(onClick = viewModel::loadMore) {
+                                    Text(stringResource(R.string.kakuyomu_contest_works_load_more))
+                                }
+                            }
                         }
                     }
                 }
@@ -558,153 +548,152 @@ fun KakuyomuContestDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.kakuyomu_back))
-                    }
-                },
-                title = { Text(stringResource(R.string.kakuyomu_contest_detail_title)) },
-            )
-        },
     ) { padding ->
-        val detail = state.detail
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 32.dp),
-        ) {
-            when {
-                state.loading -> item(key = "loading") { LoadingRow() }
-                detail == null -> item(key = "error") {
-                    ErrorRow(
-                        message = state.error.ifEmpty { stringResource(R.string.kakuyomu_contest_detail_failed) },
-                        onRetry = viewModel::retry,
-                    )
-                }
-                else -> {
-                    item(key = "head") {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            if (detail.coverUrl.isNotEmpty()) {
-                                ContestPoster(url = detail.coverUrl)
-                                Spacer(Modifier.height(12.dp))
-                            }
-                            Text(
-                                text = detail.title.ifEmpty { initialTitle },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_contest_detail_title),
+                onBack = onBack,
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                val detail = state.detail
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(bottom = 32.dp),
+                ) {
+                    when {
+                        state.loading -> item(key = "loading") { LoadingRow() }
+                        detail == null -> item(key = "error") {
+                            ErrorRow(
+                                message = state.error.ifEmpty { stringResource(R.string.kakuyomu_contest_detail_failed) },
+                                onRetry = viewModel::retry,
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                detail.statuses.forEach { status ->
-                                    ContestStatusBadge(status)
-                                    Spacer(Modifier.width(6.dp))
-                                }
-                                if (detail.hasWorkCount) {
+                        }
+                        else -> {
+                            item(key = "head") {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    if (detail.coverUrl.isNotEmpty()) {
+                                        ContestPoster(url = detail.coverUrl)
+                                        Spacer(Modifier.height(12.dp))
+                                    }
                                     Text(
-                                        text = stringResource(R.string.kakuyomu_contest_work_count, detail.workCountText),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = detail.title.ifEmpty { initialTitle },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
-                                }
-                            }
-                            if (detail.hasDeadline) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = stringResource(R.string.kakuyomu_contest_detail_deadline, detail.deadlineLabel),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            if (detail.hasHeadline) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = detail.headline,
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                            detail.intro.forEach { line ->
-                                Spacer(Modifier.height(6.dp))
-                                Text(text = line, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                    if (detail.hasDepartments) {
-                        item(key = "departments-title") {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_contest_detail_departments),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                        item(key = "departments-hint") {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_contest_detail_department_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            )
-                        }
-                        items(detail.departments, key = { "dept-${it.number}" }) { department ->
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clickable { onOpenWorks(detail.slug, detail.title, department.number) }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = department.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        if (department.description.isNotEmpty()) {
-                                            Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        detail.statuses.forEach { status ->
+                                            ContestStatusBadge(status)
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        if (detail.hasWorkCount) {
                                             Text(
-                                                text = department.description,
+                                                text = stringResource(R.string.kakuyomu_contest_work_count, detail.workCountText),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (detail.hasDeadline) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.kakuyomu_contest_detail_deadline, detail.deadlineLabel),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                    if (detail.hasHeadline) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = detail.headline,
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                    }
+                                    detail.intro.forEach { line ->
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(text = line, style = MaterialTheme.typography.bodyMedium)
+                                    }
                                 }
                             }
-                        }
-                    }
-                    items(detail.sections, key = { "section-${it.title}" }) { section ->
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                text = section.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            section.lines.forEach { line ->
-                                Spacer(Modifier.height(4.dp))
-                                Text(text = line, style = MaterialTheme.typography.bodyMedium)
+                            if (detail.hasDepartments) {
+                                item(key = "departments-title") {
+                                    Text(
+                                        text = stringResource(R.string.kakuyomu_contest_detail_departments),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    )
+                                }
+                                item(key = "departments-hint") {
+                                    Text(
+                                        text = stringResource(R.string.kakuyomu_contest_detail_department_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                }
+                                items(detail.departments, key = { "dept-${it.number}" }) { department ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable { onOpenWorks(detail.slug, detail.title, department.number) }
+                                                .padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = department.name,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                if (department.description.isNotEmpty()) {
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = department.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
-                    item(key = "open-works") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            TextButton(onClick = { onOpenWorks(detail.slug, detail.title, 0) }) {
-                                Text(stringResource(R.string.kakuyomu_contest_open_works))
+                            items(detail.sections, key = { "section-${it.title}" }) { section ->
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = section.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    section.lines.forEach { line ->
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(text = line, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                            item(key = "open-works") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    TextButton(onClick = { onOpenWorks(detail.slug, detail.title, 0) }) {
+                                        Text(stringResource(R.string.kakuyomu_contest_open_works))
+                                    }
+                                }
                             }
                         }
                     }

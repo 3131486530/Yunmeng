@@ -4,10 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
@@ -33,16 +34,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,27 +85,34 @@ fun ReaderScreen(
     val novels by viewModel.novels.collectAsStateWithLifecycle()
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text(text = stringResource(R.string.reader_title)) }) },
     ) { padding ->
-        if (novels.isEmpty()) {
-            ReaderEmpty(modifier = Modifier.padding(padding))
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item {
-                    Text(
-                        text = stringResource(R.string.reader_pick_novel),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                items(novels, key = { it.id }) { novel ->
-                    PickNovelCard(novel = novel, onClick = { onOpenNovel(novel.id) })
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.reader_title),
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (novels.isEmpty()) {
+                    ReaderEmpty(modifier = Modifier.padding(padding))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item {
+                            Text(
+                                text = stringResource(R.string.reader_pick_novel),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        items(novels, key = { it.id }) { novel ->
+                            PickNovelCard(novel = novel, onClick = { onOpenNovel(novel.id) })
+                        }
+                    }
                 }
             }
         }
@@ -233,93 +239,86 @@ fun ReadingScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
         containerColor = palette.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    val novelTitle = novel?.title.orEmpty()
-                    val chapterTitle = currentChapter?.title.orEmpty()
-                    val untitled = stringResource(R.string.novel_untitled)
-                    val title = when {
-                        chapterTitle.isNotBlank() -> chapterTitle
-                        novelTitle.isNotBlank() -> novelTitle
-                        else -> untitled
-                    }
-                    Text(text = title)
-                },
-                navigationIcon = {
-                    IconButton(onClick = { leaveReader() }) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showToc = true }) {
-                        Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(imageVector = Icons.Filled.Settings, contentDescription = stringResource(R.string.reader_settings))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = palette.background,
-                    titleContentColor = palette.content,
-                    navigationIconContentColor = palette.content,
-                    actionIconContentColor = palette.content,
-                ),
-            )
-        },
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.background)
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        ) {
-            if (paragraphs.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.reader_chapter_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.secondary,
-                    )
-                }
-            } else {
-                itemsIndexed(paragraphs) { _, paragraph ->
-                    if (paragraph.isBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                    } else {
-                        Column {
-                            Text(text = paragraph, style = bodyStyle, color = palette.content)
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
-                    }
-                }
+        Column(modifier = Modifier.fillMaxSize()) {
+            val headerNovelTitle = novel?.title.orEmpty()
+            val headerChapterTitle = currentChapter?.title.orEmpty()
+            val headerUntitled = stringResource(R.string.novel_untitled)
+            val headerReaderTitle = when {
+                headerChapterTitle.isNotBlank() -> headerChapterTitle
+                headerNovelTitle.isNotBlank() -> headerNovelTitle
+                else -> headerUntitled
             }
-            item {
-                Column(modifier = Modifier.padding(top = 24.dp)) {
-                    HorizontalDivider(color = palette.secondary.copy(alpha = 0.3f))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        TextButton(onClick = { viewModel.previousChapter() }, enabled = canGoPrevious) {
-                            Text(text = stringResource(R.string.reader_prev_chapter))
+            KakuyomuCompactTopBar(
+                title = headerReaderTitle,
+                onBack = leaveReader,
+                containerColor = palette.background,
+                contentColor = palette.content,
+                actions = {
+                        IconButton(onClick = { showToc = true }) {
+                            Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
                         }
-                        if (chapters.isNotEmpty() && currentIndex >= 0) {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(imageVector = Icons.Filled.Settings, contentDescription = stringResource(R.string.reader_settings))
+                        }
+                },
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.background)
+                        .padding(padding),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                ) {
+                    if (paragraphs.isEmpty()) {
+                        item {
                             Text(
-                                text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
-                                style = MaterialTheme.typography.labelMedium,
+                                text = stringResource(R.string.reader_chapter_empty),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = palette.secondary,
-                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
                         }
-                        TextButton(onClick = { viewModel.nextChapter() }, enabled = canGoNext) {
-                            Text(text = stringResource(R.string.reader_next_chapter))
+                    } else {
+                        itemsIndexed(paragraphs) { _, paragraph ->
+                            if (paragraph.isBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                            } else {
+                                Column {
+                                    Text(text = paragraph, style = bodyStyle, color = palette.content)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Column(modifier = Modifier.padding(top = 24.dp)) {
+                            HorizontalDivider(color = palette.secondary.copy(alpha = 0.3f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                TextButton(onClick = { viewModel.previousChapter() }, enabled = canGoPrevious) {
+                                    Text(text = stringResource(R.string.reader_prev_chapter))
+                                }
+                                if (chapters.isNotEmpty() && currentIndex >= 0) {
+                                    Text(
+                                        text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.secondary,
+                                        modifier = Modifier.align(Alignment.CenterVertically),
+                                    )
+                                }
+                                TextButton(onClick = { viewModel.nextChapter() }, enabled = canGoNext) {
+                                    Text(text = stringResource(R.string.reader_next_chapter))
+                                }
+                            }
                         }
                     }
                 }

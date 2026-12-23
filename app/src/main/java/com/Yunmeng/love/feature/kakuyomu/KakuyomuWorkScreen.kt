@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,17 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
@@ -49,9 +45,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +65,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
@@ -86,8 +78,8 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
-import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 private const val INTRO_FOLD_THRESHOLD = 240
 private const val INTRO_FOLDED_LINES = 8
@@ -133,67 +125,56 @@ fun KakuyomuWorkScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    val title = when (val current = state) {
-                        is KakuyomuWorkUiState.Content -> current.detail.title.ifBlank { initialTitle }
-                        else -> initialTitle
-                    }
-                    Text(
-                        text = title.ifBlank { stringResource(R.string.kakuyomu_work_title) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.kakuyomu_back),
-                        )
-                    }
-                },
-                actions = {
-                    if (state is KakuyomuWorkUiState.Content) {
-                        IconButton(onClick = viewModel::toggleFavorite) {
-                            Icon(
-                                imageVector = if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                contentDescription = stringResource(
-                                    if (favorite) R.string.kakuyomu_unfavorite else R.string.kakuyomu_favorite,
-                                ),
-                                modifier = Modifier.size(22.dp),
-                                tint = if (favorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                },
-            )
-        },
     ) { padding ->
-        when (val current = state) {
-            is KakuyomuWorkUiState.Loading -> LoadingState(modifier = Modifier.padding(padding))
-            is KakuyomuWorkUiState.Failure -> FailureState(
-                message = current.message.ifBlank { stringResource(R.string.kakuyomu_work_failed) },
-                onRetry = viewModel::load,
-                modifier = Modifier.padding(padding),
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = when (val headerCurrent = state) {
+                is KakuyomuWorkUiState.Content -> headerCurrent.detail.title.ifBlank { initialTitle }
+                else -> initialTitle
+            }.ifBlank { stringResource(R.string.kakuyomu_work_title) },
+                onBack = onBack,
+                actions = {
+                        if (state is KakuyomuWorkUiState.Content) {
+                            IconButton(onClick = viewModel::toggleFavorite) {
+                                Icon(
+                                    imageVector = if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    contentDescription = stringResource(
+                                        if (favorite) R.string.kakuyomu_unfavorite else R.string.kakuyomu_favorite,
+                                    ),
+                modifier = Modifier.size(22.dp),
+                                    tint = if (favorite) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                },
             )
-            is KakuyomuWorkUiState.Content -> KakuyomuWorkContent(
-                detail = current.detail,
-                initialRank = initialRank,
-                progress = progress,
-                publications = publications,
-                onOpenEpisode = onOpenEpisode,
-                onOpenPublication = onOpenPublication,
-                onOpenAuthor = onOpenAuthor,
-                modifier = Modifier.padding(padding),
-            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                when (val current = state) {
+                    is KakuyomuWorkUiState.Loading -> LoadingState(modifier = Modifier.padding(padding))
+                    is KakuyomuWorkUiState.Failure -> FailureState(
+                        message = current.message.ifBlank { stringResource(R.string.kakuyomu_work_failed) },
+                        onRetry = viewModel::load,
+                        modifier = Modifier.padding(padding),
+                    )
+                    is KakuyomuWorkUiState.Content -> KakuyomuWorkContent(
+                        detail = current.detail,
+                        initialRank = initialRank,
+                        progress = progress,
+                        publications = publications,
+                        onOpenEpisode = onOpenEpisode,
+                        onOpenPublication = onOpenPublication,
+                        onOpenAuthor = onOpenAuthor,
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
         }
     }
 }

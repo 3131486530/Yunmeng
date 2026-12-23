@@ -2,10 +2,12 @@ package com.Yunmeng.love.feature.workspace
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,8 +36,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
-import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -62,48 +63,53 @@ fun WorkspaceScreen(
     val totalWords = remember(novels) { novels.sumOf { it.wordCount } }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
-        topBar = {
-            TopAppBar(title = { Text(text = stringResource(R.string.workspace_title)) })
-        },
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.padding(innerPadding).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatCard(
-                        value = novels.size.toString(),
-                        label = stringResource(R.string.workspace_stat_novels),
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatCard(
-                        value = totalChapters.toString(),
-                        label = stringResource(R.string.workspace_stat_chapters),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            item {
-                StatCard(
-                    value = totalWords.toString(),
-                    label = stringResource(R.string.workspace_stat_words),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (novels.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.workspace_empty_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                items(items = novels, key = { it.id }) { novel ->
-                    NovelEntry(novel = novel, onClick = { onOpenNovel(novel.id) })
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.workspace_title),
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    modifier = Modifier.padding(innerPadding).fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            StatCard(
+                                value = novels.size.toString(),
+                                label = stringResource(R.string.workspace_stat_novels),
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatCard(
+                                value = totalChapters.toString(),
+                                label = stringResource(R.string.workspace_stat_chapters),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    item {
+                        StatCard(
+                            value = totalWords.toString(),
+                            label = stringResource(R.string.workspace_stat_words),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (novels.isEmpty()) {
+                        item {
+                            Text(
+                                text = stringResource(R.string.workspace_empty_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        items(items = novels, key = { it.id }) { novel ->
+                            NovelEntry(novel = novel, onClick = { onOpenNovel(novel.id) })
+                        }
+                    }
                 }
             }
         }

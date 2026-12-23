@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,11 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
@@ -42,7 +40,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -50,7 +47,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,16 +67,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
+import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
-import com.Yunmeng.love.YunmengApplication
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -161,42 +157,54 @@ fun KakuyomuFavoritesScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.kakuyomu_favorites_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.kakuyomu_favorites_close),
-                        )
-                    }
-                },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            KakuyomuCompactTopBar(
+                title = stringResource(R.string.kakuyomu_favorites_title),
+                onBack = onBack,
                 actions = {
-                    if (state.total > 0) {
-                        Text(
-                            text = stringResource(R.string.kakuyomu_favorites_count, state.total),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 4.dp),
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            enabled = state.total > 0,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
+                        if (state.total > 0) {
+                            Text(
+                                text = stringResource(R.string.kakuyomu_favorites_count, state.total),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 4.dp),
                             )
                         }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            KakuyomuFavoritesSort.entries.forEach { sort ->
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                enabled = state.total > 0,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
+                                )
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                KakuyomuFavoritesSort.entries.forEach { sort ->
+                                    DropdownMenuItem(
+                                        text = { Text(sortLabels.getValue(sort)) },
+                                        leadingIcon = {
+                                            if (state.sort == sort) {
+                                                Icon(Icons.Filled.Check, contentDescription = null)
+                                            } else {
+                                                Spacer(Modifier.size(24.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.setSort(sort)
+                                        },
+                                    )
+                                }
+                                HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text(sortLabels.getValue(sort)) },
+                                    text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
                                     leadingIcon = {
-                                        if (state.sort == sort) {
+                                        if (state.onlyUpdated) {
                                             Icon(Icons.Filled.Check, contentDescription = null)
                                         } else {
                                             Spacer(Modifier.size(24.dp))
@@ -204,123 +212,107 @@ fun KakuyomuFavoritesScreen(
                                     },
                                     onClick = {
                                         menuExpanded = false
-                                        viewModel.setSort(sort)
+                                        viewModel.toggleOnlyUpdated()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.kakuyomu_favorites_clear),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showClearConfirm = true
                                     },
                                 )
                             }
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
-                                leadingIcon = {
-                                    if (state.onlyUpdated) {
-                                        Icon(Icons.Filled.Check, contentDescription = null)
-                                    } else {
-                                        Spacer(Modifier.size(24.dp))
-                                    }
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    viewModel.toggleOnlyUpdated()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.kakuyomu_favorites_clear),
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    showClearConfirm = true
-                                },
-                            )
                         }
-                    }
                 },
             )
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            if (state.showSearch) {
-                // 与首页同款 40dp 紧凑搜索框，收藏列表的可滚区域不再被顶栏吃掉
-                KakuyomuCompactSearchField(
-                    value = state.query,
-                    onValueChange = viewModel::setQuery,
-                    placeholder = stringResource(R.string.kakuyomu_favorites_search_hint),
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
-                    onClear = { viewModel.setQuery("") },
-                )
-            }
-            SummaryRow(
-                total = state.total,
-                updates = state.updateCount,
-                onlyUpdated = state.onlyUpdated,
-                onToggleOnlyUpdated = viewModel::toggleOnlyUpdated,
-            )
-            when {
-                !state.loaded -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
                 ) {
-                    CircularProgressIndicator()
-                }
-
-                state.total == 0 -> EmptyState(
-                    icon = Icons.Outlined.StarBorder,
-                    title = stringResource(R.string.kakuyomu_favorites_empty_title),
-                    description = stringResource(R.string.kakuyomu_favorites_empty_desc),
-                )
-
-                // 与旧版一致：先看「只看有更新」这道筛选，再落到搜索无结果
-                state.visible.isEmpty() -> {
-                    if (state.onlyUpdated) {
-                        FilteredEmptyState(onShowAll = { viewModel.setOnlyUpdated(false) })
-                    } else {
-                        EmptyState(
-                            icon = Icons.Filled.SearchOff,
-                            title = stringResource(
-                                R.string.kakuyomu_favorites_no_result,
-                                state.effectiveQuery,
-                            ),
-                            description = null,
+                    if (state.showSearch) {
+                        // 与首页同款 40dp 紧凑搜索框，收藏列表的可滚区域不再被顶栏吃掉
+                        KakuyomuCompactSearchField(
+                            value = state.query,
+                            onValueChange = viewModel::setQuery,
+                            placeholder = stringResource(R.string.kakuyomu_favorites_search_hint),
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                            onClear = { viewModel.setQuery("") },
                         )
                     }
-                }
+                    SummaryRow(
+                        total = state.total,
+                        updates = state.updateCount,
+                        onlyUpdated = state.onlyUpdated,
+                        onToggleOnlyUpdated = viewModel::toggleOnlyUpdated,
+                    )
+                    when {
+                        !state.loaded -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
 
-                else -> PullToRefreshBox(
-                    isRefreshing = state.refreshing,
-                    onRefresh = viewModel::refresh,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            bottom = 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(items = state.visible, key = { it.favorite.workId }) { entry ->
-                            SwipeableFavoriteRow(
-                                onClick = { onOpenWork(entry.favorite.workId) },
-                                onLongClick = { actionTarget = entry.favorite },
-                                onSwipeRemove = { viewModel.remove(entry.favorite) },
+                        state.total == 0 -> EmptyState(
+                            icon = Icons.Outlined.StarBorder,
+                            title = stringResource(R.string.kakuyomu_favorites_empty_title),
+                            description = stringResource(R.string.kakuyomu_favorites_empty_desc),
+                        )
+
+                        // 与旧版一致：先看「只看有更新」这道筛选，再落到搜索无结果
+                        state.visible.isEmpty() -> {
+                            if (state.onlyUpdated) {
+                                FilteredEmptyState(onShowAll = { viewModel.setOnlyUpdated(false) })
+                            } else {
+                                EmptyState(
+                                    icon = Icons.Filled.SearchOff,
+                                    title = stringResource(
+                                        R.string.kakuyomu_favorites_no_result,
+                                        state.effectiveQuery,
+                                    ),
+                                    description = null,
+                                )
+                            }
+                        }
+
+                        else -> PullToRefreshBox(
+                            isRefreshing = state.refreshing,
+                            onRefresh = viewModel::refresh,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    bottom = 24.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                                items(items = state.visible, key = { it.favorite.workId }) { entry ->
+                                    SwipeableFavoriteRow(
+                                        onClick = { onOpenWork(entry.favorite.workId) },
+                                        onLongClick = { actionTarget = entry.favorite },
+                                        onSwipeRemove = { viewModel.remove(entry.favorite) },
+                                    ) {
+                                        FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                                    }
+                                }
                             }
                         }
                     }
