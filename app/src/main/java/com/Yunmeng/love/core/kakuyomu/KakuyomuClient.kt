@@ -174,15 +174,9 @@ object KakuyomuClient {
     ): Pair<List<KakuyomuWork>, Boolean>? {
         val state = apolloStateOf(nextPageProps(html)) ?: return null
         val root = state.optJSONObject("ROOT_QUERY") ?: return null
-        val keys = root.keys()
-        var cached: JSONObject? = null
-        while (keys.hasNext()) {
-            val key = keys.next()
-            if (!key.startsWith(queryKey)) continue
-            cached = root.optJSONObject(key)
-            break
-        }
-        val nodes = cached?.optJSONArray("nodes") ?: return null
+        val cachedKey = root.keys().asSequence().firstOrNull { it.startsWith(queryKey) } ?: return null
+        val cached = root.optJSONObject(cachedKey) ?: return null
+        val nodes = cached.optJSONArray("nodes") ?: return null
         if (nodes.length() == 0) return null
 
         val offset = if (ranked) (page - 1).coerceAtLeast(0) * RANKING_PAGE_SIZE else 0
@@ -210,7 +204,7 @@ object KakuyomuClient {
             )
         }
         if (collected.isEmpty()) return null
-        val pageInfo = cached?.optJSONObject("pageInfo")
+        val pageInfo = cached.optJSONObject("pageInfo")
         val hasNext = pageInfo?.optBoolean("hasNextPage")
             ?: (collected.size >= if (ranked) RANKING_PAGE_SIZE else SEARCH_PAGE_SIZE)
         return collected to hasNext
