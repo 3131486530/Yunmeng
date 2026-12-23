@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -23,6 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * 紧凑搜索框：一行 40dp，自绘而不是 OutlinedTextField。
@@ -67,11 +75,27 @@ fun KakuyomuCompactSearchField(
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
+        // 旧的 value 重载已弃用，改用 TextFieldState 版：文本状态在本地托管，
+        // 再靠两个 effect 与上层 value 双向同步，避免把输入法拼写中间态当成正式值回传。
+        val latestValue by rememberUpdatedState(value)
+        val latestOnValueChange by rememberUpdatedState(onValueChange)
+        val fieldState = rememberTextFieldState(value)
+        LaunchedEffect(value) {
+            if (fieldState.text.toString() != value) {
+                fieldState.setTextAndPlaceCursorAtEnd(value)
+            }
+        }
+        LaunchedEffect(fieldState) {
+            snapshotFlow { fieldState.text.toString() }
+                .distinctUntilChanged()
+                .collect { text ->
+                    if (text != latestValue) latestOnValueChange(text)
+                }
+        }
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            state = fieldState,
             modifier = Modifier.weight(1f),
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(
@@ -80,7 +104,7 @@ fun KakuyomuCompactSearchField(
             keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
+                    if (fieldState.text.isEmpty()) {
                         Text(
                             text = placeholder,
                             style = MaterialTheme.typography.bodyMedium,

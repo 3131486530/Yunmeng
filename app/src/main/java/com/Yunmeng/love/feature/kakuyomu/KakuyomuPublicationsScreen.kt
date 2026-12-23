@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerticalAlignTop
-import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -145,7 +145,7 @@ fun KakuyomuPublicationsScreen(
                         modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
-                            imageVector = if (wall) Icons.Filled.ViewList else Icons.Filled.GridView,
+                            imageVector = if (wall) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
                             contentDescription = stringResource(
                                 if (wall) R.string.kakuyomu_publication_list_view_compact else R.string.kakuyomu_publication_list_view_wall,
                             ),
@@ -428,12 +428,13 @@ private fun PublicationBody(
 ) {
     val sections = remember(state.visible) { sectionsOf(state.visible) }
 
-    // 滑到底自动续页：只有滚动位置真的变了才触发一次，
+    // 滑到底自动续页：只有滚动位置或列表长度真的变了才触发一次，
     // 否则「加载回来仍停在底部」会自己触发自己，预约中这类可见条目很少的分类就会无限翻页。
+    // 列表长度也算进锚点：条目少到一屏装得下时首项索引恒为 0，只盯首项会让底部一直挂着没人点的按钮。
     val latest = rememberUpdatedState(state)
     val loadMoreLatest = rememberUpdatedState(onLoadMore)
     LaunchedEffect(state.view) {
-        var lastAnchor = Int.MIN_VALUE
+        var lastAnchor: Pair<Int, Int>? = null
         val scrollInfo = {
             if (latest.value.view == KakuyomuPublicationView.Wall) {
                 val info = gridState.layoutInfo
@@ -454,8 +455,9 @@ private fun PublicationBody(
         snapshotFlow { scrollInfo() }.collectLatest { (first, last, total) ->
             val nearEnd = last >= 0 && total > 0 && last >= total - 2
             val current = latest.value
-            if (nearEnd && first != lastAnchor && current.canLoadMore && !current.loadingMore) {
-                lastAnchor = first
+            val anchor = first to total
+            if (nearEnd && anchor != lastAnchor && current.canLoadMore && !current.loadingMore) {
+                lastAnchor = anchor
                 loadMoreLatest.value()
             }
         }
@@ -719,18 +721,23 @@ private fun LoadMoreFooter(
                 Text(state.moreError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = onRetry) { Text(stringResource(R.string.kakuyomu_publication_list_retry)) }
             }
-            state.canLoadMore -> {
+            state.showLoadMoreButton -> {
                 // 自动续页交给列表滚动监听：这里自己发起会在「加载完仍停在底部」时反复触发，点了才翻
                 TextButton(onClick = onLoadMore) {
                     Text(stringResource(R.string.kakuyomu_publication_list_footer_more))
                 }
             }
-            // 没有下一页就给结论，别再留一个点了没反应的按钮
+            // 没有下一页就给结论，别再留一个点了没反应的按钮；
+            // 筛态下筛出的都已经在列表里，也直接说清筛出几件，不摆按钮。
             state.items.isNotEmpty() -> Text(
-                text = stringResource(
-                    R.string.kakuyomu_publication_list_footer_all,
-                    if (state.totalCount > 0) state.totalCount else state.items.size,
-                ),
+                text = if (state.filtered) {
+                    stringResource(R.string.kakuyomu_publication_list_footer_filtered, state.visible.size)
+                } else {
+                    stringResource(
+                        R.string.kakuyomu_publication_list_footer_all,
+                        if (state.totalCount > 0) state.totalCount else state.items.size,
+                    )
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

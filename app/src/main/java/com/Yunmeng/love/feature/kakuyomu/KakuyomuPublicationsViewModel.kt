@@ -60,6 +60,8 @@ data class KakuyomuPublicationsState(
     val totalCount: Int = 0,
     val page: Int = 0,
     val hasNextPage: Boolean = false,
+    /** 已经确认到底：站点说没有下一页，或者翻了一页却没拿到任何新书。 */
+    val reachedEnd: Boolean = false,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val refreshing: Boolean = false,
@@ -74,7 +76,17 @@ data class KakuyomuPublicationsState(
      * 分类总数为准，总数未知（0）时才退回站点口径。
      */
     val canLoadMore: Boolean
-        get() = hasNextPage && items.isNotEmpty() && (totalCount <= 0 || items.size < totalCount)
+        get() = hasNextPage && !reachedEnd && items.isNotEmpty() && (totalCount <= 0 || items.size < totalCount)
+
+    /**
+     * 底部还要不要留一个「加载更多」按钮。
+     *
+     * 筛的是已经加载下来的这一批，翻页能不能带来新的筛选结果事先没法知道；
+     * 上一版的按钮只看 [canLoadMore]，筛出条目已经显示完了、下面一片空白时按钮还杵在那，
+     * 点了往往也不多出一行。所以筛态下干脆不给按钮，直接说清筛出几件，续页交给滚动自动触发。
+     */
+    val showLoadMoreButton: Boolean
+        get() = canLoadMore && !filtered
 
     /** 有筛选条件时计数行要说清楚是「筛出几件」，不是分类总数。 */
     val filtered: Boolean
@@ -272,6 +284,7 @@ class KakuyomuPublicationsViewModel(
                         state.copy(loadingMore = false)
                     } else {
                         val merged = merge(state.items, feed.publications)
+                        val grew = merged.size > state.items.size
                         state.copy(
                             items = merged,
                             page = feed.page,
@@ -279,8 +292,9 @@ class KakuyomuPublicationsViewModel(
                             // 站点游标翻不动的页（老给同一批）、或已追平分类总数的，就地收尾，
                             // 别让界面一直挂着一个点了没反应的「加载更多」
                             hasNextPage = feed.hasNextPage &&
-                                merged.size > state.items.size &&
+                                grew &&
                                 (feed.totalCount <= 0 || merged.size < feed.totalCount),
+                            reachedEnd = !feed.hasNextPage || feed.publications.isEmpty() || !grew,
                             loadingMore = false,
                         )
                     }
@@ -313,6 +327,7 @@ class KakuyomuPublicationsViewModel(
                         hasNextPage = feed.hasNextPage &&
                             feed.publications.isNotEmpty() &&
                             (feed.totalCount <= 0 || feed.publications.size < feed.totalCount),
+                        reachedEnd = !feed.hasNextPage || feed.publications.isEmpty(),
                         refreshing = false,
                         error = "",
                     )
@@ -340,6 +355,7 @@ class KakuyomuPublicationsViewModel(
                     items = emptyList(),
                     page = 0,
                     hasNextPage = false,
+                    reachedEnd = false,
                     loadingMore = false,
                 )
             }
@@ -354,6 +370,7 @@ class KakuyomuPublicationsViewModel(
                         hasNextPage = feed.hasNextPage &&
                             feed.publications.isNotEmpty() &&
                             (feed.totalCount <= 0 || feed.publications.size < feed.totalCount),
+                        reachedEnd = !feed.hasNextPage || feed.publications.isEmpty(),
                         loading = false,
                     )
                 }
@@ -382,7 +399,8 @@ class KakuyomuPublicationsViewModel(
     private fun persist() {
         val snapshot = _state.value
         viewModelScope.launch {
-            runCatching {
+            // 偏好没落盘只影响下次进来恢复不到上次的筛选，吞掉即可，不必让协程带着 Result 空转
+            try {
                 store.savePublicationPrefs(
                     KakuyomuPublicationPrefs(
                         keyword = snapshot.keyword,
@@ -394,6 +412,8 @@ class KakuyomuPublicationsViewModel(
                         history = snapshot.history,
                     ),
                 )
+            } catch (_: Exception) {
+                // 忽略：本地偏好写失败不影响当前浏览
             }
         }
     }
@@ -406,8 +426,12 @@ class KakuyomuPublicationsViewModel(
 class KakuyomuPublicationsViewModelFactory(
     private val store: KakuyomuLocalStore,
 ) : ViewModelProvider.Factory {
-    override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        KakuyomuPublicationsViewModel(store = store) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(KakuyomuPublicationsViewModel::class.java)) {
+            "未知的 ViewModel：${modelClass.name}"
+        }
+        return modelClass.cast(KakuyomuPublicationsViewModel(store = store))
+    }
 }
 
 fun kakuyomuPublicationsViewModelFactory(store: KakuyomuLocalStore): ViewModelProvider.Factory =

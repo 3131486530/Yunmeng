@@ -244,7 +244,8 @@ private fun KakuyomuWorkContent(
     val latestRows by rememberUpdatedState(rows)
     LaunchedEffect(detail.id, resumeIndex, catalogQuery) {
         if (resumeScrollDone) return@LaunchedEffect
-        val target = resumeIndex ?: return@LaunchedEffect
+        if (resumeIndex <= 0) return@LaunchedEffect
+        val target = resumeIndex
         if (catalogQuery.isNotBlank()) return@LaunchedEffect
         val rowIndex = latestRows.indexOfFirst { row ->
             row is CatalogRow.Episode && row.index == target

@@ -229,6 +229,7 @@
     <string name="kakuyomu_publication_list_retry">重试</string>
     <string name="kakuyomu_publication_list_footer_more">加载更多</string>
     <string name="kakuyomu_publication_list_footer_all">已加载全部 %1$d 件</string>
+    <string name="kakuyomu_publication_list_footer_filtered">已筛出 %1$d 件</string>
     <string name="kakuyomu_publication_list_view_wall">封面墙</string>
     <string name="kakuyomu_publication_list_view_compact">紧凑列表</string>
     <string name="kakuyomu_publication_list_month_filter">按发售月份筛选</string>

@@ -26,7 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -683,7 +683,7 @@ private fun EntryShortcutRow(
             modifier = Modifier.weight(1f),
         )
         EntryShortcut(
-            icon = Icons.Filled.MenuBook,
+            icon = Icons.AutoMirrored.Filled.MenuBook,
             label = stringResource(R.string.kakuyomu_publication_list_title),
             onClick = onOpenPublications,
             modifier = Modifier.weight(1f),
@@ -749,7 +749,7 @@ fun PublicationEntryCard(onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.MenuBook,
+                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.padding(8.dp).size(20.dp),
