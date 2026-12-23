@@ -841,7 +841,7 @@ object KakuyomuClient {
             slug = slug,
             title = node.text("title"),
             catchphrase = node.text("catchphrase"),
-            coverUrl = node.text("mainImagePath"),
+            coverUrl = kakuyomuAbsoluteImageUrl(node.text("mainImagePath")),
             workCount = node.optInt("appliedWorkCount"),
             closedAt = node.text("closedAt"),
             inApplicationPeriod = node.optBoolean("isInApplicationPeriod"),

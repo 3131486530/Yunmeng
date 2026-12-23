@@ -136,7 +136,7 @@ object KakuyomuContestParser {
             slug = slug,
             title = title,
             headline = doc.textOf("#contestMain-inner h2"),
-            coverUrl = doc.selectFirst("meta[property=og:image]")?.attr("content").orEmpty(),
+            coverUrl = kakuyomuAbsoluteImageUrl(doc.selectFirst("meta[property=og:image]")?.attr("content")),
             workCount = doc.textOf("#contestHeader-appliedWorkCount-count").toCountOrZero(),
             inApplicationPeriod = inApplication,
             inSelectionPeriod = inSelection,
