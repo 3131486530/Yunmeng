@@ -361,7 +361,61 @@ fun KakuyomuContestWorksScreen(
                             Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.kakuyomu_contest_open_detail))
                         }
                 },
-            )
+            ) {
+                // 搜索、排序与部门芯片属于固定区，跟顶部一起常驻，不再随列表滚走
+                ContestSearchField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        viewModel.setKeyword(it)
+                    },
+                    onClear = {
+                        draft = ""
+                        viewModel.clearKeyword()
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "order-weekly") {
+                        FilterChip(
+                            selected = state.order == KakuyomuContestOrder.Weekly,
+                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Weekly) },
+                            label = { Text(stringResource(R.string.kakuyomu_contest_order_weekly)) },
+                        )
+                    }
+                    item(key = "order-latest") {
+                        FilterChip(
+                            selected = state.order == KakuyomuContestOrder.Latest,
+                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Latest) },
+                            label = { Text(stringResource(R.string.kakuyomu_contest_order_latest)) },
+                        )
+                    }
+                }
+                if (state.categories.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item(key = "dept-all") {
+                            FilterChip(
+                                selected = state.category == 0,
+                                onClick = { viewModel.setCategory(0) },
+                                label = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
+                            )
+                        }
+                        items(state.categories, key = { "dept-${it.number}" }) { category ->
+                            FilterChip(
+                                selected = state.category == category.number,
+                                onClick = { viewModel.setCategory(category.number) },
+                                label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
+                            )
+                        }
+                    }
+                }
+            }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,
@@ -380,65 +434,6 @@ fun KakuyomuContestWorksScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                     }
-                    item(key = "search") {
-                        ContestSearchField(
-                            value = draft,
-                            onValueChange = {
-                                draft = it
-                                viewModel.setKeyword(it)
-                            },
-                            onClear = {
-                                draft = ""
-                                viewModel.clearKeyword()
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-                    item(key = "order") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            item(key = "order-weekly") {
-                                FilterChip(
-                                    selected = state.order == KakuyomuContestOrder.Weekly,
-                                    onClick = { viewModel.setOrder(KakuyomuContestOrder.Weekly) },
-                                    label = { Text(stringResource(R.string.kakuyomu_contest_order_weekly)) },
-                                )
-                            }
-                            item(key = "order-latest") {
-                                FilterChip(
-                                    selected = state.order == KakuyomuContestOrder.Latest,
-                                    onClick = { viewModel.setOrder(KakuyomuContestOrder.Latest) },
-                                    label = { Text(stringResource(R.string.kakuyomu_contest_order_latest)) },
-                                )
-                            }
-                        }
-                    }
-                    if (state.categories.isNotEmpty()) {
-                        item(key = "departments") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                item(key = "dept-all") {
-                                    FilterChip(
-                                        selected = state.category == 0,
-                                        onClick = { viewModel.setCategory(0) },
-                                        label = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
-                                    )
-                                }
-                                items(state.categories, key = { "dept-${it.number}" }) { category ->
-                                    FilterChip(
-                                        selected = state.category == category.number,
-                                        onClick = { viewModel.setCategory(category.number) },
-                                        label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     when {
                         state.loading -> item(key = "loading") { LoadingRow() }
                         state.error.isNotEmpty() -> item(key = "error") {
