@@ -37,9 +37,7 @@ class UpdateInstaller(
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException("HTTP ${response.code}"))
                 }
-                val body = response.body ?: return@withContext Result.failure(
-                    IllegalStateException("empty body"),
-                )
+                val body = response.body
                 val total = body.contentLength()
                 val target = File(apkDir, fileName)
                 body.byteStream().use { input ->
@@ -81,7 +79,11 @@ class UpdateInstaller(
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
                 .setData(Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // 部分机型没有这个设置页，点不到就算了
+            }
         }
     }
 

@@ -34,6 +34,7 @@ import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("DEPRECATION")
 @Composable
 fun EditorScreen(
     novelId: Long,

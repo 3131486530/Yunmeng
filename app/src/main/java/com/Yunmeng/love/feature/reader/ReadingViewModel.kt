@@ -81,8 +81,11 @@ class ReadingViewModel(
             _restoreParagraphIndex.value = 0
             return
         }
-        val paragraphIndex =
-            if (savedChapter != null && saved != null) saved.paragraphIndex.coerceAtLeast(0) else 0
+        val paragraphIndex = saved
+            ?.takeIf { savedChapter != null }
+            ?.paragraphIndex
+            ?.coerceAtLeast(0)
+            ?: 0
         lastSavedParagraphIndex = paragraphIndex
         _restoreParagraphIndex.value = paragraphIndex
         _currentChapterId.value = target.id

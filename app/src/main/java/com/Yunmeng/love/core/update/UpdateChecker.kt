@@ -32,7 +32,7 @@ class UpdateChecker(
                 if (!response.isSuccessful) {
                     return@withContext UpdateResult.Failed("HTTP ${response.code}")
                 }
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (body.isBlank()) {
                     return@withContext UpdateResult.Failed("empty response")
                 }
@@ -43,14 +43,14 @@ class UpdateChecker(
                 val remoteVersion = apkAsset.name.extractVersion()
                     ?: release.tagName.ifBlank { release.name }
 
-                if (remoteVersion != null && compareVersions(remoteVersion, currentVersionName) > 0) {
+                if (compareVersions(remoteVersion, currentVersionName) > 0) {
                     UpdateResult.Available(
                         versionName = remoteVersion,
                         downloadUrl = apkAsset.downloadUrl,
                         releaseNotes = release.body,
                     )
                 } else {
-                    UpdateResult.UpToDate(remoteVersion ?: currentVersionName)
+                    UpdateResult.UpToDate(remoteVersion)
                 }
             }
         } catch (error: Exception) {

@@ -3,7 +3,7 @@ package com.Yunmeng.love.ui.navigation
 import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.Yunmeng.love.R
 
@@ -92,5 +92,5 @@ enum class TopLevelDestination(
     val labelResId: Int,
 ) {
     Bookshelf(Routes.BOOKSHELF, Icons.Filled.AutoStories, R.string.nav_bookshelf),
-    Kakuyomu(Routes.KAKUYOMU, Icons.Filled.MenuBook, R.string.nav_kakuyomu),
+    Kakuyomu(Routes.KAKUYOMU, Icons.AutoMirrored.Filled.MenuBook, R.string.nav_kakuyomu),
 }

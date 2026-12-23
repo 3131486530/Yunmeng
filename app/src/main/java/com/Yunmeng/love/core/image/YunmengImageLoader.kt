@@ -2,6 +2,7 @@ package com.Yunmeng.love.core.image
 
 import android.content.Context
 import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.network.CacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ object YunmengImageLoader {
             instance ?: create(context.applicationContext).also { instance = it }
         }
 
+    @OptIn(ExperimentalCoilApi::class)
     private fun create(context: Context): ImageLoader =
         ImageLoader.Builder(context)
             .components {
