@@ -112,6 +112,28 @@ jobs:
           gh release upload "$TAG" dist/*.apk --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name'
 
+      - name: Archive R8 mapping
+        if: always()
+        continue-on-error: true
+        run: |
+          MAPPING=app/build/outputs/mapping/release/mapping.txt
+          if [ -f "$MAPPING" ]; then
+            echo "mapping size: $(stat -c%s "$MAPPING") bytes"
+            echo "mapping lines: $(wc -l < "$MAPPING")"
+          else
+            echo "no mapping.txt produced"
+          fi
+
+      - name: Upload R8 mapping
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
+          overwrite: true
+
       - name: Upload artifact
         if: always()
         continue-on-error: true

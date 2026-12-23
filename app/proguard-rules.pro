@@ -26,3 +26,14 @@
 
 # Jsoup optional charset detectors
 -dontwarn org.jsoup.**
+
+# Room：KSP 生成实现由 aar 内 consumer rules 覆盖，这里补齐实体与查询方法注解
+-keep @androidx.room.Entity class * { *; }
+-keepclassmembers class * {
+    @androidx.room.* <methods>;
+}
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+# 崩溃留证需要可读的方法名与行号，避免堆栈被内联/裁剪后无法定位
+-keep class com.Yunmeng.love.core.crash.CrashArchive { *; }
+-keepnames class com.Yunmeng.love.**.*ViewModel
