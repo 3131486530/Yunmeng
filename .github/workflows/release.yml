@@ -78,6 +78,26 @@ jobs:
           cp "$APK_PATH" "dist/Yunmeng-${VERSION_NAME}-${SUFFIX}.apk"
           ls -l dist
 
+      - name: Report APK composition
+        run: |
+          set -euo pipefail
+          APK=$(ls dist/*.apk | head -n 1)
+          echo "== apk: $APK"
+          echo "== size: $(stat -c%s "$APK") bytes"
+          echo "== top entries (uncompressed) =="
+          unzip -l "$APK" | awk 'NR>3 && NF>=4 && $1 ~ /^[0-9]+$/ {print $1"\t"$4}' | sort -rn | head -n 25
+          echo "== size by group =="
+          unzip -l "$APK" | awk 'NR>3 && NF>=4 && $1 ~ /^[0-9]+$/ {
+              n=$4
+              if (n ~ /^classes[0-9]*\.dex$/) g="dex"
+              else if (n ~ /^lib\//) { split(n,a,"/"); g="lib/" a[2] }
+              else if (n ~ /^res\//) g="res"
+              else if (n ~ /^assets\//) { split(n,a,"/"); g="assets/" a[2] }
+              else if (n ~ /^META-INF\//) g="META-INF"
+              else g="other"
+              s[g]+=$1
+          } END { for (k in s) printf "%15d  %s\n", s[k], k }' | sort -rn
+
       - name: Publish to android-debug release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
