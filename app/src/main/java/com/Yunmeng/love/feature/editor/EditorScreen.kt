@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -698,7 +701,12 @@ private fun EditorStyleDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_style_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.editor_style_section_body),
                     style = MaterialTheme.typography.labelLarge,
@@ -728,29 +736,26 @@ private fun EditorStyleDialog(
                     onDecrease = { onStepIndent(-1) },
                     onIncrease = { onStepIndent(1) },
                 )
-                StyleStepperRow(
+                StyleSwitchRow(
                     label = stringResource(
                         R.string.editor_style_paragraph_gap,
                         if (style.paragraphGapEnabled) {
-                            stringResource(R.string.editor_style_paragraph_gap_value, style.paragraphGapSp)
+                            stringResource(R.string.editor_style_on)
                         } else {
                             stringResource(R.string.editor_style_off)
                         },
                     ),
-                    canDecrease = style.paragraphGapEnabled,
-                    canIncrease = !style.paragraphGapEnabled ||
+                    checked = style.paragraphGapEnabled,
+                    onCheckedChange = { enabled -> onToggleParagraphGap(enabled) },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_paragraph_gap_value, style.paragraphGapSp),
+                    canDecrease = style.paragraphGapEnabled &&
+                        style.paragraphGapSp > EditorStyle.MIN_PARAGRAPH_GAP_SP,
+                    canIncrease = style.paragraphGapEnabled &&
                         style.paragraphGapSp < EditorStyle.MAX_PARAGRAPH_GAP_SP,
-                    onDecrease = {
-                        if (style.paragraphGapSp <= EditorStyle.MIN_PARAGRAPH_GAP_SP) {
-                            onToggleParagraphGap(false)
-                        } else {
-                            onStepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP)
-                        }
-                    },
-                    onIncrease = {
-                        if (!style.paragraphGapEnabled) onToggleParagraphGap(true)
-                        onStepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP)
-                    },
+                    onDecrease = { onStepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP) },
+                    onIncrease = { onStepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP) },
                 )
 
                 StyleStepperRow(
@@ -791,7 +796,7 @@ private fun EditorStyleDialog(
                     onDecrease = onStepTextColor,
                     onIncrease = onStepTextColor,
                 )
-                StyleStepperRow(
+                StyleSwitchRow(
                     label = stringResource(
                         R.string.editor_style_dialogue_highlight,
                         if (style.dialogueHighlightEnabled) {
@@ -800,10 +805,8 @@ private fun EditorStyleDialog(
                             stringResource(R.string.editor_style_off)
                         },
                     ),
-                    canDecrease = false,
-                    canIncrease = style.dialogueHighlightEnabled,
-                    onDecrease = {},
-                    onIncrease = { onToggleDialogueHighlight(!style.dialogueHighlightEnabled) },
+                    checked = style.dialogueHighlightEnabled,
+                    onCheckedChange = { enabled -> onToggleDialogueHighlight(enabled) },
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -812,7 +815,7 @@ private fun EditorStyleDialog(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                StyleStepperRow(
+                StyleSwitchRow(
                     label = stringResource(
                         R.string.editor_style_format_indent,
                         if (paragraphSettings.indent) {
@@ -821,12 +824,10 @@ private fun EditorStyleDialog(
                             stringResource(R.string.editor_style_off)
                         },
                     ),
-                    canDecrease = false,
-                    canIncrease = paragraphSettings.indent,
-                    onDecrease = {},
-                    onIncrease = { onToggleFormatIndent(!paragraphSettings.indent) },
+                    checked = paragraphSettings.indent,
+                    onCheckedChange = { enabled -> onToggleFormatIndent(enabled) },
                 )
-                StyleStepperRow(
+                StyleSwitchRow(
                     label = stringResource(
                         R.string.editor_style_format_blank_line,
                         if (paragraphSettings.blankLine) {
@@ -835,10 +836,8 @@ private fun EditorStyleDialog(
                             stringResource(R.string.editor_style_off)
                         },
                     ),
-                    canDecrease = false,
-                    canIncrease = paragraphSettings.blankLine,
-                    onDecrease = {},
-                    onIncrease = { onToggleFormatBlankLine(!paragraphSettings.blankLine) },
+                    checked = paragraphSettings.blankLine,
+                    onCheckedChange = { enabled -> onToggleFormatBlankLine(enabled) },
                 )
                 Text(
                     text = stringResource(R.string.editor_style_break_marks),
@@ -890,6 +889,26 @@ private fun EditorStyleDialog(
             }
         },
     )
+}
+
+@Composable
+private fun StyleSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }
 
 @Composable

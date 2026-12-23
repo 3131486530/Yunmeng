@@ -137,7 +137,7 @@ class EditorDisplayTransformation(
     /**
      * 找出成对引号包住的对话区间，返回闭区间列表（两端含引号）。
      *
-     * 只认「」、『』、“”、‘’、"" 五对引号；同类引号未闭合时以先出现的左引号为准，
+     * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
      * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
      */
     private fun collectDialogueRanges(source: CharSequence): List<IntRange> {
@@ -232,6 +232,9 @@ class EditorDisplayTransformation(
             '“' to '”',
             '‘' to '’',
             '"' to '"',
+            '【' to '】',
+            '《' to '》',
+            '（' to '）',
         )
 
         /** 右引号到左引号的反查表，用于闭合时找回起点。 */
