@@ -31,6 +31,8 @@ class EditorDisplayTransformation(
     private val activeMatch: FindMatch? = null,
     private val matchColor: Color = Color.Unspecified,
     private val activeMatchColor: Color = Color.Unspecified,
+    private val dialogueHighlight: Boolean = false,
+    private val dialogueColor: Color = Color.Unspecified,
     private val focusRange: ParagraphRange? = null,
     private val dimColor: Color = Color.Unspecified,
 ) : OutputTransformation {
@@ -84,6 +86,22 @@ class EditorDisplayTransformation(
             return clamped + prefix[clamped]
         }
 
+        // 对话高亮：把成对引号包住的文字改成对话色，先于专注模式淡化应用，
+        // 因此非当前段落里的对话仍会被淡化，不会抢走专注模式的视觉焦点。
+        if (dialogueHighlight && dialogueColor.isSpecified) {
+            val ranges = collectDialogueRanges(source)
+            var applied = 0
+            for (dialogueRange in ranges) {
+                if (applied >= MAX_DIALOGUE_RANGES) break
+                val start = map(dialogueRange.start)
+                val endExclusive = map(dialogueRange.last + 1)
+                if (endExclusive > start) {
+                    addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
+                    applied++
+                }
+            }
+        }
+
         // 专注模式：只把当前段落以外的文字颜色压暗，字号、字宽、行高一律不动，
         // 因此不会引起任何排版位移；段落范围为空或全文都属当前段落时完全不淡化。
         val range = focusRange
@@ -116,6 +134,65 @@ class EditorDisplayTransformation(
         }
     }
 
+    /**
+     * 找出成对引号包住的对话区间，返回闭区间列表（两端含引号）。
+     *
+     * 只认「」、『』、“”、‘’、"" 五对引号；同类引号未闭合时以先出现的左引号为准，
+     * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
+     */
+    private fun collectDialogueRanges(source: CharSequence): List<IntRange> {
+        val n = source.length
+        if (n < 3) return emptyList()
+        val result = ArrayList<IntRange>()
+        // 左引号 -> 该引号出现的源位置
+        val opens = HashMap<Char, Int>()
+        var index = 0
+        while (index < n) {
+            val char = source[index]
+            val closer = LEFT_TO_RIGHT[char]
+            if (closer != null) {
+                if (char == closer) {
+                    // 英文直引号既可能是开也可能是闭，先开先配
+                    val open = opens[char]
+                    if (open == null) {
+                        opens[char] = index
+                    } else {
+                        addDialogueRange(result, source, open, index)
+                        opens.remove(char)
+                    }
+                } else if (!opens.containsKey(char)) {
+                    opens[char] = index
+                }
+            } else {
+                val opener = RIGHT_TO_LEFT[char]
+                if (opener != null) {
+                    val open = opens[opener]
+                    if (open != null) {
+                        addDialogueRange(result, source, open, index)
+                        opens.remove(opener)
+                    }
+                }
+            }
+            index++
+        }
+        return result
+    }
+
+    private fun addDialogueRange(
+        result: MutableList<IntRange>,
+        source: CharSequence,
+        open: Int,
+        close: Int,
+    ) {
+        if (result.size >= MAX_DIALOGUE_RANGES) return
+        // 只有引号没有内容是空对话，不算
+        if (close <= open + 1) return
+        for (index in open..close) {
+            if (source[index] == '\n' || source[index] == '\r') return
+        }
+        result += open..close
+    }
+
     /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
     private fun collectParagraphGaps(source: CharSequence): List<Int> {
         val result = ArrayList<Int>()
@@ -144,5 +221,22 @@ class EditorDisplayTransformation(
 
         /** 单次最多绘制的命中高亮数量，避免长篇正文里单字查找拖慢每一帧。 */
         const val MAX_HIGHLIGHTED_MATCHES = 2_000
+
+        /** 单次最多着色的对话区间数量，长篇对话密集的章节也不会拖慢每一帧。 */
+        const val MAX_DIALOGUE_RANGES = 500
+
+        /** 左引号到右引号的映射，英文直引号左右同形。 */
+        val LEFT_TO_RIGHT: Map<Char, Char> = mapOf(
+            '「' to '」',
+            '『' to '』',
+            '“' to '”',
+            '‘' to '’',
+            '"' to '"',
+        )
+
+        /** 右引号到左引号的反查表，用于闭合时找回起点。 */
+        val RIGHT_TO_LEFT: Map<Char, Char> = LEFT_TO_RIGHT.entries
+            .filter { it.key != it.value }
+            .associate { it.value to it.key }
     }
 }

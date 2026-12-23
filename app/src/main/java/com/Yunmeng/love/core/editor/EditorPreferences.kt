@@ -25,6 +25,25 @@ enum class EditorTextAlign {
     }
 }
 
+/** 正文字色，对应旧版格式卡片里的字体颜色档位；Theme 表示跟随日间夜间主题。 */
+enum class EditorTextColor {
+    Theme,
+    Ink,
+    Sepia,
+    Green,
+    Navy,
+    ;
+
+    /** 按跟随主题、墨黑、暖褐、墨绿、深蓝的顺序循环切换。 */
+    fun next(): EditorTextColor = when (this) {
+        Theme -> Ink
+        Ink -> Sepia
+        Sepia -> Green
+        Green -> Navy
+        Navy -> Theme
+    }
+}
+
 /**
  * 写作台编辑正文的排版偏好，与阅读页各自独立。
  * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
@@ -39,6 +58,8 @@ data class EditorStyle(
     val paragraphGapSp: Int = DEFAULT_PARAGRAPH_GAP_SP,
     val horizontalPaddingDp: Int = DEFAULT_HORIZONTAL_PADDING,
     val bottomPaddingDp: Int = DEFAULT_BOTTOM_PADDING,
+    val textColor: EditorTextColor = DEFAULT_TEXT_COLOR,
+    val dialogueHighlightEnabled: Boolean = DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
     val focusModeEnabled: Boolean = DEFAULT_FOCUS_MODE_ENABLED,
 ) {
     /** 段间距换算成段落行高，供显示层使用。 */
@@ -85,6 +106,12 @@ data class EditorStyle(
         const val MIN_BOTTOM_PADDING = 0
         const val MAX_BOTTOM_PADDING = 320
         const val BOTTOM_PADDING_STEP = 20
+
+        /** 字色缺省跟随主题，避免夜间模式下正文被固定深色压得看不清。 */
+        val DEFAULT_TEXT_COLOR = EditorTextColor.Theme
+
+        /** 对话高亮缺省关闭，避免偏好旧版习惯之外的读者被引号着色干扰。 */
+        const val DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED = false
     }
 }
 
@@ -99,6 +126,8 @@ private val KEY_PARAGRAPH_GAP_ENABLED = booleanPreferencesKey("editor_paragraph_
 private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
 private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_padding_dp")
 private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
+private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
+private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 
 class EditorPreferences(private val context: Context) {
@@ -121,6 +150,9 @@ class EditorPreferences(private val context: Context) {
                 .coerceIn(EditorStyle.MIN_HORIZONTAL_PADDING, EditorStyle.MAX_HORIZONTAL_PADDING),
             bottomPaddingDp = (prefs[KEY_BOTTOM_PADDING] ?: EditorStyle.DEFAULT_BOTTOM_PADDING)
                 .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING),
+            textColor = parseTextColor(prefs[KEY_TEXT_COLOR]),
+            dialogueHighlightEnabled = prefs[KEY_DIALOGUE_HIGHLIGHT]
+                ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
         )
     }
@@ -196,6 +228,18 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun stepTextColor() {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_TEXT_COLOR] = parseTextColor(prefs[KEY_TEXT_COLOR]).next().name
+        }
+    }
+
+    suspend fun setDialogueHighlight(enabled: Boolean) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_DIALOGUE_HIGHLIGHT] = enabled
+        }
+    }
+
     suspend fun setFocusMode(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FOCUS_MODE] = enabled
@@ -213,10 +257,15 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_PARAGRAPH_GAP_SP] = EditorStyle.DEFAULT_PARAGRAPH_GAP_SP
             prefs[KEY_HORIZONTAL_PADDING] = EditorStyle.DEFAULT_HORIZONTAL_PADDING
             prefs[KEY_BOTTOM_PADDING] = EditorStyle.DEFAULT_BOTTOM_PADDING
+            prefs[KEY_TEXT_COLOR] = EditorStyle.DEFAULT_TEXT_COLOR.name
+            prefs[KEY_DIALOGUE_HIGHLIGHT] = EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED
             prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
         }
     }
 
     private fun parseTextAlign(raw: String?): EditorTextAlign =
         EditorTextAlign.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_ALIGN
+
+    private fun parseTextColor(raw: String?): EditorTextColor =
+        EditorTextColor.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_COLOR
 }

@@ -75,6 +75,7 @@ import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorTextAlign
+import com.Yunmeng.love.core.editor.EditorTextColor
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.FocusModeEngine
@@ -219,6 +220,8 @@ fun EditorScreen(
 
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
+    val dialogueColor = MaterialTheme.colorScheme.primary
+    val bodyColor = editorStyle.textColor.toColor(MaterialTheme.colorScheme.onSurface)
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
@@ -229,6 +232,7 @@ fun EditorScreen(
         activeMatch,
         matchColor,
         activeMatchColor,
+        dialogueColor,
         focusRange,
         dimColor,
     ) {
@@ -244,13 +248,15 @@ fun EditorScreen(
             activeMatch = activeMatch,
             matchColor = matchColor,
             activeMatchColor = activeMatchColor,
+            dialogueHighlight = editorStyle.dialogueHighlightEnabled,
+            dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
             focusRange = focusRange,
             dimColor = if (editorStyle.focusModeEnabled) dimColor else Color.Unspecified,
         )
     }
 
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        color = MaterialTheme.colorScheme.onSurface,
+        color = bodyColor,
         fontSize = editorStyle.fontSizeSp.sp,
         lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
         letterSpacing = editorStyle.letterSpacingEm.em,
@@ -494,6 +500,10 @@ fun EditorScreen(
             onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
             onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
             onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
+            onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
+            onToggleDialogueHighlight = { enabled ->
+                scope.launch { editorPreferences.setDialogueHighlight(enabled) }
+            },
             onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
             onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
             onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
@@ -674,6 +684,8 @@ private fun EditorStyleDialog(
     onStepTextAlign: () -> Unit,
     onStepHorizontalPadding: (Int) -> Unit,
     onStepBottomPadding: (Int) -> Unit,
+    onStepTextColor: () -> Unit,
+    onToggleDialogueHighlight: (Boolean) -> Unit,
     onToggleBreakMark: (Char) -> Unit,
     onAddCustomMarks: (String) -> Unit,
     onToggleFormatIndent: (Boolean) -> Unit,
@@ -768,6 +780,30 @@ private fun EditorStyleDialog(
                     canIncrease = style.bottomPaddingDp < EditorStyle.MAX_BOTTOM_PADDING,
                     onDecrease = { onStepBottomPadding(-EditorStyle.BOTTOM_PADDING_STEP) },
                     onIncrease = { onStepBottomPadding(EditorStyle.BOTTOM_PADDING_STEP) },
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_text_color,
+                        stringResource(style.textColor.labelRes()),
+                    ),
+                    canDecrease = true,
+                    canIncrease = true,
+                    onDecrease = onStepTextColor,
+                    onIncrease = onStepTextColor,
+                )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_dialogue_highlight,
+                        if (style.dialogueHighlightEnabled) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    canDecrease = false,
+                    canIncrease = style.dialogueHighlightEnabled,
+                    onDecrease = {},
+                    onIncrease = { onToggleDialogueHighlight(!style.dialogueHighlightEnabled) },
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -893,4 +929,22 @@ private fun EditorTextAlign.labelRes(): Int = when (this) {
     EditorTextAlign.Start -> R.string.editor_style_align_start
     EditorTextAlign.Center -> R.string.editor_style_align_center
     EditorTextAlign.End -> R.string.editor_style_align_end
+}
+
+/** 字色偏好转成实际写进正文样式的颜色，跟随主题时直接使用主题前景色。 */
+private fun EditorTextColor.toColor(themeColor: Color): Color = when (this) {
+    EditorTextColor.Theme -> themeColor
+    EditorTextColor.Ink -> Color(0xFF1A1A1A)
+    EditorTextColor.Sepia -> Color(0xFF5B4636)
+    EditorTextColor.Green -> Color(0xFF1F4D3A)
+    EditorTextColor.Navy -> Color(0xFF1B2A4A)
+}
+
+/** 字色偏好对应的文案资源。 */
+private fun EditorTextColor.labelRes(): Int = when (this) {
+    EditorTextColor.Theme -> R.string.editor_style_text_color_theme
+    EditorTextColor.Ink -> R.string.editor_style_text_color_ink
+    EditorTextColor.Sepia -> R.string.editor_style_text_color_sepia
+    EditorTextColor.Green -> R.string.editor_style_text_color_green
+    EditorTextColor.Navy -> R.string.editor_style_text_color_navy
 }
