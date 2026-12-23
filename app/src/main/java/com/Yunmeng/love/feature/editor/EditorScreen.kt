@@ -249,8 +249,7 @@ fun EditorScreen(
         SpanStyle(
             fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
             fontWeight = FontWeight.SemiBold,
-            // 行高与字间距跟随正文，句首字放大后不会把整行撑高、也不会挤动后续文字。
-            lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
+            // SpanStyle 没有 lineHeight 参数，行高交给 bodyStyle 统一控制，字间距跟随正文。
             letterSpacing = editorStyle.letterSpacingEm.em,
         )
     } else {
