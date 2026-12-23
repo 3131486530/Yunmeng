@@ -257,13 +257,20 @@ class KakuyomuPublicationsViewModel(
                 )
             }.onSuccess { feed ->
                 _state.update { state ->
-                    state.copy(
-                        items = merge(state.items, feed.publications),
-                        page = feed.page,
-                        totalCount = feed.totalCount,
-                        hasNextPage = feed.hasNextPage,
-                        loadingMore = false,
-                    )
+                    if (state.genre != current.genre || state.kind != current.kind) {
+                        // 翻页途中换了分类，这一页是旧分类的，丢掉
+                        state.copy(loadingMore = false)
+                    } else {
+                        val merged = merge(state.items, feed.publications)
+                        state.copy(
+                            items = merged,
+                            page = feed.page,
+                            totalCount = feed.totalCount,
+                            // 站点游标翻不动的页（老给同一批）就地收尾，别让界面一直续下去
+                            hasNextPage = feed.hasNextPage && merged.size > state.items.size,
+                            loadingMore = false,
+                        )
+                    }
                 }
             }.onFailure { error ->
                 _state.update {

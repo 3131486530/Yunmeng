@@ -58,8 +58,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +80,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 import com.Yunmeng.love.core.kakuyomu.kakuyomuReleaseStateLabelOf
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** 封面墙列数：三列一屏能多看见几部，书名两行放得下。 */
@@ -424,6 +427,40 @@ private fun PublicationBody(
     modifier: Modifier = Modifier,
 ) {
     val sections = remember(state.visible) { sectionsOf(state.visible) }
+
+    // 滑到底自动续页：只有滚动位置真的变了才触发一次，
+    // 否则「加载回来仍停在底部」会自己触发自己，预约中这类可见条目很少的分类就会无限翻页。
+    val latest = rememberUpdatedState(state)
+    val loadMoreLatest = rememberUpdatedState(onLoadMore)
+    LaunchedEffect(state.view) {
+        var lastAnchor = Int.MIN_VALUE
+        val scrollInfo = {
+            if (latest.value.view == KakuyomuPublicationView.Wall) {
+                val info = gridState.layoutInfo
+                Triple(
+                    info.visibleItemsInfo.firstOrNull()?.index ?: 0,
+                    info.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    info.totalItemsCount,
+                )
+            } else {
+                val info = listState.layoutInfo
+                Triple(
+                    info.visibleItemsInfo.firstOrNull()?.index ?: 0,
+                    info.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    info.totalItemsCount,
+                )
+            }
+        }
+        snapshotFlow { scrollInfo() }.collectLatest { (first, last, total) ->
+            val nearEnd = last >= 0 && total > 0 && last >= total - 2
+            val current = latest.value
+            if (nearEnd && first != lastAnchor && current.hasNextPage && !current.loadingMore) {
+                lastAnchor = first
+                loadMoreLatest.value()
+            }
+        }
+    }
+
     when {
         state.loading && state.items.isEmpty() -> SkeletonBody(modifier)
         state.error.isNotEmpty() && state.items.isEmpty() -> FailureBody(state.error, onRetry, modifier)
@@ -683,8 +720,7 @@ private fun LoadMoreFooter(
                 TextButton(onClick = onRetry) { Text(stringResource(R.string.kakuyomu_publication_list_retry)) }
             }
             state.hasNextPage -> {
-                // 翻到底自动续页，按钮只是给手快的人一个落点
-                LaunchedEffect(state.items.size) { onLoadMore() }
+                // 自动续页交给列表滚动监听：这里自己发起会在「加载完仍停在底部」时反复触发，点了才翻
                 TextButton(onClick = onLoadMore) {
                     Text(stringResource(R.string.kakuyomu_publication_list_footer_more))
                 }
