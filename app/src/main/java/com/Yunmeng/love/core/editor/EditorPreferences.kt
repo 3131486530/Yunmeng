@@ -5,24 +5,47 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/** 正文水平对齐方式，对应旧版格式卡片里的靠左、居中、靠右三档。 */
+enum class EditorTextAlign {
+    Start,
+    Center,
+    End,
+    ;
+
+    /** 按靠左、居中、靠右的顺序循环切换。 */
+    fun next(): EditorTextAlign = when (this) {
+        Start -> Center
+        Center -> End
+        End -> Start
+    }
+}
+
 /**
  * 写作台编辑正文的排版偏好，与阅读页各自独立。
- * 缩进、空行、段间距都在显示层生效，不写入正文内容。
+ * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
  */
 data class EditorStyle(
     val fontSizeSp: Int = DEFAULT_FONT_SIZE,
     val lineHeightMultiplier: Float = DEFAULT_LINE_HEIGHT,
+    val letterSpacingEm: Float = DEFAULT_LETTER_SPACING,
+    val textAlign: EditorTextAlign = DEFAULT_TEXT_ALIGN,
     val firstLineIndentChars: Int = DEFAULT_INDENT_CHARS,
     val paragraphGapEnabled: Boolean = DEFAULT_PARAGRAPH_GAP_ENABLED,
     val paragraphGapSp: Int = DEFAULT_PARAGRAPH_GAP_SP,
+    val horizontalPaddingDp: Int = DEFAULT_HORIZONTAL_PADDING,
+    val bottomPaddingDp: Int = DEFAULT_BOTTOM_PADDING,
     val focusModeEnabled: Boolean = DEFAULT_FOCUS_MODE_ENABLED,
 ) {
     /** 段间距换算成段落行高，供显示层使用。 */
     val paragraphGapLineHeight: Float get() = paragraphGapSp.toFloat()
+
+    /** 字间距的百分比整数表示，用于面板文案。 */
+    val letterSpacingPercent: Int get() = Math.round(letterSpacingEm * 100f)
 
     companion object {
         const val DEFAULT_FONT_SIZE = 18
@@ -32,6 +55,13 @@ data class EditorStyle(
         const val MIN_LINE_HEIGHT = 1.4f
         const val MAX_LINE_HEIGHT = 2.4f
         const val LINE_HEIGHT_STEP = 0.2f
+
+        const val DEFAULT_LETTER_SPACING = 0f
+        const val MIN_LETTER_SPACING = 0f
+        const val MAX_LETTER_SPACING = 0.2f
+        const val LETTER_SPACING_STEP = 0.02f
+
+        val DEFAULT_TEXT_ALIGN = EditorTextAlign.Start
 
         const val DEFAULT_INDENT_CHARS = 0
         const val MIN_INDENT_CHARS = 0
@@ -44,6 +74,17 @@ data class EditorStyle(
         const val MIN_PARAGRAPH_GAP_SP = 4
         const val MAX_PARAGRAPH_GAP_SP = 40
         const val PARAGRAPH_GAP_STEP = 2
+
+        const val DEFAULT_HORIZONTAL_PADDING = 20
+        const val MIN_HORIZONTAL_PADDING = 0
+        const val MAX_HORIZONTAL_PADDING = 48
+        const val HORIZONTAL_PADDING_STEP = 4
+
+        /** 底边距是正文末尾的额外滚动留白，让最后一行能停在键盘上方。 */
+        const val DEFAULT_BOTTOM_PADDING = 0
+        const val MIN_BOTTOM_PADDING = 0
+        const val MAX_BOTTOM_PADDING = 320
+        const val BOTTOM_PADDING_STEP = 20
     }
 }
 
@@ -51,9 +92,13 @@ private val Context.editorDataStore by preferencesDataStore(name = "editor_prefe
 
 private val KEY_FONT_SIZE = intPreferencesKey("editor_font_size_sp")
 private val KEY_LINE_HEIGHT = floatPreferencesKey("editor_line_height")
+private val KEY_LETTER_SPACING = floatPreferencesKey("editor_letter_spacing_em")
+private val KEY_TEXT_ALIGN = stringPreferencesKey("editor_text_align")
 private val KEY_INDENT_CHARS = intPreferencesKey("editor_first_line_indent_chars")
 private val KEY_PARAGRAPH_GAP_ENABLED = booleanPreferencesKey("editor_paragraph_gap_enabled")
 private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
+private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_padding_dp")
+private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 
 class EditorPreferences(private val context: Context) {
@@ -64,11 +109,18 @@ class EditorPreferences(private val context: Context) {
                 .coerceIn(EditorStyle.MIN_FONT_SIZE, EditorStyle.MAX_FONT_SIZE),
             lineHeightMultiplier = (prefs[KEY_LINE_HEIGHT] ?: EditorStyle.DEFAULT_LINE_HEIGHT)
                 .coerceIn(EditorStyle.MIN_LINE_HEIGHT, EditorStyle.MAX_LINE_HEIGHT),
+            letterSpacingEm = (prefs[KEY_LETTER_SPACING] ?: EditorStyle.DEFAULT_LETTER_SPACING)
+                .coerceIn(EditorStyle.MIN_LETTER_SPACING, EditorStyle.MAX_LETTER_SPACING),
+            textAlign = parseTextAlign(prefs[KEY_TEXT_ALIGN]),
             firstLineIndentChars = (prefs[KEY_INDENT_CHARS] ?: EditorStyle.DEFAULT_INDENT_CHARS)
                 .coerceIn(EditorStyle.MIN_INDENT_CHARS, EditorStyle.MAX_INDENT_CHARS),
             paragraphGapEnabled = prefs[KEY_PARAGRAPH_GAP_ENABLED] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED,
             paragraphGapSp = (prefs[KEY_PARAGRAPH_GAP_SP] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_SP)
                 .coerceIn(EditorStyle.MIN_PARAGRAPH_GAP_SP, EditorStyle.MAX_PARAGRAPH_GAP_SP),
+            horizontalPaddingDp = (prefs[KEY_HORIZONTAL_PADDING] ?: EditorStyle.DEFAULT_HORIZONTAL_PADDING)
+                .coerceIn(EditorStyle.MIN_HORIZONTAL_PADDING, EditorStyle.MAX_HORIZONTAL_PADDING),
+            bottomPaddingDp = (prefs[KEY_BOTTOM_PADDING] ?: EditorStyle.DEFAULT_BOTTOM_PADDING)
+                .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING),
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
         )
     }
@@ -85,9 +137,24 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs ->
             val current = prefs[KEY_LINE_HEIGHT] ?: EditorStyle.DEFAULT_LINE_HEIGHT
             val next = current + delta
-            val rounded = kotlin.math.round(next * 10f) / 10f
+            val rounded = Math.round(next * 10f) / 10f
             prefs[KEY_LINE_HEIGHT] = rounded
                 .coerceIn(EditorStyle.MIN_LINE_HEIGHT, EditorStyle.MAX_LINE_HEIGHT)
+        }
+    }
+
+    suspend fun stepLetterSpacing(delta: Float) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_LETTER_SPACING] ?: EditorStyle.DEFAULT_LETTER_SPACING
+            val rounded = Math.round((current + delta) * 100f) / 100f
+            prefs[KEY_LETTER_SPACING] = rounded
+                .coerceIn(EditorStyle.MIN_LETTER_SPACING, EditorStyle.MAX_LETTER_SPACING)
+        }
+    }
+
+    suspend fun stepTextAlign() {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_TEXT_ALIGN] = parseTextAlign(prefs[KEY_TEXT_ALIGN]).next().name
         }
     }
 
@@ -113,6 +180,22 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun stepHorizontalPadding(delta: Int) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_HORIZONTAL_PADDING] ?: EditorStyle.DEFAULT_HORIZONTAL_PADDING
+            prefs[KEY_HORIZONTAL_PADDING] = (current + delta)
+                .coerceIn(EditorStyle.MIN_HORIZONTAL_PADDING, EditorStyle.MAX_HORIZONTAL_PADDING)
+        }
+    }
+
+    suspend fun stepBottomPadding(delta: Int) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_BOTTOM_PADDING] ?: EditorStyle.DEFAULT_BOTTOM_PADDING
+            prefs[KEY_BOTTOM_PADDING] = (current + delta)
+                .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING)
+        }
+    }
+
     suspend fun setFocusMode(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FOCUS_MODE] = enabled
@@ -123,10 +206,17 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
             prefs[KEY_LINE_HEIGHT] = EditorStyle.DEFAULT_LINE_HEIGHT
+            prefs[KEY_LETTER_SPACING] = EditorStyle.DEFAULT_LETTER_SPACING
+            prefs[KEY_TEXT_ALIGN] = EditorStyle.DEFAULT_TEXT_ALIGN.name
             prefs[KEY_INDENT_CHARS] = EditorStyle.DEFAULT_INDENT_CHARS
             prefs[KEY_PARAGRAPH_GAP_ENABLED] = EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED
             prefs[KEY_PARAGRAPH_GAP_SP] = EditorStyle.DEFAULT_PARAGRAPH_GAP_SP
+            prefs[KEY_HORIZONTAL_PADDING] = EditorStyle.DEFAULT_HORIZONTAL_PADDING
+            prefs[KEY_BOTTOM_PADDING] = EditorStyle.DEFAULT_BOTTOM_PADDING
             prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
         }
     }
+
+    private fun parseTextAlign(raw: String?): EditorTextAlign =
+        EditorTextAlign.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_ALIGN
 }

@@ -59,8 +59,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -72,6 +74,7 @@ import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
+import com.Yunmeng.love.core.editor.EditorTextAlign
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.FocusModeEngine
@@ -250,7 +253,11 @@ fun EditorScreen(
         color = MaterialTheme.colorScheme.onSurface,
         fontSize = editorStyle.fontSizeSp.sp,
         lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
+        letterSpacing = editorStyle.letterSpacingEm.em,
+        textAlign = editorStyle.textAlign.toTextAlign(),
     )
+    val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
+    val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -433,12 +440,22 @@ fun EditorScreen(
                     modifier = Modifier
                         .padding(innerPadding)
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = bodyHorizontalPadding, vertical = 16.dp),
                     textStyle = bodyStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
                     scrollState = scrollState,
+                    decorationBox = { innerTextField ->
+                        // 底边距作为滚动内容的一部分，让末行能停在键盘上方而不是被顶到底部。
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = bodyBottomPadding),
+                        ) {
+                            innerTextField()
+                        }
+                    },
                 )
                 if (draft.isEmpty()) {
                     Text(
@@ -447,7 +464,8 @@ fun EditorScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .padding(innerPadding)
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = bodyHorizontalPadding, vertical = 16.dp),
                     )
                 }
             }
@@ -476,6 +494,10 @@ fun EditorScreen(
                 scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
             },
             onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
+            onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
+            onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
+            onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
+            onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
             onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
             onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
             onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
@@ -652,6 +674,10 @@ private fun EditorStyleDialog(
     onStepIndent: (Int) -> Unit,
     onToggleParagraphGap: (Boolean) -> Unit,
     onStepParagraphGap: (Int) -> Unit,
+    onStepLetterSpacing: (Float) -> Unit,
+    onStepTextAlign: () -> Unit,
+    onStepHorizontalPadding: (Int) -> Unit,
+    onStepBottomPadding: (Int) -> Unit,
     onToggleBreakMark: (Char) -> Unit,
     onAddCustomMarks: (String) -> Unit,
     onToggleFormatIndent: (Boolean) -> Unit,
@@ -717,6 +743,35 @@ private fun EditorStyleDialog(
                         if (!style.paragraphGapEnabled) onToggleParagraphGap(true)
                         onStepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP)
                     },
+                )
+
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_letter_spacing, style.letterSpacingPercent),
+                    canDecrease = style.letterSpacingEm > EditorStyle.MIN_LETTER_SPACING + 0.001f,
+                    canIncrease = style.letterSpacingEm < EditorStyle.MAX_LETTER_SPACING - 0.001f,
+                    onDecrease = { onStepLetterSpacing(-EditorStyle.LETTER_SPACING_STEP) },
+                    onIncrease = { onStepLetterSpacing(EditorStyle.LETTER_SPACING_STEP) },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_align, stringResource(style.textAlign.labelRes())),
+                    canDecrease = true,
+                    canIncrease = true,
+                    onDecrease = onStepTextAlign,
+                    onIncrease = onStepTextAlign,
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_horizontal_padding, style.horizontalPaddingDp),
+                    canDecrease = style.horizontalPaddingDp > EditorStyle.MIN_HORIZONTAL_PADDING,
+                    canIncrease = style.horizontalPaddingDp < EditorStyle.MAX_HORIZONTAL_PADDING,
+                    onDecrease = { onStepHorizontalPadding(-EditorStyle.HORIZONTAL_PADDING_STEP) },
+                    onIncrease = { onStepHorizontalPadding(EditorStyle.HORIZONTAL_PADDING_STEP) },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_bottom_padding, style.bottomPaddingDp),
+                    canDecrease = style.bottomPaddingDp > EditorStyle.MIN_BOTTOM_PADDING,
+                    canIncrease = style.bottomPaddingDp < EditorStyle.MAX_BOTTOM_PADDING,
+                    onDecrease = { onStepBottomPadding(-EditorStyle.BOTTOM_PADDING_STEP) },
+                    onIncrease = { onStepBottomPadding(EditorStyle.BOTTOM_PADDING_STEP) },
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -828,4 +883,18 @@ private fun StyleStepperRow(
             }
         }
     }
+}
+
+/** 对齐偏好转成显示层的对齐方式。 */
+private fun EditorTextAlign.toTextAlign(): TextAlign = when (this) {
+    EditorTextAlign.Start -> TextAlign.Start
+    EditorTextAlign.Center -> TextAlign.Center
+    EditorTextAlign.End -> TextAlign.End
+}
+
+/** 对齐偏好对应的文案资源。 */
+private fun EditorTextAlign.labelRes(): Int = when (this) {
+    EditorTextAlign.Start -> R.string.editor_style_align_start
+    EditorTextAlign.Center -> R.string.editor_style_align_center
+    EditorTextAlign.End -> R.string.editor_style_align_end
 }
