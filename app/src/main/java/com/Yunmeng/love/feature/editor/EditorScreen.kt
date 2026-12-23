@@ -446,7 +446,7 @@ fun EditorScreen(
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
                     scrollState = scrollState,
-                    decorationBox = { innerTextField ->
+                    decorationBox = { innerTextField: @Composable () -> Unit ->
                         // 底边距作为滚动内容的一部分，让末行能停在键盘上方而不是被顶到底部。
                         Box(
                             modifier = Modifier
