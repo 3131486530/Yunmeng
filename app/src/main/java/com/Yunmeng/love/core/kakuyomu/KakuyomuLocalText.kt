@@ -65,7 +65,8 @@ private val KAKUYOMU_DEPARTMENT_TERMS: List<Pair<String, String>> = listOf(
     "現代ファンタジー" to "现代幻想",
     "ライト文芸" to "轻文艺",
     "キャラ文芸" to "角色文艺",
-    "女性主人公" to "女主角",
+    // 按用户要求保持原词，不做意译
+    "女性主人公" to "女性主人公",
     "男性主人公" to "男主角",
     "悪役令嬢" to "反派千金",
     "政略結婚" to "政治联姻",
@@ -174,7 +175,7 @@ private val KAKUYOMU_TAG_TERMS: List<Pair<String, String>> = listOf(
     "ヒロイン" to "女主",
     "主人公" to "主角",
     "男主人公" to "男主角",
-    "女主人公" to "女主角",
+    "女主人公" to "女性主人公",
     "悪役令嬢" to "反派千金",
     "御曹司" to "富家少爷",
     "溺愛" to "溺爱",
@@ -253,7 +254,7 @@ fun kakuyomuTagTextOf(value: String): String {
     return kakuyomuDepartmentSpacingOf(kakuyomuTermTextOf(text, KAKUYOMU_TAG_LOOKUP_TERMS))
 }
 
-/** 部门名里的补充说明写成「【女性主人公】」，中文习惯是「异世界幻想·女主角」，这里统一一下。 */
+/** 部门名里的补充说明写成「【女性主人公】」，这里统一成「异世界幻想·女性主人公」。 */
 private val KAKUYOMU_DEPARTMENT_BRACKETS = Regex("""[【［\[]\s*(.*?)\s*[】］\]]""")
 
 /** 连续的分隔点合并成一个，避免出现「··」。 */

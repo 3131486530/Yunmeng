@@ -275,10 +275,6 @@ private fun KakuyomuWorkContent(
                 unreadOnly = unreadOnly,
                 onToggleUnreadOnly = { unreadOnly = !unreadOnly },
                 hits = hits,
-                onClearFilters = {
-                    catalogQuery = ""
-                    unreadOnly = false
-                },
                 onToggleOrder = { descending = !descending },
                 onOpenEpisode = onOpenEpisode,
                 publications = publications,
@@ -313,7 +309,6 @@ private fun WorkHeader(
     unreadOnly: Boolean,
     onToggleUnreadOnly: () -> Unit,
     hits: Set<Int>?,
-    onClearFilters: () -> Unit,
     onToggleOrder: () -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     publications: List<KakuyomuPublication>,
@@ -546,11 +541,9 @@ private fun WorkHeader(
                 onQueryChange = onQueryChange,
                 unreadOnly = unreadOnly,
                 onToggleUnreadOnly = onToggleUnreadOnly,
-                hasFilters = hits != null,
                 showUnreadChip = readUntil > 0,
                 unreadCount = (total - readUntil).coerceAtLeast(0),
                 noHit = hits != null && hits.isEmpty(),
-                onClearFilters = onClearFilters,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -731,11 +724,9 @@ private fun CatalogFilterBar(
     onQueryChange: (String) -> Unit,
     unreadOnly: Boolean,
     onToggleUnreadOnly: () -> Unit,
-    hasFilters: Boolean,
     showUnreadChip: Boolean,
     unreadCount: Int,
     noHit: Boolean,
-    onClearFilters: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     Column {
@@ -759,13 +750,6 @@ private fun CatalogFilterBar(
                         label = stringResource(R.string.kakuyomu_catalog_unread_chip, unreadCount),
                         selected = unreadOnly,
                         onClick = onToggleUnreadOnly,
-                    )
-                }
-                if (hasFilters) {
-                    CatalogFilterChip(
-                        label = stringResource(R.string.kakuyomu_catalog_clear_chip),
-                        selected = false,
-                        onClick = onClearFilters,
                     )
                 }
             }

@@ -166,7 +166,6 @@
     <string name="kakuyomu_catalog_filter_hint">在 %1$d 话里找标题</string>
     <string name="kakuyomu_catalog_clear_filter">清空筛选</string>
     <string name="kakuyomu_catalog_unread_chip">只看未读（%1$d）</string>
-    <string name="kakuyomu_catalog_clear_chip">清除筛选</string>
     <string name="kakuyomu_catalog_hits_unread">未读%1$d / 共%2$d话</string>
     <string name="kakuyomu_catalog_hits_query">命中%1$d / 共%2$d话</string>
     <string name="kakuyomu_catalog_empty_all_read">没有未读的话了，读完了</string>
