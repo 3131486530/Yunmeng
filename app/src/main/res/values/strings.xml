@@ -449,6 +449,8 @@
     <string name="editor_style_chapter_header_color">标题配色 %1$s</string>
     <string name="editor_style_sentence_lead">每句首字放大 %1$s</string>
     <string name="editor_style_sentence_lead_scale">放大 %1$d%%</string>
+    <string name="editor_style_line_rule">行间线条 %1$s</string>
+    <string name="editor_style_line_rule_alpha">线条深度 %1$d%%</string>
     <string name="editor_style_dialogue_highlight">对话高亮 %1$s</string>
     <string name="editor_more">更多</string>
     <string name="editor_focus_mode_on">专注模式：已开启</string>

@@ -65,7 +65,12 @@ data class EditorStyle(
     val chapterHeaderColor: EditorTextColor = DEFAULT_CHAPTER_HEADER_COLOR,
     val sentenceLeadEnabled: Boolean = DEFAULT_SENTENCE_LEAD_ENABLED,
     val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
+    val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
+    val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
 ) {
+    /** 行间线条的透明度，按整数百分比换算。 */
+    val lineRuleAlpha: Float get() = lineRulePercent / 100f
+
     /** 段间距换算成段落行高，供显示层使用。 */
     val paragraphGapLineHeight: Float get() = paragraphGapSp.toFloat()
 
@@ -132,6 +137,13 @@ data class EditorStyle(
         const val MIN_SENTENCE_LEAD_SCALE = 1.0f
         const val MAX_SENTENCE_LEAD_SCALE = 1.3f
         const val SENTENCE_LEAD_STEP = 0.04f
+
+        /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
+        const val DEFAULT_LINE_RULE_ENABLED = false
+        const val DEFAULT_LINE_RULE_PERCENT = 24
+        const val MIN_LINE_RULE_PERCENT = 8
+        const val MAX_LINE_RULE_PERCENT = 64
+        const val LINE_RULE_STEP = 8
     }
 }
 
@@ -153,6 +165,8 @@ private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_vi
 private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
 private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
+private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
+private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
 
 class EditorPreferences(private val context: Context) {
 
@@ -183,6 +197,9 @@ class EditorPreferences(private val context: Context) {
             sentenceLeadEnabled = prefs[KEY_SENTENCE_LEAD] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED,
             sentenceLeadScale = (prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE)
                 .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
+            lineRuleEnabled = prefs[KEY_LINE_RULE] ?: EditorStyle.DEFAULT_LINE_RULE_ENABLED,
+            lineRulePercent = (prefs[KEY_LINE_RULE_PERCENT] ?: EditorStyle.DEFAULT_LINE_RULE_PERCENT)
+                .coerceIn(EditorStyle.MIN_LINE_RULE_PERCENT, EditorStyle.MAX_LINE_RULE_PERCENT),
         )
     }
 
@@ -300,6 +317,20 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setLineRule(enabled: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_LINE_RULE] = enabled }
+    }
+
+    suspend fun stepLineRulePercent(delta: Int) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_LINE_RULE_PERCENT] ?: EditorStyle.DEFAULT_LINE_RULE_PERCENT
+            prefs[KEY_LINE_RULE_PERCENT] = (current + delta).coerceIn(
+                EditorStyle.MIN_LINE_RULE_PERCENT,
+                EditorStyle.MAX_LINE_RULE_PERCENT,
+            )
+        }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -318,6 +349,8 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_CHAPTER_HEADER_COLOR] = EditorStyle.DEFAULT_CHAPTER_HEADER_COLOR.name
             prefs[KEY_SENTENCE_LEAD] = EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED
             prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
+            prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
+            prefs[KEY_LINE_RULE_PERCENT] = EditorStyle.DEFAULT_LINE_RULE_PERCENT
         }
     }
 

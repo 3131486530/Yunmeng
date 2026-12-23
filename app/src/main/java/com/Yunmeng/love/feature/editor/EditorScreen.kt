@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -63,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -490,6 +495,8 @@ fun EditorScreen(
                         ),
                     )
             }
+            // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
+            val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
             Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
                 BasicTextField(
                     state = viewModel.textState,
@@ -507,8 +514,27 @@ fun EditorScreen(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
+                    onTextLayout = { getResult -> lineLayoutState.value = getResult() },
                     scrollState = scrollState,
                 )
+                if (editorStyle.lineRuleEnabled) {
+                    EditorLineRules(
+                        layoutState = lineLayoutState,
+                        scrollState = scrollState,
+                        color = bodyColor,
+                        alpha = editorStyle.lineRuleAlpha,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .fillMaxSize()
+                            .padding(
+                                start = bodyHorizontalPadding,
+                                end = bodyHorizontalPadding,
+                                top = 16.dp,
+                                bottom = 16.dp + bodyBottomPadding,
+                            ),
+                    )
+                }
                 EditorScrollBar(
                     scrollState = scrollState,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
@@ -567,6 +593,8 @@ fun EditorScreen(
             onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
             onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
             onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
+            onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
+            onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
             onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
             onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
             onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
@@ -753,6 +781,8 @@ private fun EditorStyleDialog(
     onStepChapterHeaderColor: () -> Unit,
     onToggleSentenceLead: (Boolean) -> Unit,
     onStepSentenceLeadScale: (Float) -> Unit,
+    onToggleLineRule: (Boolean) -> Unit,
+    onStepLineRulePercent: (Int) -> Unit,
     onToggleBreakMark: (Char) -> Unit,
     onAddCustomMarks: (String) -> Unit,
     onToggleFormatIndent: (Boolean) -> Unit,
@@ -914,6 +944,27 @@ private fun EditorStyleDialog(
                         style.sentenceLeadScale < EditorStyle.MAX_SENTENCE_LEAD_SCALE - 0.001f,
                     onDecrease = { onStepSentenceLeadScale(-EditorStyle.SENTENCE_LEAD_STEP) },
                     onIncrease = { onStepSentenceLeadScale(EditorStyle.SENTENCE_LEAD_STEP) },
+                )
+                StyleSwitchRow(
+                    label = stringResource(
+                        R.string.editor_style_line_rule,
+                        if (style.lineRuleEnabled) {
+                            stringResource(R.string.editor_style_on)
+                        } else {
+                            stringResource(R.string.editor_style_off)
+                        },
+                    ),
+                    checked = style.lineRuleEnabled,
+                    onCheckedChange = { enabled -> onToggleLineRule(enabled) },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_line_rule_alpha, style.lineRulePercent),
+                    canDecrease = style.lineRuleEnabled &&
+                        style.lineRulePercent > EditorStyle.MIN_LINE_RULE_PERCENT,
+                    canIncrease = style.lineRuleEnabled &&
+                        style.lineRulePercent < EditorStyle.MAX_LINE_RULE_PERCENT,
+                    onDecrease = { onStepLineRulePercent(-EditorStyle.LINE_RULE_STEP) },
+                    onIncrease = { onStepLineRulePercent(EditorStyle.LINE_RULE_STEP) },
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1083,6 +1134,62 @@ private const val SCROLL_BAR_ALPHA = 0.45f
 
 /** 滑块最短高度，短章节也要能被看到、被摸到。 */
 private const val MIN_SCROLL_BAR_THUMB_DP = 28
+
+/** 行间线条粗细，保持单像素观感的细线。 */
+private const val LINE_RULE_STROKE_DP = 1f
+
+/**
+ * 按编辑区真实排版结果逐行绘制细线。
+ *
+ * 坐标以文本内容左上角为原点，这里用与 BasicTextField 相同的 padding 链对齐，再整体减去
+ * scrollState.value 得到当前可视位置；首行缩进与段间空行已由 OutputTransformation 体现在
+ * 同一份排版结果里，因此线条不会与之错位。
+ */
+@Composable
+private fun EditorLineRules(
+    layoutState: State<TextLayoutResult?>,
+    scrollState: ScrollState,
+    color: Color,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.clipToBounds()) {
+        val layout = layoutState.value ?: return@Canvas
+        if (layout.lineCount <= 0) return@Canvas
+        val strokeWidth = LINE_RULE_STROKE_DP.dp.toPx()
+        val ruleColor = color.copy(alpha = alpha)
+        val scrollTop = scrollState.value.toFloat()
+        val visibleBottom = scrollTop + size.height
+        // 二分定位首条可见行，避免长章每帧从头遍历。
+        var startLine = 0
+        var low = 0
+        var high = layout.lineCount - 1
+        while (low <= high) {
+            val mid = (low + high) / 2
+            if (layout.getLineBottom(mid) <= scrollTop) {
+                low = mid + 1
+            } else {
+                startLine = mid
+                high = mid - 1
+            }
+        }
+        var line = startLine
+        while (line < layout.lineCount) {
+            val lineBottom = layout.getLineBottom(line)
+            if (lineBottom > visibleBottom) break
+            val y = lineBottom - scrollTop - strokeWidth / 2f
+            if (y >= 0f && y <= size.height) {
+                drawLine(
+                    color = ruleColor,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = strokeWidth,
+                )
+            }
+            line++
+        }
+    }
+}
 
 /**
  * 常驻滚动条：不依赖滚动时才出现的手势提示，长章节里始终给出当前位置。
