@@ -58,6 +58,21 @@
     <string name="editor_status_pending">未保存</string>
     <string name="editor_status_saving">保存中…</string>
     <string name="editor_status_saved">已保存</string>
+    <string name="editor_undo">撤销</string>
+    <string name="editor_redo">重做</string>
+    <string name="editor_rename">修改标题</string>
+    <string name="editor_rename_title">修改章节标题</string>
+    <string name="editor_rename_label">章节标题</string>
+    <string name="editor_rename_confirm">确定</string>
+    <string name="editor_rename_cancel">取消</string>
+    <string name="editor_style_short">Aa</string>
+    <string name="editor_style_title">排版</string>
+    <string name="editor_style_font_size">字号 %1$d sp</string>
+    <string name="editor_style_line_height">行距 ×%1$.1f</string>
+    <string name="editor_style_decrease">减小</string>
+    <string name="editor_style_increase">增大</string>
+    <string name="editor_style_reset">恢复默认</string>
+    <string name="editor_style_close">关闭</string>
 
     <string name="reader_title">阅读</string>
     <string name="reader_pick_novel">选择要阅读的作品</string>
