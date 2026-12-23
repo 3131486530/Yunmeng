@@ -5,12 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContest
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** 后台补页的上限：站点实测结果公布共 4 页 141 场，留足余量防止站点改版后无限翻。 */
+private const val MAX_CLOSED_FILL_PAGES = 12
 
 /** 结果公布按年分段：老赛事一年比一年多，段头点一下就能收起不看的年份。 */
 data class KakuyomuContestYearGroup(
@@ -64,7 +68,7 @@ data class KakuyomuContestsState(
                 .map { (yearKey, items) -> KakuyomuContestYearGroup(yearKey, items) }
         }
 
-    /** 年份快捷筛选只列已加载赛事里真出现过的年份。 */
+    /** 年份快捷筛选：站点已结束赛事的全部年份，后台补页拉全，不只看首页那两年。 */
     val years: List<Int>
         get() = closed.mapNotNull { it.closedDate?.year }.distinct().sortedDescending()
 
@@ -97,6 +101,7 @@ class KakuyomuContestsViewModel : ViewModel() {
 
     private var openJob: Job? = null
     private var closedJob: Job? = null
+    private var fillJob: Job? = null
 
     init {
         refresh()
@@ -136,6 +141,7 @@ class KakuyomuContestsViewModel : ViewModel() {
     }
 
     fun loadMoreClosed() {
+        fillJob?.cancel()
         val snapshot = _state.value
         if (snapshot.closedLoading || snapshot.closedLoadingMore || !snapshot.closedHasNext) return
         val nextPage = snapshot.closedPage + 1
@@ -184,6 +190,7 @@ class KakuyomuContestsViewModel : ViewModel() {
 
     private fun loadClosed() {
         closedJob?.cancel()
+        fillJob?.cancel()
         _state.update {
             it.copy(
                 closedLoading = true,
@@ -206,6 +213,8 @@ class KakuyomuContestsViewModel : ViewModel() {
                             closedLoading = false,
                         )
                     }
+                    // 首页只够两年，年份芯片要列全站，剩下的页在后台补完
+                    if (feed.hasNextPage) fillClosed()
                 }
                 .onFailure { error ->
                     _state.update {
@@ -215,6 +224,44 @@ class KakuyomuContestsViewModel : ViewModel() {
                         )
                     }
                 }
+        }
+    }
+
+    /**
+     * 后台把结果公布的剩余页补齐。
+     *
+     * 站点没有按年份查询的参数、也不给总数，首页只有最近两年，
+     * 年份芯片若只按已加载赛事来列就会漏掉早年的赛事，所以这里静默翻到底。
+     * 不置 closedLoadingMore，避免页脚在用户没点的情况下自己转圈。
+     */
+    private fun fillClosed() {
+        fillJob?.cancel()
+        fillJob = viewModelScope.launch {
+            repeat(MAX_CLOSED_FILL_PAGES) {
+                val snapshot = _state.value
+                if (!snapshot.closedHasNext || snapshot.closedLoading) return@launch
+                val nextPage = snapshot.closedPage + 1
+                val feed = try {
+                    KakuyomuClient.fetchClosedContests(page = nextPage)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    _state.update {
+                        it.copy(closedMoreError = error.message.orEmpty().ifEmpty { "后面的赛事没取到" })
+                    }
+                    return@launch
+                }
+                // 站点到底后偶尔还留着下一页入口，翻到重复内容就收手，别空转
+                val known = snapshot.closed.mapTo(mutableSetOf()) { it.slug }
+                if (feed.contests.none { it.slug !in known }) return@launch
+                _state.update { current ->
+                    current.copy(
+                        closed = mergeClosed(current.closed, feed.contests),
+                        closedPage = feed.page,
+                        closedHasNext = feed.hasNextPage,
+                    )
+                }
+            }
         }
     }
 

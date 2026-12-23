@@ -57,6 +57,8 @@ object KakuyomuClient {
             .build()
     }
 
+    /** 标签作品页满页条数：站点一页给 50 部，满页才认为可能还有下一页。 */
+    private const val TAG_WORKS_PAGE_SIZE = 50
     private val workIdPattern = Regex("/works/(\\d+)")
 
     /**
@@ -851,6 +853,83 @@ object KakuyomuClient {
     /** `/publication/entry/{slug}` 取最后一段；没有书籍化时站点给 null/空串，返回空。 */
     private fun publicationSlugOf(entryPath: String): String =
         entryPath.trim().trimEnd('/').substringAfterLast('/')
+
+    /**
+     * 标签作品列表：站点 `/tags/{标签}` 是卡片列表页，一页 50 部，翻页走 `?page=N`。
+     *
+     * 标签来自作者自由文本，编码交给 HttpUrl 的 path segment，避免手工转义出错。
+     */
+    suspend fun fetchTagWorks(tag: String, page: Int = 1): KakuyomuFeedPage = withContext(Dispatchers.IO) {
+        val trimmed = tag.trim()
+        if (trimmed.isEmpty()) error("empty tag")
+        val safePage = page.coerceAtLeast(1)
+        val url = (BASE_URL + "/tags/").toHttpUrl().newBuilder()
+            .addPathSegment(trimmed)
+            .apply { if (safePage > 1) addQueryParameter("page", safePage.toString()) }
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "ja,en;q=0.8")
+            .header("Referer", "$BASE_URL/")
+            .build()
+        val html = client.newCall(request).execute().use { response ->
+            if (response.code == 403) throw KakuyomuException(MESSAGE_FORBIDDEN)
+            if (!response.isSuccessful) throw KakuyomuException("站点返回 HTTP ${response.code}")
+            response.body.string()
+        }
+        if (html.isBlank()) error("empty response")
+        val works = parseTagWorkFeed(html)
+        KakuyomuFeedPage(
+            works = works,
+            page = safePage,
+            hasNextPage = works.size >= TAG_WORKS_PAGE_SIZE,
+        )
+    }
+
+    /**
+     * 标签页卡片：站点没给卡片统一容器类名，一张卡以 `h3.widget-workCard-title` 起头，
+     * 取它父级 `div.float-left` 当整张卡，标题、作者、题材、状态、话数、字数、简介都在这层里。
+     *
+     * 站点时间写作「2026年12月22日 22:00 更新」，现有时间解析不认这种写法，
+     * `updatedAt` 留空，界面上就不显示更新这一项。
+     */
+    private fun parseTagWorkFeed(html: String): List<KakuyomuWork> {
+        val document = Jsoup.parse(html, BASE_URL)
+        val works = mutableListOf<KakuyomuWork>()
+        val seen = mutableSetOf<String>()
+        document.select("h3.widget-workCard-title").forEach { heading ->
+            val card = heading.parent() ?: return@forEach
+            val link = heading.selectFirst("a") ?: return@forEach
+            val workId = workIdPattern.find(link.attr("href"))?.groupValues?.get(1).orEmpty()
+            if (workId.isEmpty() || !seen.add(workId)) return@forEach
+            val title = heading.selectFirst(".widget-workCard-titleLabel")?.text()?.trim()
+                ?: link.text().trim()
+            if (title.isEmpty()) return@forEach
+            works.add(
+                KakuyomuWork(
+                    id = workId,
+                    rank = 0,
+                    title = title,
+                    author = card.selectFirst(".widget-workCard-authorLabel")?.text()?.trim().orEmpty(),
+                    genre = card.selectFirst(".widget-workCard-genre")?.text()?.trim().orEmpty(),
+                    introduction = card.selectFirst(".widget-workCard-introduction")?.text()?.trim().orEmpty(),
+                    episodeCount = tagWorkCountOf(card.selectFirst(".widget-workCard-episodeCount")?.text()),
+                    characterCount = tagWorkCountOf(card.selectFirst(".widget-workCard-characterCount")?.text()),
+                    serialStatusLabel = kakuyomuSerialStatusTextOf(
+                        card.selectFirst(".widget-workCard-statusLabel")?.text()?.trim().orEmpty(),
+                    ),
+                    updatedAt = null,
+                ),
+            )
+        }
+        return works
+    }
+
+    /** 「261話」「1,104,853文字」这类文案取数字；认不出来按 0 处理，界面不显示该项。 */
+    private fun tagWorkCountOf(raw: String?): Int =
+        raw.orEmpty().filter { it.isDigit() }.toIntOrNull() ?: 0
 
     private fun getText(path: String): String {
         val request = Request.Builder()

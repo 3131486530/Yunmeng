@@ -370,4 +370,6 @@
     <string name="kakuyomu_user_event_detail_notices">通知</string>
     <string name="kakuyomu_user_event_detail_failed">没取到这个企划</string>
     <string name="kakuyomu_user_event_detail_empty_works">还没有参加作品</string>
+    <string name="kakuyomu_tag_works_failed">没取到这个标签的作品</string>
+    <string name="kakuyomu_tag_works_empty">这个标签下站点还没有列出作品</string>
 </resources>

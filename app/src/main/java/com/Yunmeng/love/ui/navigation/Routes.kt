@@ -61,6 +61,10 @@ object Routes {
         "kakuyomu_contest_detail/${Uri.encode(slug)}?title=${Uri.encode(title)}&closed=$closed"
     fun kakuyomuEpisode(workId: String, episodeId: String) = "kakuyomu_episode/$workId/$episodeId"
 
+    // 标签作品页：标签是作者自由文本，原文编码后作查询参数，进页面再用它拼站点 /tags 路径
+    const val KAKUYOMU_TAG_WORKS_ROUTE = "kakuyomu_tag_works?tag={tag}"
+    fun kakuyomuTagWorks(tag: String) = "kakuyomu_tag_works?tag=${Uri.encode(tag)}"
+
     // 作者作品页：列出该作者按最后更新倒序的公开作品；workId 是进来之前正在看的那部，用于从列表隐去
     const val KAKUYOMU_AUTHOR_ROUTE = "kakuyomu_author/{screenName}?name={name}&workId={workId}"
     fun kakuyomuAuthor(screenName: String, authorName: String, currentWorkId: String = "") =

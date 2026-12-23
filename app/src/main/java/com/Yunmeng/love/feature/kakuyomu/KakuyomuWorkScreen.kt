@@ -99,6 +99,7 @@ fun KakuyomuWorkScreen(
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
+    onOpenTag: (tag: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -171,6 +172,7 @@ fun KakuyomuWorkScreen(
                         onOpenEpisode = onOpenEpisode,
                         onOpenPublication = onOpenPublication,
                         onOpenAuthor = onOpenAuthor,
+                        onOpenTag = onOpenTag,
                         modifier = Modifier.padding(padding),
                     )
                 }
@@ -220,6 +222,7 @@ private fun KakuyomuWorkContent(
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
+    onOpenTag: (tag: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var descending by remember(detail.id) { mutableStateOf(false) }
@@ -281,6 +284,7 @@ private fun KakuyomuWorkContent(
                 publications = publications,
                 onOpenPublication = onOpenPublication,
                 onOpenAuthor = onOpenAuthor,
+                onOpenTag = onOpenTag,
             )
         }
         items(items = rows, key = { row -> row.key }) { row ->
@@ -315,6 +319,7 @@ private fun WorkHeader(
     publications: List<KakuyomuPublication>,
     onOpenPublication: (slug: String, title: String) -> Unit,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
+    onOpenTag: (tag: String) -> Unit,
 ) {
     var introExpanded by remember(detail.id) { mutableStateOf(false) }
     val total = detail.episodes.size
@@ -444,15 +449,19 @@ private fun WorkHeader(
                 }
             }
         }
-        val tagLabels = detail.tags.map { kakuyomuTagTextOf(it) }.filter { it.isNotEmpty() }
+        // 显示本地化文案，点击跳转用站点原文（标签页路径按原文拼接才能命中）
+        val tagLabels = detail.tags
+            .map { raw -> raw to kakuyomuTagTextOf(raw) }
+            .filter { (_, label) -> label.isNotEmpty() }
         if (tagLabels.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                tagLabels.forEach { label ->
+                tagLabels.forEach { (raw, label) ->
                     Surface(
+                        onClick = { onOpenTag(raw) },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                     ) {

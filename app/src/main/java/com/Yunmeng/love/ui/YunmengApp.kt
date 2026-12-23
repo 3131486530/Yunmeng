@@ -37,6 +37,7 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuFavoritesScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuPublicationsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuScreen
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuTagWorksScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventDetailScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
@@ -264,6 +265,27 @@ fun YunmengApp() {
                                 currentWorkId = workId,
                             ),
                         )
+                    },
+                    onOpenTag = { tag ->
+                        navController.navigate(Routes.kakuyomuTagWorks(tag = tag))
+                    },
+                )
+            }
+            composable(
+                route = Routes.KAKUYOMU_TAG_WORKS_ROUTE,
+                arguments = listOf(
+                    navArgument("tag") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                KakuyomuTagWorksScreen(
+                    tag = entry.arguments?.getString("tag").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                    onOpenWork = { id ->
+                        navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
                     },
                 )
             }
