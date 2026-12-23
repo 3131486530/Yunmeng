@@ -25,9 +25,14 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,12 +47,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -67,8 +74,10 @@ import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
+import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
+import com.Yunmeng.love.core.editor.ParagraphRange
 import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import kotlinx.coroutines.flow.debounce
@@ -123,8 +132,11 @@ fun EditorScreen(
     val replacedOneMessage = stringResource(R.string.editor_replace_one_done)
     val noMatchMessage = stringResource(R.string.editor_find_none)
     val replaceDoneTemplate = stringResource(R.string.editor_replace_done)
+    val emptyLineMessage = stringResource(R.string.editor_line_empty)
+    val lineMoveEdgeMessage = stringResource(R.string.editor_line_move_edge)
 
     var showRename by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
 
@@ -178,12 +190,45 @@ fun EditorScreen(
             }
     }
 
+    // 专注模式段落范围随光标与正文长度重算：只在光标移动或增删字符时算一次，
+    // 段首标志只认空行与行首缩进，同长度替换不会改变段落结构。
+    val focusRange by produceState<ParagraphRange?>(null, editorStyle.focusModeEnabled) {
+        if (!editorStyle.focusModeEnabled) {
+            value = null
+            return@produceState
+        }
+        value = FocusModeEngine.computeParagraphRange(
+            source = viewModel.textState.text,
+            caret = viewModel.textState.selection.end,
+            enabled = true,
+        )
+        snapshotFlow {
+            viewModel.textState.selection.end to viewModel.textState.text.length
+        }.collect { (caret, _) ->
+            value = FocusModeEngine.computeParagraphRange(
+                source = viewModel.textState.text,
+                caret = caret,
+                enabled = true,
+            )
+        }
+    }
+    val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
+
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
-    val transformation = remember(editorStyle, paragraphSettings, findMatches, activeMatch, matchColor, activeMatchColor) {
+    val transformation = remember(
+        editorStyle,
+        paragraphSettings,
+        findMatches,
+        activeMatch,
+        matchColor,
+        activeMatchColor,
+        focusRange,
+        dimColor,
+    ) {
         EditorDisplayTransformation(
             firstLineIndentChars = editorStyle.firstLineIndentChars,
             paragraphGapEnabled = editorStyle.paragraphGapEnabled,
@@ -196,6 +241,8 @@ fun EditorScreen(
             activeMatch = activeMatch,
             matchColor = matchColor,
             activeMatchColor = activeMatchColor,
+            focusRange = focusRange,
+            dimColor = if (editorStyle.focusModeEnabled) dimColor else Color.Unspecified,
         )
     }
 
@@ -256,18 +303,98 @@ fun EditorScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = { showRename = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = stringResource(R.string.editor_rename),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                     TextButton(onClick = { showStyle = true }) {
                         Text(
                             text = stringResource(R.string.editor_style_short),
                             style = MaterialTheme.typography.titleSmall,
                         )
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.editor_more),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_rename)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showRename = true
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (editorStyle.focusModeEnabled) {
+                                            stringResource(R.string.editor_focus_mode_on)
+                                        } else {
+                                            stringResource(R.string.editor_focus_mode_off)
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = editorStyle.focusModeEnabled,
+                                        onCheckedChange = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch { editorPreferences.setFocusMode(!editorStyle.focusModeEnabled) }
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_line_select)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    if (!viewModel.selectCurrentLine()) {
+                                        scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_line_delete)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    if (!viewModel.deleteCurrentLine()) {
+                                        scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_line_move_up)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    if (!viewModel.moveCurrentLine(up = true)) {
+                                        scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_line_move_down)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    if (!viewModel.moveCurrentLine(up = false)) {
+                                        scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+                                    }
+                                },
+                            )
+                        }
                     }
                 },
             )

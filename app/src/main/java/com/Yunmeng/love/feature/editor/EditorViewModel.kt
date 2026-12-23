@@ -11,6 +11,7 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
+import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
@@ -282,6 +283,40 @@ class EditorViewModel(
         _activeMatchIndex.value = -1
         refreshMatches()
         return found.count
+    }
+
+    // ---- 行级操作 ----
+
+    /** 选中光标所在整行，当前行为空行时不改变选区。 */
+    fun selectCurrentLine(): Boolean {
+        val current = textState.text.toString()
+        val range = LineEditingEngine.currentLineSelection(current, textState.selection.end) ?: return false
+        textState.edit { selection = TextRange(range.first, range.last + 1) }
+        return true
+    }
+
+    /** 删除光标所在整行，光标落到删除位置。 */
+    fun deleteCurrentLine(): Boolean {
+        val current = textState.text.toString()
+        val result = LineEditingEngine.deleteLine(current, textState.selection.end) ?: return false
+        textState.edit {
+            replace(0, length, result.text)
+            selection = TextRange(result.cursor.coerceIn(0, length))
+        }
+        refreshMatches()
+        return true
+    }
+
+    /** 整行上移或下移一行，已在首行或末行时返回 false。 */
+    fun moveCurrentLine(up: Boolean): Boolean {
+        val current = textState.text.toString()
+        val result = LineEditingEngine.moveLine(current, textState.selection.end, up) ?: return false
+        textState.edit {
+            replace(0, length, result.text)
+            selection = TextRange(result.cursor.coerceIn(0, length))
+        }
+        refreshMatches()
+        return true
     }
 
     /** 恢复上次退出时的光标位置。 */

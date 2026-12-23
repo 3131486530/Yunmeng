@@ -19,6 +19,7 @@ data class EditorStyle(
     val firstLineIndentChars: Int = DEFAULT_INDENT_CHARS,
     val paragraphGapEnabled: Boolean = DEFAULT_PARAGRAPH_GAP_ENABLED,
     val paragraphGapSp: Int = DEFAULT_PARAGRAPH_GAP_SP,
+    val focusModeEnabled: Boolean = DEFAULT_FOCUS_MODE_ENABLED,
 ) {
     /** 段间距换算成段落行高，供显示层使用。 */
     val paragraphGapLineHeight: Float get() = paragraphGapSp.toFloat()
@@ -36,6 +37,8 @@ data class EditorStyle(
         const val MIN_INDENT_CHARS = 0
         const val MAX_INDENT_CHARS = 4
 
+        const val DEFAULT_FOCUS_MODE_ENABLED = false
+
         const val DEFAULT_PARAGRAPH_GAP_ENABLED = false
         const val DEFAULT_PARAGRAPH_GAP_SP = 12
         const val MIN_PARAGRAPH_GAP_SP = 4
@@ -51,6 +54,7 @@ private val KEY_LINE_HEIGHT = floatPreferencesKey("editor_line_height")
 private val KEY_INDENT_CHARS = intPreferencesKey("editor_first_line_indent_chars")
 private val KEY_PARAGRAPH_GAP_ENABLED = booleanPreferencesKey("editor_paragraph_gap_enabled")
 private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
+private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 
 class EditorPreferences(private val context: Context) {
 
@@ -65,6 +69,7 @@ class EditorPreferences(private val context: Context) {
             paragraphGapEnabled = prefs[KEY_PARAGRAPH_GAP_ENABLED] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED,
             paragraphGapSp = (prefs[KEY_PARAGRAPH_GAP_SP] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_SP)
                 .coerceIn(EditorStyle.MIN_PARAGRAPH_GAP_SP, EditorStyle.MAX_PARAGRAPH_GAP_SP),
+            focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
         )
     }
 
@@ -108,6 +113,12 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setFocusMode(enabled: Boolean) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_FOCUS_MODE] = enabled
+        }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -115,6 +126,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_INDENT_CHARS] = EditorStyle.DEFAULT_INDENT_CHARS
             prefs[KEY_PARAGRAPH_GAP_ENABLED] = EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED
             prefs[KEY_PARAGRAPH_GAP_SP] = EditorStyle.DEFAULT_PARAGRAPH_GAP_SP
+            prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
         }
     }
 }

@@ -432,4 +432,13 @@
     <string name="editor_style_break_marks_add">添加</string>
     <string name="editor_style_on">开</string>
     <string name="editor_style_off">关</string>
+    <string name="editor_more">更多</string>
+    <string name="editor_focus_mode_on">专注模式：已开启</string>
+    <string name="editor_focus_mode_off">专注模式：已关闭</string>
+    <string name="editor_line_select">选中当前行</string>
+    <string name="editor_line_delete">删除当前行</string>
+    <string name="editor_line_move_up">当前行上移</string>
+    <string name="editor_line_move_down">当前行下移</string>
+    <string name="editor_line_empty">当前行没有内容</string>
+    <string name="editor_line_move_edge">已经到头了</string>
 </resources>

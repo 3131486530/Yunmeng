@@ -31,6 +31,8 @@ class EditorDisplayTransformation(
     private val activeMatch: FindMatch? = null,
     private val matchColor: Color = Color.Unspecified,
     private val activeMatchColor: Color = Color.Unspecified,
+    private val focusRange: ParagraphRange? = null,
+    private val dimColor: Color = Color.Unspecified,
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
@@ -77,12 +79,26 @@ class EditorDisplayTransformation(
             }
         }
 
-        if (matches.isEmpty()) return
-
         fun map(position: Int): Int {
             val clamped = position.coerceIn(0, sourceLength)
             return clamped + prefix[clamped]
         }
+
+        // 专注模式：只把当前段落以外的文字颜色压暗，字号、字宽、行高一律不动，
+        // 因此不会引起任何排版位移；段落范围为空或全文都属当前段落时完全不淡化。
+        val range = focusRange
+        if (range != null && !range.isEmpty && dimColor.isSpecified) {
+            val focusStart = range.start.coerceIn(0, sourceLength)
+            val focusEnd = range.endExclusive.coerceIn(focusStart, sourceLength)
+            if (focusStart > 0) {
+                addStyle(SpanStyle(color = dimColor), map(0), map(focusStart))
+            }
+            if (focusEnd < sourceLength) {
+                addStyle(SpanStyle(color = dimColor), map(focusEnd), map(sourceLength))
+            }
+        }
+
+        if (matches.isEmpty()) return
 
         var drawn = 0
         for (match in matches) {
