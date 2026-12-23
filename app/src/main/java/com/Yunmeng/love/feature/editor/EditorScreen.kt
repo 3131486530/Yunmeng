@@ -521,7 +521,11 @@ fun EditorScreen(
                     EditorLineRules(
                         layoutState = lineLayoutState,
                         scrollState = scrollState,
-                        color = bodyColor,
+                        color = editorStyle.lineRuleColor.toColor(
+                            bodyColor = bodyColor,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                         alpha = editorStyle.lineRuleAlpha,
                         modifier = Modifier
                             .fillMaxSize()
@@ -595,6 +599,7 @@ fun EditorScreen(
             onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
             onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
             onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
+            onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
             onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
             onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
             onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
@@ -783,6 +788,7 @@ private fun EditorStyleDialog(
     onStepSentenceLeadScale: (Float) -> Unit,
     onToggleLineRule: (Boolean) -> Unit,
     onStepLineRulePercent: (Int) -> Unit,
+    onStepLineRuleColor: () -> Unit,
     onToggleBreakMark: (Char) -> Unit,
     onAddCustomMarks: (String) -> Unit,
     onToggleFormatIndent: (Boolean) -> Unit,
@@ -966,6 +972,16 @@ private fun EditorStyleDialog(
                     onDecrease = { onStepLineRulePercent(-EditorStyle.LINE_RULE_STEP) },
                     onIncrease = { onStepLineRulePercent(EditorStyle.LINE_RULE_STEP) },
                 )
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_line_rule_color,
+                        stringResource(style.lineRuleColor.labelRes()),
+                    ),
+                    canDecrease = style.lineRuleEnabled,
+                    canIncrease = style.lineRuleEnabled,
+                    onDecrease = onStepLineRuleColor,
+                    onIncrease = onStepLineRuleColor,
+                )
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1099,6 +1115,7 @@ private fun EditorTextAlign.toTextAlign(): TextAlign = when (this) {
     EditorTextAlign.Start -> TextAlign.Start
     EditorTextAlign.Center -> TextAlign.Center
     EditorTextAlign.End -> TextAlign.End
+    EditorTextAlign.Justify -> TextAlign.Justify
 }
 
 /** 对齐偏好对应的文案资源。 */
@@ -1106,6 +1123,7 @@ private fun EditorTextAlign.labelRes(): Int = when (this) {
     EditorTextAlign.Start -> R.string.editor_style_align_start
     EditorTextAlign.Center -> R.string.editor_style_align_center
     EditorTextAlign.End -> R.string.editor_style_align_end
+    EditorTextAlign.Justify -> R.string.editor_style_align_justify
 }
 
 /** 字色偏好转成实际写进正文样式的颜色，跟随主题时直接使用主题前景色。 */
@@ -1124,6 +1142,24 @@ private fun EditorTextColor.labelRes(): Int = when (this) {
     EditorTextColor.Sepia -> R.string.editor_style_text_color_sepia
     EditorTextColor.Green -> R.string.editor_style_text_color_green
     EditorTextColor.Navy -> R.string.editor_style_text_color_navy
+}
+
+/** 行间线条配色对应的实际颜色。 */
+private fun EditorLineRuleColor.toColor(
+    bodyColor: Color,
+    accentColor: Color,
+    mutedColor: Color,
+): Color = when (this) {
+    EditorLineRuleColor.Body -> bodyColor
+    EditorLineRuleColor.Accent -> accentColor
+    EditorLineRuleColor.Muted -> mutedColor
+}
+
+/** 行间线条配色对应的文案资源。 */
+private fun EditorLineRuleColor.labelRes(): Int = when (this) {
+    EditorLineRuleColor.Body -> R.string.editor_style_line_rule_color_body
+    EditorLineRuleColor.Accent -> R.string.editor_style_line_rule_color_accent
+    EditorLineRuleColor.Muted -> R.string.editor_style_line_rule_color_muted
 }
 
 /** 常驻滚动条宽度，细到不抢正文又不至于看不见。 */

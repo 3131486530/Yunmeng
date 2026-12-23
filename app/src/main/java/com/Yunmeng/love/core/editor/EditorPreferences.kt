@@ -15,13 +15,30 @@ enum class EditorTextAlign {
     Start,
     Center,
     End,
+    Justify,
     ;
 
     /** 按靠左、居中、靠右的顺序循环切换。 */
     fun next(): EditorTextAlign = when (this) {
         Start -> Center
         Center -> End
-        End -> Start
+        End -> Justify
+        Justify -> Start
+    }
+}
+
+/** 行间线条配色，避免线条只能跟正文同色。 */
+enum class EditorLineRuleColor {
+    Body,
+    Accent,
+    Muted,
+    ;
+
+    /** 按跟随正文、主题主色、中性灰的顺序循环切换。 */
+    fun next(): EditorLineRuleColor = when (this) {
+        Body -> Accent
+        Accent -> Muted
+        Muted -> Body
     }
 }
 
@@ -67,6 +84,7 @@ data class EditorStyle(
     val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
     val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
     val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
+    val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
 ) {
     /** 行间线条的透明度，按整数百分比换算。 */
     val lineRuleAlpha: Float get() = lineRulePercent / 100f
@@ -144,6 +162,9 @@ data class EditorStyle(
         const val MIN_LINE_RULE_PERCENT = 8
         const val MAX_LINE_RULE_PERCENT = 64
         const val LINE_RULE_STEP = 8
+
+        /** 线条配色缺省跟随正文，保持与文字同一视觉层级。 */
+        val DEFAULT_LINE_RULE_COLOR = EditorLineRuleColor.Body
     }
 }
 
@@ -167,6 +188,7 @@ private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enab
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
 private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
 private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
+private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
 
 class EditorPreferences(private val context: Context) {
 
@@ -197,6 +219,7 @@ class EditorPreferences(private val context: Context) {
             sentenceLeadEnabled = prefs[KEY_SENTENCE_LEAD] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED,
             sentenceLeadScale = (prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE)
                 .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
+            lineRuleColor = parseLineRuleColor(prefs[KEY_LINE_RULE_COLOR]),
             lineRuleEnabled = prefs[KEY_LINE_RULE] ?: EditorStyle.DEFAULT_LINE_RULE_ENABLED,
             lineRulePercent = (prefs[KEY_LINE_RULE_PERCENT] ?: EditorStyle.DEFAULT_LINE_RULE_PERCENT)
                 .coerceIn(EditorStyle.MIN_LINE_RULE_PERCENT, EditorStyle.MAX_LINE_RULE_PERCENT),
@@ -331,6 +354,12 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun stepLineRuleColor() {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_LINE_RULE_COLOR] = parseLineRuleColor(prefs[KEY_LINE_RULE_COLOR]).next().name
+        }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -351,6 +380,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
             prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
             prefs[KEY_LINE_RULE_PERCENT] = EditorStyle.DEFAULT_LINE_RULE_PERCENT
+            prefs[KEY_LINE_RULE_COLOR] = EditorStyle.DEFAULT_LINE_RULE_COLOR.name
         }
     }
 
@@ -359,4 +389,7 @@ class EditorPreferences(private val context: Context) {
 
     private fun parseTextColor(raw: String?): EditorTextColor =
         EditorTextColor.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_COLOR
+
+    private fun parseLineRuleColor(raw: String?): EditorLineRuleColor =
+        EditorLineRuleColor.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_LINE_RULE_COLOR
 }

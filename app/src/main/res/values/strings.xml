@@ -436,6 +436,7 @@
     <string name="editor_style_align">对齐：%1$s</string>
     <string name="editor_style_align_start">靠左</string>
     <string name="editor_style_align_center">居中</string>
+    <string name="editor_style_align_justify">两端对齐</string>
     <string name="editor_style_align_end">靠右</string>
     <string name="editor_style_horizontal_padding">左右边距 %1$d dp</string>
     <string name="editor_style_bottom_padding">底边距 %1$d dp</string>
@@ -451,6 +452,10 @@
     <string name="editor_style_sentence_lead_scale">放大 %1$d%%</string>
     <string name="editor_style_line_rule">行间线条 %1$s</string>
     <string name="editor_style_line_rule_alpha">线条深度 %1$d%%</string>
+    <string name="editor_style_line_rule_color">线条配色 %1$s</string>
+    <string name="editor_style_line_rule_color_body">跟随正文</string>
+    <string name="editor_style_line_rule_color_accent">主题主色</string>
+    <string name="editor_style_line_rule_color_muted">中性灰</string>
     <string name="editor_style_dialogue_highlight">对话高亮 %1$s</string>
     <string name="editor_more">更多</string>
     <string name="editor_focus_mode_on">专注模式：已开启</string>
