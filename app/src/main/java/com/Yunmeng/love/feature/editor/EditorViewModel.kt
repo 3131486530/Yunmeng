@@ -242,7 +242,7 @@ class EditorViewModel(
         val list = _matches.value.matches
         if (index !in list.indices) return null
         val match = list[index]
-        textState.selection = TextRange(match.start, match.end)
+        textState.edit { selection = TextRange(match.start, match.end) }
         _activeMatchIndex.value = index
         return match
     }
@@ -287,7 +287,7 @@ class EditorViewModel(
     /** 恢复上次退出时的光标位置。 */
     fun restoreCursor(cursor: Int) {
         val max = textState.text.length
-        textState.selection = TextRange(cursor.coerceIn(0, max))
+        textState.edit { selection = TextRange(cursor.coerceIn(0, max)) }
     }
 
     private suspend fun persist(text: String) {
