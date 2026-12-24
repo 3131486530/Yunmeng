@@ -22,31 +22,41 @@ class UpdateChecker(
 
     suspend fun checkLatest(currentVersionName: String): UpdateResult = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url(LATEST_API)
+            .url("$LATEST_API?t=${System.currentTimeMillis()}")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Yunmeng-Android")
+            .header("Cache-Control", "no-cache")
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext UpdateResult.Failed("HTTP ${response.code}")
+                    val reason = when (response.code) {
+                        403, 429 -> "请求过于频繁，请稍后再试（HTTP ${response.code}）"
+                        else -> "HTTP ${response.code}"
+                    }
+                    return@withContext UpdateResult.Failed(reason)
                 }
                 val body = response.body.string()
                 if (body.isBlank()) {
                     return@withContext UpdateResult.Failed("empty response")
                 }
                 val release = json.decodeFromString(ReleaseDto.serializer(), body)
-                val apkAsset = release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-                    ?: return@withContext UpdateResult.Failed("no apk asset")
-
-                val remoteVersion = apkAsset.name.extractVersion()
-                    ?: release.tagName.ifBlank { release.name }
+                val assets = loadAllAssets(release)
+                val candidates = assets.mapNotNull { asset ->
+                    asset.name.extractVersion()?.let { version -> asset to version }
+                }
+                if (candidates.isEmpty()) {
+                    return@withContext UpdateResult.Failed("no apk asset")
+                }
+                val latest = candidates.maxWithOrNull { left, right -> compareVersions(left.second, right.second) }!!
+                val remoteVersion = latest.second
+                val apkAsset = latest.first
 
                 if (compareVersions(remoteVersion, currentVersionName) > 0) {
                     UpdateResult.Available(
                         versionName = remoteVersion,
-                        downloadUrl = apkAsset.downloadUrl,
+                        downloadUrl = proxyDownloadUrl(apkAsset.downloadUrl),
                         releaseNotes = release.body,
                     )
                 } else {
@@ -55,6 +65,34 @@ class UpdateChecker(
             }
         } catch (error: Exception) {
             UpdateResult.Failed(error.message ?: error::class.java.simpleName)
+        }
+    }
+
+    /** 同一个 release 会不断追加新资产，必须拉全量列表再按版本号取最大，不能用列表首个 apk。 */
+    private fun loadAllAssets(release: ReleaseDto): List<AssetDto> {
+        if (release.id <= 0L) return release.assets
+        val request = Request.Builder()
+            .url(ASSETS_API.format(release.id))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Yunmeng-Android")
+            .header("Cache-Control", "no-cache")
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    release.assets
+                } else {
+                    val text = response.body.string()
+                    if (text.isBlank()) {
+                        release.assets
+                    } else {
+                        val list = json.decodeFromString(ASSETS_LIST, text)
+                        list.ifEmpty { release.assets }
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            release.assets
         }
     }
 
@@ -70,6 +108,19 @@ class UpdateChecker(
         const val RELEASE_TAG = "android-debug"
 
         val LATEST_API: String = "https://api.github.com/repos/$OWNER/$REPO/releases/tags/$RELEASE_TAG"
+
+        private val ASSETS_API: String = "https://api.github.com/repos/$OWNER/$REPO/releases/%d/assets?per_page=100"
+
+        private val ASSETS_LIST = kotlinx.serialization.builtins.ListSerializer(AssetDto.serializer())
+
+        /** 下载走 gh-proxy 加速，避免国内直连 github release 下载失败。 */
+        const val GH_PROXY: String = "https://gh-proxy.org"
+
+        fun proxyDownloadUrl(url: String): String = when {
+            url.isBlank() -> url
+            url.startsWith("$GH_PROXY/") -> url
+            else -> "$GH_PROXY/$url"
+        }
 
         private val VERSION_IN_ASSET = Regex("""(\d+(?:\.\d+){1,3})""")
 
@@ -101,6 +152,7 @@ sealed interface UpdateResult {
 
 @Serializable
 private data class ReleaseDto(
+    val id: Long = 0L,
     @SerialName("tag_name") val tagName: String = "",
     val name: String = "",
     val body: String = "",
