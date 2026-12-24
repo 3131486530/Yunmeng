@@ -29,13 +29,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -302,48 +298,32 @@ private fun BookshelfTopBar(
     onDelete: () -> Unit,
     onExit: () -> Unit,
 ) {
-    // 状态栏区域与顶栏同色：先渲染顶栏，再用同色块覆盖状态栏那一段。
-    // 覆盖层必须画在顶栏之后，否则顶栏 8dp 阴影向上溢出的一截会露在状态栏里，形成一道阴影线。
-    // 覆盖块不参与布局测量，只做绘制位移，页面不发生任何位置变化。
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val barColor = MaterialTheme.colorScheme.surface
-    Box(modifier = Modifier.fillMaxWidth()) {
-        KakuyomuCompactTopBar(
-            title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
-            actions = {
-                if (batchMode) {
-                    IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Checklist, contentDescription = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onDelete, enabled = selectedCount > 0, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(20.dp), tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onExit, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.bookshelf_exit_batch), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    IconButton(onClick = onOpenRecycle, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.recycle_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onOpenStats, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.BarChart, contentDescription = stringResource(R.string.stats_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+    KakuyomuCompactTopBar(
+        title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
+        actions = {
+            if (batchMode) {
+                IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Checklist, contentDescription = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            },
-        )
-        if (statusBarTop > 0.dp) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(statusBarTop)
-                    .offset(y = -statusBarTop)
-                    .background(barColor),
-            )
-        }
-    }
+                IconButton(onClick = onDelete, enabled = selectedCount > 0, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(20.dp), tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onExit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.bookshelf_exit_batch), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                IconButton(onClick = onOpenRecycle, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.recycle_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenStats, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.BarChart, contentDescription = stringResource(R.string.stats_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+    )
 }
 
 /** 封面网格：列数按可用宽度除以理想卡片宽度取整，最少三列。 */
