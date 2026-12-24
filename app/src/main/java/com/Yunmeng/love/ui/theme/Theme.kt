@@ -1,69 +1,108 @@
 package com.Yunmeng.love.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
-private val LightColors = lightColorScheme(
-    primary = PrimaryLight,
-    onPrimary = OnPrimaryLight,
-    primaryContainer = PrimaryContainerLight,
-    onPrimaryContainer = OnPrimaryContainerLight,
-    secondary = SecondaryLight,
-    onSecondary = OnSecondaryLight,
-    secondaryContainer = SecondaryContainerLight,
-    onSecondaryContainer = OnSecondaryContainerLight,
-    background = BackgroundLight,
-    onBackground = OnBackgroundLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = SurfaceVariantLight,
-    onSurfaceVariant = OnSurfaceVariantLight,
-)
+import com.Yunmeng.love.core.theme.ThemePalette
 
-private val DarkColors = darkColorScheme(
-    primary = PrimaryDark,
-    onPrimary = OnPrimaryDark,
-    primaryContainer = PrimaryContainerDark,
-    onPrimaryContainer = OnPrimaryContainerDark,
-    secondary = SecondaryDark,
-    onSecondary = OnSecondaryDark,
-    secondaryContainer = SecondaryContainerDark,
-    onSecondaryContainer = OnSecondaryContainerDark,
-    background = BackgroundDark,
-    onBackground = OnBackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceVariantDark,
-    onSurfaceVariant = OnSurfaceVariantDark,
-)
+/** 每个内置主题的种子色；其余色调全部由种子推导，保证深浅两版同源。 */
+private data class PaletteSeed(val primary: Color, val secondary: Color)
 
-/** Android 12 及以上才支持从系统壁纸取色。 */
-val supportsDynamicColor: Boolean
-    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+private fun seedOf(palette: ThemePalette): PaletteSeed = when (palette) {
+    ThemePalette.Cloud -> PaletteSeed(Color(0xFF4B5C8F), Color(0xFF6C5D2E))
+    ThemePalette.Bamboo -> PaletteSeed(Color(0xFF2F6F5B), Color(0xFF5C6B2F))
+    ThemePalette.Ocean -> PaletteSeed(Color(0xFF2C6A96), Color(0xFF2F7E86))
+    ThemePalette.Sunset -> PaletteSeed(Color(0xFF8C4A3C), Color(0xFFA9762F))
+    ThemePalette.Ink -> PaletteSeed(Color(0xFF3C4048), Color(0xFF565B64))
+    ThemePalette.Sakura -> PaletteSeed(Color(0xFFA4526E), Color(0xFF7A5570))
+}
 
+private val PureLight = Color.White
+private val PureDark = Color.Black
+
+private fun lightSchemeOf(seed: PaletteSeed): ColorScheme {
+    val primary = seed.primary
+    val secondary = seed.secondary
+    val tertiary = lerp(primary, secondary, 0.5f)
+    return lightColorScheme(
+        primary = primary,
+        onPrimary = PureLight,
+        primaryContainer = lerp(primary, PureLight, 0.82f),
+        onPrimaryContainer = lerp(primary, PureDark, 0.55f),
+        secondary = secondary,
+        onSecondary = PureLight,
+        secondaryContainer = lerp(secondary, PureLight, 0.84f),
+        onSecondaryContainer = lerp(secondary, PureDark, 0.5f),
+        tertiary = tertiary,
+        onTertiary = PureLight,
+        tertiaryContainer = lerp(tertiary, PureLight, 0.84f),
+        onTertiaryContainer = lerp(tertiary, PureDark, 0.5f),
+        background = lerp(primary, PureLight, 0.972f),
+        onBackground = lerp(primary, PureDark, 0.74f),
+        surface = lerp(primary, PureLight, 0.986f),
+        onSurface = lerp(primary, PureDark, 0.74f),
+        surfaceVariant = lerp(primary, PureLight, 0.88f),
+        onSurfaceVariant = lerp(primary, PureDark, 0.46f),
+        surfaceContainerLowest = PureLight,
+        surfaceContainerLow = lerp(primary, PureLight, 0.965f),
+        surfaceContainer = lerp(primary, PureLight, 0.945f),
+        surfaceContainerHigh = lerp(primary, PureLight, 0.925f),
+        surfaceContainerHighest = lerp(primary, PureLight, 0.9f),
+        outline = lerp(primary, PureLight, 0.5f),
+        outlineVariant = lerp(primary, PureLight, 0.78f),
+    )
+}
+
+private fun darkSchemeOf(seed: PaletteSeed): ColorScheme {
+    val primary = seed.primary
+    val secondary = seed.secondary
+    val tertiary = lerp(primary, secondary, 0.5f)
+    return darkColorScheme(
+        primary = lerp(primary, PureLight, 0.62f),
+        onPrimary = lerp(primary, PureDark, 0.66f),
+        primaryContainer = lerp(primary, PureDark, 0.28f),
+        onPrimaryContainer = lerp(primary, PureLight, 0.82f),
+        secondary = lerp(secondary, PureLight, 0.58f),
+        onSecondary = lerp(secondary, PureDark, 0.6f),
+        secondaryContainer = lerp(secondary, PureDark, 0.24f),
+        onSecondaryContainer = lerp(secondary, PureLight, 0.8f),
+        tertiary = lerp(tertiary, PureLight, 0.6f),
+        onTertiary = lerp(tertiary, PureDark, 0.6f),
+        tertiaryContainer = lerp(tertiary, PureDark, 0.24f),
+        onTertiaryContainer = lerp(tertiary, PureLight, 0.8f),
+        background = lerp(primary, PureDark, 0.86f),
+        onBackground = lerp(primary, PureLight, 0.82f),
+        surface = lerp(primary, PureDark, 0.83f),
+        onSurface = lerp(primary, PureLight, 0.82f),
+        surfaceVariant = lerp(primary, PureDark, 0.5f),
+        onSurfaceVariant = lerp(primary, PureLight, 0.7f),
+        surfaceContainerLowest = lerp(primary, PureDark, 0.9f),
+        surfaceContainerLow = lerp(primary, PureDark, 0.87f),
+        surfaceContainer = lerp(primary, PureDark, 0.84f),
+        surfaceContainerHigh = lerp(primary, PureDark, 0.8f),
+        surfaceContainerHighest = lerp(primary, PureDark, 0.76f),
+        outline = lerp(primary, PureLight, 0.4f),
+        outlineVariant = lerp(primary, PureDark, 0.34f),
+    )
+}
+
+/** 应用主题：深浅模式 + 内置主题配色，不做系统动态取色。 */
 @Composable
 fun YunmengTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
+    palette: ThemePalette = ThemePalette.Cloud,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && supportsDynamicColor && darkTheme -> dynamicDarkColorScheme(context)
-        dynamicColor && supportsDynamicColor -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColors
-        else -> LightColors
+    val colorScheme = remember(palette, darkTheme) {
+        val seed = seedOf(palette)
+        if (darkTheme) darkSchemeOf(seed) else lightSchemeOf(seed)
     }
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = YunmengTypography,
-        content = content,
-    )
+    MaterialTheme(colorScheme = colorScheme, typography = YunmengTypography, content = content)
 }
