@@ -1,6 +1,8 @@
 package com.Yunmeng.love.core.database.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import kotlinx.coroutines.flow.Flow
@@ -29,4 +31,12 @@ interface WritingStatDao {
 
     @Query("SELECT * FROM writing_stats WHERE dateKey = :dateKey")
     suspend fun findByKey(dateKey: String): WritingStatEntity?
+
+    /** 云同步：导出全部每日写作量。 */
+    @Query("SELECT * FROM writing_stats ORDER BY dateKey DESC")
+    suspend fun listAll(): List<WritingStatEntity>
+
+    /** 云同步：按 dateKey 覆盖写入。 */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<WritingStatEntity>)
 }

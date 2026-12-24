@@ -12,6 +12,9 @@ import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.reader.ReaderPreferences
+import com.Yunmeng.love.core.sync.SyncEngine
+import com.Yunmeng.love.core.sync.SyncPreferences
+import com.Yunmeng.love.core.sync.WebDavClient
 
 /**
  * 手动依赖容器。以最小依赖链承载 Room/KSP 生成链路，
@@ -47,4 +50,21 @@ class AppContainer(context: Context) {
 
     /** 轻小说的阅读进度与收藏，与站点请求分开管理。 */
     val kakuyomuLocal: KakuyomuLocalStore by lazy { KakuyomuLocalStore(appContext) }
+
+    /** 云端同步配置：WebDAV 服务器、账号与应用密码。 */
+    val syncPreferences: SyncPreferences by lazy { SyncPreferences(appContext) }
+
+    /** 云端同步引擎：整库快照经 WebDAV 在两台设备间对齐。 */
+    val syncEngine: SyncEngine by lazy {
+        SyncEngine(
+            novelDao = novelDao,
+            chapterDao = chapterDao,
+            readProgressDao = readProgressDao,
+            outlineNodeDao = outlineNodeDao,
+            graphDao = graphDao,
+            generatedNameDao = generatedNameDao,
+            writingStatDao = writingStatDao,
+            webDav = WebDavClient(),
+        )
+    }
 }

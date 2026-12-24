@@ -58,4 +58,8 @@ interface OutlineNodeDao {
 
     @Query("DELETE FROM outline_nodes WHERE novel_id = :novelId")
     suspend fun deleteByNovel(novelId: Long)
+
+    /** 云同步导入需要新分配 id 时使用：插入并回传自增主键。 */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReturningId(node: OutlineNodeEntity): Long
 }

@@ -21,6 +21,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,10 +44,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.BuildConfig
+import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +72,22 @@ fun SettingsScreen(
     )
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+
+    val application = context.applicationContext as YunmengApplication
+    val syncViewModel: SyncSettingsViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                SyncSettingsViewModel(
+                    engine = application.container.syncEngine,
+                    preferences = application.container.syncPreferences,
+                    deviceName = android.os.Build.MODEL ?: "Android",
+                )
+            }
+        },
+    )
+    val syncDraft by syncViewModel.draft.collectAsStateWithLifecycle()
+    val syncStatus by syncViewModel.status.collectAsStateWithLifecycle()
+    val lastSyncAt by syncViewModel.lastSyncAt.collectAsStateWithLifecycle()
 
     var crashRecords by remember { mutableStateOf<List<CrashArchive.Record>>(emptyList()) }
     var showCrashDialog by remember { mutableStateOf(false) }
@@ -301,6 +323,125 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_section_sync),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_sync_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = syncDraft.serverUrl,
+                                onValueChange = syncViewModel::setServerUrl,
+                                label = { Text(text = stringResource(R.string.settings_sync_server)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = syncDraft.username,
+                                onValueChange = syncViewModel::setUsername,
+                                label = { Text(text = stringResource(R.string.settings_sync_username)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = syncDraft.password,
+                                onValueChange = syncViewModel::setPassword,
+                                label = { Text(text = stringResource(R.string.settings_sync_password)) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = syncDraft.fileName,
+                                onValueChange = syncViewModel::setFileName,
+                                label = { Text(text = stringResource(R.string.settings_sync_file)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val syncBusy = syncStatus is SyncStatus.Running
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = syncViewModel::testConnection,
+                                    enabled = !syncBusy,
+                                ) {
+                                    Text(text = stringResource(R.string.settings_sync_test))
+                                }
+                                Button(
+                                    onClick = syncViewModel::smartSync,
+                                    enabled = !syncBusy,
+                                ) {
+                                    Text(text = stringResource(R.string.settings_sync_now))
+                                }
+                                if (syncBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .padding(start = 12.dp)
+                                            .size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = syncViewModel::uploadLocal,
+                                    enabled = !syncBusy,
+                                ) {
+                                    Text(text = stringResource(R.string.settings_sync_upload))
+                                }
+                                TextButton(
+                                    onClick = syncViewModel::downloadRemote,
+                                    enabled = !syncBusy,
+                                ) {
+                                    Text(text = stringResource(R.string.settings_sync_download))
+                                }
+                            }
+                            val statusText = when (val state = syncStatus) {
+                                is SyncStatus.Idle -> null
+                                is SyncStatus.Running -> state.label
+                                is SyncStatus.Done -> state.message
+                                is SyncStatus.Failed -> state.message
+                            }
+                            if (statusText != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (syncStatus is SyncStatus.Failed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (lastSyncAt <= 0L) {
+                                    stringResource(R.string.settings_sync_never)
+                                } else {
+                                    stringResource(
+                                        R.string.settings_sync_last,
+                                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                            .format(Date(lastSyncAt)),
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     Text(

@@ -83,4 +83,8 @@ interface ChapterDao {
             "OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit",
     )
     suspend fun search(keyword: String, limit: Int): List<ChapterEntity>
+
+    /** 云同步整块替换作品时，清空该作品下的全部章节（含回收站墓碑）。 */
+    @Query("DELETE FROM chapters WHERE novel_id = :novelId")
+    suspend fun deleteByNovel(novelId: Long)
 }
