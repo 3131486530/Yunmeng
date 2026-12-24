@@ -81,14 +81,11 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -251,8 +248,6 @@ fun ReadingScreen(
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
     var pendingLastPage by remember { mutableStateOf(false) }
-    var direction by remember { mutableIntStateOf(1) }
-    val pageAnim = remember { Animatable(1f) }
 
     val currentIndex = chapters.indexOfFirst { it.id == currentChapter?.id }
     val canGoPrevious = currentIndex > 0
@@ -333,7 +328,6 @@ fun ReadingScreen(
 
     fun goPage(delta: Int) {
         if (pages.isEmpty()) return
-        direction = if (delta >= 0) 1 else -1
         val target = pageIndex + delta
         if (target in pages.indices) {
             pageIndex = target
@@ -362,8 +356,6 @@ fun ReadingScreen(
     LaunchedEffect(pageIndex, pages) {
         val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
         anchorOffset = page.startOffset
-        pageAnim.snapTo(0f)
-        pageAnim.animateTo(1f, tween(READER_PAGE_ANIM_MILLIS))
     }
 
     LaunchedEffect(pageIndex, pages) {
@@ -528,12 +520,7 @@ fun ReadingScreen(
                                 color = palette.content,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clipToBounds()
-                                    .graphicsLayer {
-                                        val progress = pageAnim.value
-                                        translationX = direction * (1f - progress) * size.width * 0.12f
-                                        alpha = 0.35f + 0.65f * progress
-                                    },
+                                    .clipToBounds(),
                             )
                         }
                     }
@@ -659,7 +646,6 @@ fun ReadingScreen(
     }
 }
 
-private const val READER_PAGE_ANIM_MILLIS = 220
 private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
 private const val READER_SWIPE_THRESHOLD_DP = 48
 
