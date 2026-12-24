@@ -737,6 +737,7 @@ private fun UserEventEmptyRow(title: String, hint: String) {
 }
 
 /** 顶栏状态筛选：点击后在顶部工具栏下方展开状态弹窗。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UserEventTabFilter(
     tab: KakuyomuUserEventTab,

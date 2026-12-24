@@ -28,28 +28,37 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 
 /**
+ * 底部面板默认状态：只开放 Hidden 与 Expanded 两档，
+ * 打开即全展开，避免先停在部分展开位置。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberExpressiveSheetState(): SheetState = rememberBottomSheetState(
+    initialValue = SheetValue.Hidden,
+    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+)
+
+/**
  * Material3 Expressive 底部面板：顶部 28dp 大圆角、surfaceContainerLow 容器色、
  * 居中胶囊拖柄，全站 ModalBottomSheet 统一走这里。
  *
- * 状态默认用最新版 [rememberBottomSheetState]，只开放 Hidden 与 Expanded 两档，
- * 避免弹窗先停在部分展开位置。
+ * 状态用最新版 [rememberBottomSheetState]；默认值在函数体内计算，
+ * 这样调用方无需为实验 API 单独 opt-in。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    ),
+    sheetState: SheetState? = null,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val state = sheetState ?: rememberExpressiveSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        sheetState = sheetState,
+        sheetState = state,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = containerColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -86,12 +95,10 @@ fun ExpressiveFilterSheet(
     title: String,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    ),
+    sheetState: SheetState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val state = sheetState ?: rememberExpressiveSheetState()
     if (!visible) {
         return
     }
@@ -99,7 +106,7 @@ fun ExpressiveFilterSheet(
     ExpressiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        sheetState = sheetState,
+        sheetState = state,
     ) {
         ExpressiveSheetHeader(title = title, onClose = onDismissRequest)
         Column(

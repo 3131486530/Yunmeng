@@ -272,6 +272,7 @@ private fun HistoryChip(keyword: String, onClick: () -> Unit) {
  *
  * 「只看未读」是本地开关，两种模式都挂在最后一条末尾。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilterBar(
     searching: Boolean,
