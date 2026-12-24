@@ -25,6 +25,7 @@ class ReadingViewModel(
     private val progressDao: ReadProgressDao,
     private val preferences: ReaderPreferences,
     private val novelId: Long,
+    private val startChapterId: Long? = null,
 ) : ViewModel() {
 
     val novel: StateFlow<NovelEntity?> = novelDao.observeById(novelId)
@@ -69,7 +70,15 @@ class ReadingViewModel(
     private var lastSavedParagraphIndex: Int = -1
 
     init {
-        viewModelScope.launch { restoreProgress() }
+        val requested = startChapterId?.takeIf { it > 0L }
+        if (requested != null) {
+            // 从章节列表指定章节进入阅读：直接打开该章开头，不沿用其它章节的历史进度
+            _currentChapterId.value = requested
+            _restoreParagraphIndex.value = 0
+            lastSavedParagraphIndex = -1
+        } else {
+            viewModelScope.launch { restoreProgress() }
+        }
     }
 
     private suspend fun restoreProgress() {

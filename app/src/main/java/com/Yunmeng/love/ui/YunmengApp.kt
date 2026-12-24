@@ -387,10 +387,18 @@ fun YunmengApp() {
             }
             composable(
                 route = Routes.READER_ROUTE,
-                arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
+                arguments = listOf(
+                    navArgument("novelId") { type = NavType.LongType },
+                    navArgument("chapterId") {
+                        type = NavType.LongType
+                        defaultValue = -1L
+                    },
+                ),
             ) { entry ->
+                val startChapterId = entry.arguments?.getLong("chapterId") ?: -1L
                 ReadingScreen(
                     novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                    startChapterId = startChapterId.takeIf { it > 0L },
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -404,6 +412,9 @@ fun YunmengApp() {
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { chapterId ->
                         navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                    },
+                    onReadChapter = { chapterId ->
+                        navController.navigate(Routes.reader(novelId = novelId, chapterId = chapterId))
                     },
                 )
             }

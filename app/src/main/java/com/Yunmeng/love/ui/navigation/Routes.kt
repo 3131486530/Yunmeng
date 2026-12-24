@@ -31,8 +31,8 @@ object Routes {
     const val WORKSPACE = "workspace"
     const val READER = "reader"
 
-    const val READER_ROUTE = "reader/{novelId}"
-    fun reader(novelId: Long) = "reader/$novelId"
+    const val READER_ROUTE = "reader/{novelId}?chapterId={chapterId}"
+    fun reader(novelId: Long, chapterId: Long = -1L) = "reader/$novelId?chapterId=$chapterId"
 
     const val WRITER_ROUTE = "writer/{novelId}"
     fun writer(novelId: Long) = "writer/$novelId"

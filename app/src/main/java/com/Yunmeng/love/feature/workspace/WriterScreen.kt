@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +60,7 @@ fun WriterScreen(
     novelId: Long,
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
+    onReadChapter: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -140,6 +142,7 @@ fun WriterScreen(
                                 chapter = chapter,
                                 displayIndex = index + 1,
                                 onClick = { onOpenChapter(chapter.id) },
+                                onRead = { onReadChapter(chapter.id) },
                                 onDelete = { pendingDelete = chapter },
                             )
                         }
@@ -215,6 +218,7 @@ private fun ChapterCard(
     chapter: ChapterEntity,
     displayIndex: Int,
     onClick: () -> Unit,
+    onRead: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val untitledLabel = stringResource(R.string.novel_untitled)
@@ -244,6 +248,12 @@ private fun ChapterCard(
                     text = stringResource(R.string.writer_chapter_meta, chapter.wordCount, formatTime(chapter.updatedAt)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onRead) {
+                Icon(
+                    imageVector = Icons.Filled.MenuBook,
+                    contentDescription = stringResource(R.string.reader_read_chapter),
                 )
             }
             IconButton(onClick = onDelete) {

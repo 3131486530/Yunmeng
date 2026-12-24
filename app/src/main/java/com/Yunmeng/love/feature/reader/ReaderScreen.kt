@@ -188,6 +188,7 @@ private fun paletteOf(theme: ReaderTheme): ReaderPalette = when (theme) {
 @Composable
 fun ReadingScreen(
     novelId: Long,
+    startChapterId: Long? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -201,6 +202,7 @@ fun ReadingScreen(
                     progressDao = application.container.readProgressDao,
                     preferences = application.container.readerPreferences,
                     novelId = novelId,
+                    startChapterId = startChapterId,
                 )
             }
         },
