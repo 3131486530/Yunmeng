@@ -226,7 +226,6 @@ fun ReadingScreen(
 
     var showToc by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var chromeVisible by rememberSaveable { mutableStateOf(true) }
 
     val palette = remember(style.theme) { paletteOf(style.theme) }
     val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
@@ -378,44 +377,51 @@ fun ReadingScreen(
                 headerNovelTitle.isNotBlank() -> headerNovelTitle
                 else -> headerUntitled
             }
-            if (chromeVisible) {
-                KakuyomuCompactTopBar(
-                    title = headerReaderTitle,
-                    onBack = { leaveReader() },
-                    containerColor = palette.background,
-                    contentColor = palette.content,
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                if (speechState.speaking) {
-                                    speech.stop()
-                                } else {
-                                    speech.speak(pageText)
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (speechState.speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
-                                contentDescription = stringResource(
-                                    if (speechState.speaking) R.string.reader_speak_stop else R.string.reader_speak,
-                                ),
-                            )
-                        }
-                        IconButton(onClick = { runTranslate() }) {
-                            Icon(
-                                imageVector = Icons.Filled.Translate,
-                                contentDescription = stringResource(R.string.reader_translate),
-                            )
-                        }
-                        IconButton(onClick = { showToc = true }) {
-                            Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
-                        }
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(imageVector = Icons.Filled.Settings, contentDescription = stringResource(R.string.reader_settings))
-                        }
-                    },
-                )
-            }
+            KakuyomuCompactTopBar(
+                title = headerReaderTitle,
+                onBack = { leaveReader() },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            if (speechState.speaking) {
+                                speech.stop()
+                            } else {
+                                speech.speak(pageText)
+                            }
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (speechState.speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                            contentDescription = stringResource(
+                                if (speechState.speaking) R.string.reader_speak_stop else R.string.reader_speak,
+                            ),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = { runTranslate() }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Translate,
+                            contentDescription = stringResource(R.string.reader_translate),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = { showToc = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.reader_toc),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = stringResource(R.string.reader_settings),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -480,15 +486,9 @@ fun ReadingScreen(
                                 detectTapGestures { offset ->
                                     val width = size.width.toFloat()
                                     when {
-                                        offset.x < width / 3f -> {
-                                            chromeVisible = false
-                                            goPage(-1)
-                                        }
-                                        offset.x > width * 2f / 3f -> {
-                                            chromeVisible = false
-                                            goPage(1)
-                                        }
-                                        else -> chromeVisible = !chromeVisible
+                                        offset.x < width / 3f -> goPage(-1)
+                                        offset.x > width * 2f / 3f -> goPage(1)
+                                        else -> Unit
                                     }
                                 }
                             }

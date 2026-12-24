@@ -90,6 +90,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import kotlin.math.floor
@@ -185,31 +186,27 @@ fun BookshelfScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (batchMode) {
-            BatchActionBar(
-                selectedCount = selectedIds.size,
-                allSelected = selectedIds.size == novels.size && novels.isNotEmpty(),
-                onSelectAll = {
-                    selectedIds = if (selectedIds.size == novels.size) emptySet() else novels.map { it.id }.toSet()
-                },
-                onDelete = {
-                    viewModel.deleteNovels(selectedIds)
-                    selectedIds = emptySet()
-                    batchMode = false
-                },
-                onExit = {
-                    batchMode = false
-                    selectedIds = emptySet()
-                    fabExpanded = false
-                },
-            )
-        } else {
-            BookshelfCornerBar(
-                onOpenStats = onOpenStats,
-                onOpenRecycle = onOpenRecycle,
-                onOpenSettings = onOpenSettings,
-            )
-        }
+        BookshelfTopBar(
+            batchMode = batchMode,
+            selectedCount = selectedIds.size,
+            allSelected = selectedIds.size == novels.size && novels.isNotEmpty(),
+            onOpenStats = onOpenStats,
+            onOpenRecycle = onOpenRecycle,
+            onOpenSettings = onOpenSettings,
+            onSelectAll = {
+                selectedIds = if (selectedIds.size == novels.size) emptySet() else novels.map { it.id }.toSet()
+            },
+            onDelete = {
+                viewModel.deleteNovels(selectedIds)
+                selectedIds = emptySet()
+                batchMode = false
+            },
+            onExit = {
+                batchMode = false
+                selectedIds = emptySet()
+                fabExpanded = false
+            },
+        )
 
         if (novels.isEmpty()) {
             EmptyBookshelf(
@@ -288,90 +285,45 @@ fun BookshelfScreen(
     }
 }
 
-/** 书架右上角快捷入口：统计与设置，图标 22dp，紧凑密度。 */
+/** 书架顶栏：与轻小说页共用同一套紧凑固定头，标题在左、入口图标在右。 */
 @Composable
-private fun BookshelfCornerBar(
+private fun BookshelfTopBar(
+    batchMode: Boolean,
+    selectedCount: Int,
+    allSelected: Boolean,
     onOpenStats: () -> Unit,
     onOpenRecycle: () -> Unit,
     onOpenSettings: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, end = 12.dp),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onOpenRecycle, modifier = Modifier.size(40.dp)) {
-            Icon(
-                imageVector = Icons.Filled.DeleteOutline,
-                contentDescription = stringResource(R.string.recycle_title),
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onOpenStats, modifier = Modifier.size(40.dp)) {
-            Icon(
-                imageVector = Icons.Filled.BarChart,
-                contentDescription = stringResource(R.string.stats_title),
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = stringResource(R.string.settings_title),
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** 批量操作栏：替换右上角入口，提供全选、删除与退出。 */
-@Composable
-private fun BatchActionBar(
-    selectedCount: Int,
-    allSelected: Boolean,
     onSelectAll: () -> Unit,
     onDelete: () -> Unit,
     onExit: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.bookshelf_selected_count, selectedCount),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onSelectAll) {
-                Text(text = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all))
+    KakuyomuCompactTopBar(
+        title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
+        actions = {
+            if (batchMode) {
+                IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Checklist, contentDescription = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onDelete, enabled = selectedCount > 0, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(20.dp), tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onExit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.bookshelf_exit_batch), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                IconButton(onClick = onOpenRecycle, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.recycle_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenStats, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.BarChart, contentDescription = stringResource(R.string.stats_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            IconButton(onClick = onDelete, enabled = selectedCount > 0) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.action_delete),
-                    tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = onExit) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.bookshelf_exit_batch),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+        },
+    )
 }
 
 /** 封面网格：列数按可用宽度除以理想卡片宽度取整，最少三列。 */
