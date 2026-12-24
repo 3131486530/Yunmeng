@@ -593,7 +593,7 @@
     <string name="reader_translate_title">译为%1$s</string>
     <string name="reader_translate_running">正在翻译，长页面需要几秒</string>
     <string name="settings_section_translate">翻译</string>
-    <string name="settings_translate_hint">阅读页的翻译走大模型接口，不做离线翻译。填 OpenAI 兼容的 chat/completions 地址、模型名与 API Key；只填到 /v1 也可以，应用会自动补全路径。Key 只存在本机。</string>
+    <string name="settings_translate_hint">阅读页的翻译走大模型接口，不做离线翻译。默认填的是 Agnes：接口地址 https://api.agnes-ai.cn/v1，模型 ID agnes-3.0-flash（要和文档一致，不能填显示名 Agnes 3.0 Flash）。换别的 OpenAI 兼容服务也可以，地址只填到 /v1 会自动补全路径。Key 只存在本机。</string>
     <string name="settings_translate_endpoint">接口地址</string>
     <string name="settings_translate_model">模型名</string>
     <string name="settings_translate_key">API Key</string>

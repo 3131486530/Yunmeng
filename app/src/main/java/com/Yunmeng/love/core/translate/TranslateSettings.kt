@@ -24,8 +24,10 @@ data class TranslateSettings(
         get() = endpoint.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
 
     companion object {
-        const val DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
-        const val DEFAULT_MODEL = "gpt-4o-mini"
+        const val DEFAULT_ENDPOINT = "https://api.agnes-ai.cn/v1"
+
+        /** 模型 ID 用接口文档里的全小写连字符形式，不是控制台里的显示名。 */
+        const val DEFAULT_MODEL = "agnes-3.0-flash"
         const val DEFAULT_TARGET_LANGUAGE = "简体中文"
     }
 }

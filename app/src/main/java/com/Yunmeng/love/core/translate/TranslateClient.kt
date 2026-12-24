@@ -57,7 +57,7 @@ class TranslateClient(
             append("只输出译文正文，不要解释、不要加注、不要重复原文。")
         }
         return buildJsonObject {
-            put("model", settings.model.trim())
+            put("model", normalizeModel(settings.model))
             put("temperature", 0)
             put(
                 "messages",
@@ -100,8 +100,11 @@ class TranslateClient(
 
     private fun describe(code: Int, body: String): String {
         val detail = body.trim().take(180)
+        // 服务端已给出结构化 error 时以它为准，避免把模型问题误报成地址问题。
+        val serverError = parseServerError(body)
+        if (serverError != null) return serverError
         val reason = when (code) {
-            400 -> "请求被拒绝：模型名或参数不正确"
+            400 -> "请求被拒绝：模型 ID 或参数不正确，核对文档里的模型名"
             401, 403 -> "认证失败：API Key 无效、过期，或没有该模型的权限"
             404 -> "接口地址不存在：确认填的是 chat/completions 这一层的地址"
             413 -> "内容太长：这一页文字超出接口的输入上限"
@@ -110,6 +113,39 @@ class TranslateClient(
             else -> "接口返回异常：HTTP $code"
         }
         return if (detail.isEmpty()) reason else "$reason（$detail）"
+    }
+
+    /** 解析服务端 { error: { code, message } }，转换成可读原因；不是该结构时返回 null。 */
+    private fun parseServerError(body: String): String? {
+        val error = runCatching {
+            Json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
+        }.getOrNull() ?: return null
+        val errorCode = error["code"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val message = error["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (errorCode.isEmpty() && message.isEmpty()) return null
+        val hint = when (errorCode) {
+            "model_not_found" -> "模型不可用：当前 API Key 或账户分组不支持这个模型，请填文档里的模型 ID"
+            "invalid_api_key", "unauthorized", "invalid_authentication" -> "认证失败：API Key 无效或已过期"
+            "insufficient_quota", "quota_exceeded" -> "额度不足：检查账户余额与套餐"
+            "rate_limit_exceeded" -> "请求过于频繁：稍后再试"
+            else -> null
+        }
+        return when {
+            hint != null && message.isNotEmpty() -> "$hint（服务端：$message）"
+            hint != null -> hint
+            message.isNotEmpty() -> "接口返回错误：$message"
+            else -> "接口返回错误：$errorCode"
+        }
+    }
+
+    /** 模型 ID 里不能带空格；Agnes 系文档给的是全小写连字符形式，用户容易填成显示名。 */
+    private fun normalizeModel(model: String): String {
+        val trimmed = model.trim()
+        if (!trimmed.lowercase().startsWith("agnes")) return trimmed
+        return trimmed.lowercase()
+            .replace(" ", "-")
+            .replace("_", "-")
+            .replace(Regex("-{2,}"), "-")
     }
 
     /** 用户可能只填了 base url，这里补成 chat/completions。 */
