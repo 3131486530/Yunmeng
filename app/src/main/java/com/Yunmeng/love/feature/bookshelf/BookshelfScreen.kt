@@ -94,13 +94,13 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.image.YunmengImageLoader
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import java.io.InputStream
 import kotlin.math.floor
 import kotlin.math.max
@@ -507,7 +507,7 @@ private fun BookCoverItem(
         // Expressive 菜单：封面与置顶同组，删除单独成组，组内按位置取圆角。
         val coverItemCount = if (novel.coverUrl != null) 2 else 1
         val primaryItemCount = coverItemCount + 1
-        ExpressiveMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+        ExpressiveMenuSheet(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                 ExpressiveMenuItem(
                     onClick = {

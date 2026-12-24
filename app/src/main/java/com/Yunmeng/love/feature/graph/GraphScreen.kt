@@ -95,16 +95,15 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlin.math.max
 import kotlin.math.min
-import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -220,7 +219,7 @@ fun GraphScreen(
                             )
                         }
                         // Expressive 菜单：单项菜单取独立圆角面板。
-                        ExpressiveTopMenu(
+                        ExpressiveMenuSheet(
                             expanded = arrangeMenuOpen,
                             onDismissRequest = { arrangeMenuOpen = false },
                         ) {
@@ -854,7 +853,7 @@ private fun NodeEditorDialog(
                     }
                     // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
                     val chapterItemCount = chapters.size + 1
-                    ExpressiveMenuPopup(
+                    ExpressiveMenuSheet(
                         expanded = chapterMenuOpen,
                         onDismissRequest = { chapterMenuOpen = false },
                     ) {

@@ -68,13 +68,12 @@ fun ExpressiveMenuGroupGap() {
  * Expressive 菜单面板：宽度铺满屏幕（左右各留 12dp），上下不再留空白填充，
  * 使组与组内的菜单项都撑满整块区域，点击反馈覆盖所在块的全部范围而不是只有文字附近。
  */
-@Suppress("UNUSED_PARAMETER")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExpressiveMenuPopup(
+fun ExpressiveMenuSheet(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -82,32 +81,47 @@ fun ExpressiveMenuPopup(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
     ) {
+        if (title != null) {
+            ExpressiveSheetHeader(title = title, onClose = onDismissRequest)
+        }
         ExpressiveSheetStack(content = content)
     }
 }
+
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun ExpressiveMenuPopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ExpressiveMenuSheet(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        content = content,
+    )
+}
+
 
 /**
  * 菜单分组容器：组自身负责圆角与容器色，并裁切组内内容。
  * 组内菜单项是直角矩形、与组同宽，因此点击涟漪会铺满整块，
  * 底边与左右角都由组容器统一裁出，不会出现一小片未被覆盖的区域。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ExpressiveMenuGroup(
     shapes: MenuGroupShapes,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shapes.shape,
-        color = MenuDefaults.groupStandardContainerColor,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = MenuDefaults.TonalElevation,
-        shadowElevation = MenuDefaults.ShadowElevation,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-    }
+    // 底部面板内不再叠加带圆角、色调抬升与阴影的卡片容器：
+    // 组与组之间只保留标准组间距，点击反馈仍由菜单项整行铺满整块。
+    Column(modifier = modifier.fillMaxWidth(), content = content)
 }
+
 
 /**
  * Expressive 菜单项：整行撑满所在块，点击（涟漪与指示）覆盖整行全部区域，
@@ -219,7 +233,7 @@ fun ExpressiveMenuSwitchItem(
     )
 }
 
-/** 悬浮面板的最大高度：屏幕高度的 68%，最小 260dp，保证面板不会铺满整屏。 */
+/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
 @Composable
 fun expressiveMenuPanelMaxHeight(): Dp {
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
@@ -227,8 +241,7 @@ fun expressiveMenuPanelMaxHeight(): Dp {
 }
 
 /**
- * 悬浮面板外壳：与「更多」按钮、长按条目弹出的菜单是同一种浮层（DropdownMenuPopup + 圆角容器），
- * 面板锚定在触发它的按钮或条目上，不再从屏幕底部滑出。
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
  * 内容较多时由调用方决定滚动方式：纯列表用 LazyColumn，普通内容用 [ExpressiveMenuPanelScrollColumn]。
  */
 @Composable
@@ -238,14 +251,14 @@ fun ExpressiveMenuPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ExpressiveMenuPopup(
+    ExpressiveMenuSheet(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-    ) {
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1), content = content)
-    }
+        content = content,
+    )
 }
+
 
 /** 面板内可滚动内容区：高度受限，内容超出时在面板内部滚动。 */
 @Composable
@@ -253,14 +266,11 @@ fun ExpressiveMenuPanelScrollColumn(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(max = expressiveMenuPanelMaxHeight())
-            .verticalScroll(rememberScrollState()),
-        content = content,
-    )
+    // 限高与滚动统一由外层 ExpressiveSheetStack 承担，这里只负责纵向排列，
+    // 避免滚动容器套滚动容器造成的限高叠加与手势归属不清。
+    Column(modifier = modifier.fillMaxWidth(), content = content)
 }
+
 
 /** 面板标题行：面板顶部的小标题与关闭入口。 */
 @Composable
@@ -269,35 +279,22 @@ fun ExpressiveMenuPanelHeader(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        IconButton(onClick = onClose) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+    // 面板标题统一走 ExpressiveSheetHeader，与筛选面板、确认面板保持同一层级与留白。
+    ExpressiveSheetHeader(
+        title = title,
+        modifier = modifier,
+        onClose = onClose,
+        startPadding = 4.dp,
+        topPadding = 0.dp,
+        bottomPadding = 8.dp,
+    )
 }
 
+
 /**
- * 居中悬浮面板：触发控件位于屏幕边缘（如顶部工具栏）时使用。
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
  * 仍然是浮层——独立窗口、圆角阴影、点击外部关闭，既不从底部滑出，也不是 AlertDialog。
  */
-@Suppress("UNUSED_PARAMETER")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveFloatingPanel(
     visible: Boolean,
@@ -305,14 +302,14 @@ fun ExpressiveFloatingPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!visible) return
-    ExpressiveModalBottomSheet(
+    ExpressiveMenuSheet(
+        expanded = visible,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-    ) {
-        ExpressiveSheetStack(content = content)
-    }
+        content = content,
+    )
 }
+
 
 private val ExpressiveFloatingPanelCorner = 28.dp
 
@@ -322,8 +319,7 @@ private const val MenuPanelHeightFraction = 0.68f
 private const val MenuPanelMinHeightDp = 260f
 
 /**
- * 居中悬浮输入面板：标题 + 可滚动正文 + 底部右对齐操作。
- * 与「更多」「长按条目」同属浮层形态：独立窗口、圆角阴影、点击外部或取消收起，
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
  * 不再使用系统对话框的居中模态框。键盘弹出时贴顶展开，保证输入框不被遮挡。
  */
 @Suppress("UNUSED_PARAMETER")
@@ -368,9 +364,8 @@ internal fun expressiveTopPopoverMaxHeight(): Dp {
 
 /**
  * 顶栏下沿菜单：弹出的菜单顶端贴在顶部工具栏下面，整条向下展开。
- * 用于顶栏按钮触发的「更多」等菜单——锚定顶栏按钮会被屏幕边界夹住并盖住工具栏。
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveTopMenu(
     expanded: Boolean,
@@ -378,20 +373,19 @@ fun ExpressiveTopMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!expanded) return
-    ExpressiveModalBottomSheet(
+    ExpressiveMenuSheet(
+        expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-    ) {
-        ExpressiveSheetStack(content = content)
-    }
+        content = content,
+    )
 }
+
 
 /**
  * 顶栏下沿面板：自带圆角容器的浮层，顶端同样贴在顶部工具栏下面。
  * 用于资料较多的面板（如编辑器排版），与 [ExpressiveTopMenu] 只差一层容器。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveTopPanel(
     visible: Boolean,
@@ -399,14 +393,14 @@ fun ExpressiveTopPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!visible) return
-    ExpressiveModalBottomSheet(
+    ExpressiveMenuSheet(
+        expanded = visible,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-    ) {
-        ExpressiveSheetStack(content = content)
-    }
+        content = content,
+    )
 }
+
 
 /**
  * 顶栏筛选按钮：点击后在顶部工具栏下方展开分类/筛选弹窗。

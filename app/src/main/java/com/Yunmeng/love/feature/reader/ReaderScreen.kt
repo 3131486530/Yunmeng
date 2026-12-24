@@ -88,7 +88,7 @@ import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
-import com.Yunmeng.love.ui.ExpressiveMenuPanel
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
 import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveStepperRow
@@ -581,8 +581,7 @@ fun ReadingScreen(
 }
 
 /**
- * 目录悬浮面板：与「更多」按钮、长按条目弹出的是同一浮层形态，
- * 面板锚定在顶栏目录按钮上展开，章节列表在面板内部滚动。
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
  */
 @Composable
 private fun ReaderTocPanel(
@@ -608,7 +607,7 @@ private fun ReaderTocPanel(
     }
 }
 
-/** 翻译悬浮面板：译文与请求排队状态在锚定顶栏按钮的浮层内展示。 */
+/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
 @Composable
 private fun ReaderTranslatePanel(
     targetTitle: String,
@@ -689,7 +688,7 @@ private fun TocRow(
     )
 }
 
-/** 阅读设置悬浮面板：字号、行距与字体族，全部在锚定顶栏按钮的浮层内完成。 */
+/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
 @Composable
 private fun ReaderSettingsPanel(
     style: ReaderStyle,
@@ -790,8 +789,8 @@ private fun ReaderTopBar(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                // 与「更多」「长按条目」一致：面板锚定在按钮上悬浮展开，不再从底部滑出。
-                ExpressiveMenuPanel(
+                // 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
+                ExpressiveMenuSheet(
                     expanded = translateExpanded,
                     onDismissRequest = onTranslateDismiss,
                     content = translatePanel,
@@ -805,7 +804,7 @@ private fun ReaderTopBar(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                ExpressiveMenuPanel(
+                ExpressiveMenuSheet(
                     expanded = tocExpanded,
                     onDismissRequest = onTocDismiss,
                     content = tocPanel,
@@ -819,7 +818,7 @@ private fun ReaderTopBar(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                ExpressiveMenuPanel(
+                ExpressiveMenuSheet(
                     expanded = settingsExpanded,
                     onDismissRequest = onSettingsDismiss,
                     content = settingsPanel,

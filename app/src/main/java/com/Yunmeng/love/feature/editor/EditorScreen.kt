@@ -121,15 +121,14 @@ import com.Yunmeng.love.core.editor.ParagraphRange
 import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
-import com.Yunmeng.love.ui.ExpressiveTopPanel
 import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
 import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import com.Yunmeng.love.ui.ExpressiveTopMenu
 import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
@@ -430,11 +429,10 @@ fun EditorScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                        // 排版内容很长，锚定顶栏按钮会被屏幕顶部夹住、盖住工具栏，
-                        // 因此改用居中悬浮面板：仍是浮层（圆角阴影、点外部关闭），不是对话框。
+                        // 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
                         if (showStyle) {
-                            ExpressiveTopPanel(
-                                visible = showStyle,
+                            ExpressiveMenuSheet(
+                                expanded = showStyle,
                                 onDismissRequest = { showStyle = false },
                             ) {
                                     EditorStylePanel(
@@ -487,7 +485,7 @@ fun EditorScreen(
                         // Expressive 菜单：重命名 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
                         // 功能开关与同组项目放在同一块内，不再单独成块。
                         val menuGroupCount = 4
-                        ExpressiveTopMenu(
+                        ExpressiveMenuSheet(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
                         ) {

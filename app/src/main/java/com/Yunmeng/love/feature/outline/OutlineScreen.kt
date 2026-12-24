@@ -58,15 +58,14 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
-import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -348,7 +347,7 @@ private fun OutlineNodeCard(
                     )
                 }
                 // Expressive 菜单：结构操作与删除分成两组，删除项独立成块。
-                ExpressiveTopMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                ExpressiveMenuSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                         ExpressiveMenuItem(
                             onClick = { menuOpen = false; onAddChild() },
@@ -465,7 +464,7 @@ private fun OutlineEditDialog(
                     }
                     // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
                     val chapterItemCount = chapters.size + 1
-                    ExpressiveMenuPopup(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
+                    ExpressiveMenuSheet(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
                         ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
                             ExpressiveMenuSelectableItem(
                                 selected = chapterId == null,

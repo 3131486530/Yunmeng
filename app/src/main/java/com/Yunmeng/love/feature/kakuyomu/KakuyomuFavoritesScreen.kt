@@ -78,6 +78,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveFilterSheet
 import com.Yunmeng.love.ui.ExpressiveSheetActionRow
 import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
@@ -87,15 +88,12 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
-import com.Yunmeng.love.ui.ExpressiveMenuPanel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
-import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -316,9 +314,8 @@ fun KakuyomuFavoritesScreen(
                                         ) {
                                             FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
                                         }
-                                        // 长按作品弹出的操作面板与书架「更多」菜单同属一个浮层形态，
-                                        // 锚定在被长按的那一行悬浮展开，不再从底部滑出。
-                                        ExpressiveMenuPanel(
+                                        // 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
+                                        ExpressiveMenuSheet(
                                             expanded = actionTarget?.workId == entry.favorite.workId,
                                             onDismissRequest = { actionTarget = null },
                                         ) {
