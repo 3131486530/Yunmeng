@@ -1,6 +1,5 @@
 package com.Yunmeng.love
 
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -24,11 +23,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // 状态栏区域完全透明，不再叠加系统半透明遮罩：
         // 顶栏会把背景延伸进状态栏，遮罩会让状态栏比顶栏更暗，看起来有一道色差。
-        // 图标明暗随后由主题设置在 Compose 内按实际深浅重新同步。
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
-                Color.TRANSPARENT,
-                Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
             ),
         )
         super.onCreate(savedInstanceState)
@@ -41,20 +39,16 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Light -> false
                 ThemeMode.Dark -> true
             }
-            // 强制浅色或深色时系统状态栏图标要跟着换，
-            // 否则深色主题下会留下深色图标、浅色主题下留下浅色图标。
+            // 强制浅色或深色时系统栏图标明暗要跟着应用主题走，不能只认系统设置
             LaunchedEffect(darkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(
-                        Color.TRANSPARENT,
-                        Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
                     ) { darkTheme },
                 )
             }
-            YunmengTheme(
-                darkTheme = darkTheme,
-                dynamicColor = appearance.dynamicColor,
-            ) {
+            YunmengTheme(darkTheme = darkTheme, dynamicColor = appearance.dynamicColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,

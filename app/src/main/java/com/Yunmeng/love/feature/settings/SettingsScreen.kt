@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,9 +54,14 @@ import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
+import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
+import com.Yunmeng.love.ui.ExpressiveSwitchRow
+import com.Yunmeng.love.ui.theme.supportsDynamicColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,6 +89,15 @@ fun SettingsScreen(
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
 
     val application = context.applicationContext as YunmengApplication
+    val appearanceViewModel: AppearanceViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                AppearanceViewModel(preferences = application.container.themePreferences)
+            }
+        },
+    )
+    val appearance by appearanceViewModel.settings.collectAsStateWithLifecycle()
+    var showThemeSheet by remember { mutableStateOf(false) }
     val syncViewModel: SyncSettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -118,29 +132,6 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         crashRecords = CrashArchive.records(context)
-    }
-
-    ExpressiveMenuSheet(
-        expanded = showThemeSheet,
-        onDismissRequest = { showThemeSheet = false },
-        title = stringResource(R.string.settings_theme),
-    ) {
-        ThemeMode.entries.forEach { mode ->
-            ExpressiveSheetChoiceRow(
-                label = stringResource(
-                    when (mode) {
-                        ThemeMode.System -> R.string.settings_theme_system
-                        ThemeMode.Light -> R.string.settings_theme_light
-                        ThemeMode.Dark -> R.string.settings_theme_dark
-                    },
-                ),
-                selected = appearance.mode == mode,
-                onClick = {
-                    appearanceViewModel.setMode(mode)
-                    showThemeSheet = false
-                },
-            )
-        }
     }
 
     if (showCrashDialog) {
@@ -263,16 +254,12 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { showThemeSheet = true }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -300,9 +287,7 @@ fun SettingsScreen(
                                 )
                             }
                             if (supportsDynamicColor) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                ) {
+                                Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
                                     ExpressiveSwitchRow(
                                         label = stringResource(R.string.settings_dynamic_color),
                                         checked = appearance.dynamicColor,
@@ -312,11 +297,7 @@ fun SettingsScreen(
                                         text = stringResource(R.string.settings_dynamic_color_hint),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(
-                                            start = 4.dp,
-                                            end = 4.dp,
-                                            bottom = 8.dp,
-                                        ),
+                                        modifier = Modifier.padding(start = 4.dp, end = 4.dp),
                                     )
                                 }
                             } else {
@@ -324,11 +305,7 @@ fun SettingsScreen(
                                     text = stringResource(R.string.settings_dynamic_color_unsupported),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(
-                                        start = 16.dp,
-                                        end = 16.dp,
-                                        bottom = 8.dp,
-                                    ),
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                                 )
                             }
                         }
@@ -715,6 +692,28 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+            ExpressiveMenuSheet(
+                expanded = showThemeSheet,
+                onDismissRequest = { showThemeSheet = false },
+                title = stringResource(R.string.settings_theme),
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    ExpressiveSheetChoiceRow(
+                        label = stringResource(
+                            when (mode) {
+                                ThemeMode.System -> R.string.settings_theme_system
+                                ThemeMode.Light -> R.string.settings_theme_light
+                                ThemeMode.Dark -> R.string.settings_theme_dark
+                            },
+                        ),
+                        selected = appearance.mode == mode,
+                        onClick = {
+                            appearanceViewModel.setMode(mode)
+                            showThemeSheet = false
+                        },
+                    )
                 }
             }
         }

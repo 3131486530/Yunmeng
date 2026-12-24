@@ -44,7 +44,7 @@ private val DarkColors = darkColorScheme(
     onSurfaceVariant = OnSurfaceVariantDark,
 )
 
-/** 动态取色需要 Android 12（API 31）及以上。 */
+/** Android 12 及以上才支持从系统壁纸取色。 */
 val supportsDynamicColor: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 

@@ -103,7 +103,7 @@
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_dynamic_color">动态取色</string>
-    <string name="settings_dynamic_color_hint">读取系统壁纸配色生成整套主题色，关闭时使用应用自带的暖色配色。</string>
+    <string name="settings_dynamic_color_hint">读取系统壁纸配色生成整套主题色，关闭时使用应用自带的配色。</string>
     <string name="settings_dynamic_color_unsupported">动态取色需要 Android 12 及以上系统，当前设备暂不支持。</string>
     <string name="settings_section_diagnostics">诊断</string>
     <string name="settings_crash_log">崩溃记录</string>

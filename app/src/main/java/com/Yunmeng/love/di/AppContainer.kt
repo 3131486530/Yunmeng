@@ -14,8 +14,8 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.sync.SyncEngine
 import com.Yunmeng.love.core.sync.SyncPreferences
-import com.Yunmeng.love.core.sync.WebDavClient
 import com.Yunmeng.love.core.theme.ThemePreferences
+import com.Yunmeng.love.core.sync.WebDavClient
 import com.Yunmeng.love.core.translate.TranslateClient
 import com.Yunmeng.love.core.translate.TranslatePreferences
 
@@ -73,6 +73,8 @@ class AppContainer(context: Context) {
 
     /** 翻译配置：OpenAI 兼容接口地址、模型名与 API Key，仅存本地。 */
     val translatePreferences: TranslatePreferences by lazy { TranslatePreferences(appContext) }
+
+    val themePreferences: ThemePreferences by lazy { ThemePreferences(appContext) }
 
     /** 翻译客户端，正文翻译全部走用户自备的大模型接口。 */
     val translateClient: TranslateClient by lazy { TranslateClient() }

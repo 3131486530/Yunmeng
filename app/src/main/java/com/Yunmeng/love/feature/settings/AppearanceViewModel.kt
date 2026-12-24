@@ -10,10 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** 外观设置：主题模式与动态取色，写入后由 MainActivity 立即套用。 */
-class AppearanceViewModel(
-    private val preferences: ThemePreferences,
-) : ViewModel() {
+class AppearanceViewModel(private val preferences: ThemePreferences) : ViewModel() {
 
     val settings: StateFlow<AppearanceSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
