@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 /** 连线时的一次性反馈，文案由界面层映射成字符串资源。 */
@@ -147,12 +148,24 @@ class GraphViewModel(
         dragOverrides.update { it + (id to topLeftWorld) }
     }
 
-    /** 抬指：把最终坐标写回数据库。 */
+    /**
+     * 抬指：把最终坐标写回数据库。
+     *
+     * 内存覆盖层必须留到 Room 真正回流为止 —— 先摘覆盖再等落库，
+     * 中间会出现「覆盖已撤、数据库还是旧坐标」的一帧，
+     * 卡片就先跳回起点再跳到落点，看起来就是闪烁残影。
+     */
     fun commitDrag(id: Long) {
         val target = dragOverrides.value[id] ?: return
-        dragOverrides.update { it - id }
         viewModelScope.launch {
             graphDao.updateNodePosition(id, target.x, target.y, System.currentTimeMillis())
+            withTimeoutOrNull(DRAG_SETTLE_TIMEOUT_MS) {
+                persistedNodes.first { list ->
+                    list.none { it.id == id } ||
+                        list.any { it.id == id && it.x == target.x && it.y == target.y }
+                }
+            }
+            dragOverrides.update { map -> if (map[id] == target) map - id else map }
         }
     }
 
@@ -275,13 +288,19 @@ class GraphViewModel(
             if (leftovers.isNotEmpty()) layers += leftovers
 
             val now = System.currentTimeMillis()
-            layers.forEachIndexed { level, ids ->
+            val nodeById = nodeList.associateBy { it.id }
+            // 每一层按该层最高的卡片让位，卡片高度随内容变化也不会压到下一层
+            var levelTop = 0f
+            layers.forEach { ids ->
                 val startX = -(ids.size - 1) * (GraphMetrics.NODE_WIDTH + 72f) / 2f
+                var levelHeight = GraphMetrics.NODE_HEIGHT
                 ids.forEachIndexed { index, id ->
                     val x = startX + index * (GraphMetrics.NODE_WIDTH + 72f)
-                    val y = level * (GraphMetrics.NODE_HEIGHT + 64f)
-                    graphDao.updateNodePosition(id, x, y, now)
+                    graphDao.updateNodePosition(id, x, levelTop, now)
+                    val height = nodeById[id]?.let(::estimateGraphNodeHeight) ?: GraphMetrics.NODE_HEIGHT
+                    if (height > levelHeight) levelHeight = height
                 }
+                levelTop += levelHeight + 64f
             }
         }
     }
@@ -289,5 +308,8 @@ class GraphViewModel(
     companion object {
         /** 与界面配色表长度一致，保证色条循环使用。 */
         const val NODE_COLOR_COUNT = 6
+
+        /** 抬指后等待数据库回流的兜底时长，超时也撤掉覆盖层，避免覆盖永久残留。 */
+        private const val DRAG_SETTLE_TIMEOUT_MS = 1500L
     }
 }

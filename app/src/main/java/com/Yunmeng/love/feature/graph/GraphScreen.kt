@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
@@ -154,7 +155,13 @@ fun GraphScreen(
     val linkSourceId by viewModel.linkSourceId.collectAsStateWithLifecycle()
     val editingId by viewModel.editingNodeId.collectAsStateWithLifecycle()
 
-    val hitIndex = remember(nodes) { GraphHitIndex(nodes) }
+    // 卡片高度按内容量出来：只随标题/正文变化重算，拖动时坐标变化不触发重新测量
+    val textMeasurer = rememberTextMeasurer()
+    val untitledLabel = stringResource(R.string.graph_untitled)
+    val nodeHeights = remember(nodes.map { Triple(it.id, it.title, it.body) }, untitledLabel) {
+        nodes.associate { node -> node.id to measureGraphNodeHeight(node, untitledLabel, textMeasurer) }
+    }
+    val hitIndex = remember(nodes, nodeHeights) { GraphHitIndex(nodes, nodeHeights) }
     val cameraState = rememberUpdatedState(camera)
     val hitIndexState = rememberUpdatedState(hitIndex)
 
@@ -274,8 +281,6 @@ fun GraphScreen(
             val titleColor = MaterialTheme.colorScheme.onSurface
             val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
             val shadowColor = Color.Black.copy(alpha = 0.10f)
-            val textMeasurer = rememberTextMeasurer()
-            val untitledLabel = stringResource(R.string.graph_untitled)
             val titleStyle = TextStyle(fontWeight = FontWeight.Medium)
 
             Canvas(
@@ -302,8 +307,8 @@ fun GraphScreen(
                     val from = nodeById[edge.fromNodeId] ?: return@forEach
                     val to = nodeById[edge.toNodeId] ?: return@forEach
                     drawGraphEdge(
-                        from = from.boundsWorld(),
-                        to = to.boundsWorld(),
+                        from = from.boundsWorld(nodeHeights[from.id] ?: GraphMetrics.NODE_HEIGHT),
+                        to = to.boundsWorld(nodeHeights[to.id] ?: GraphMetrics.NODE_HEIGHT),
                         camera = camera,
                         color = edgeColor,
                     )
@@ -311,6 +316,7 @@ fun GraphScreen(
                 nodes.forEach { node ->
                     drawGraphNode(
                         node = node,
+                        heightWorld = nodeHeights[node.id] ?: GraphMetrics.NODE_HEIGHT,
                         camera = camera,
                         selected = node.id == selectedId,
                         linking = node.id == linkSourceId,
@@ -540,6 +546,7 @@ private fun DrawScope.drawGraphEdge(from: Rect, to: Rect, camera: GraphCamera, c
  */
 private fun DrawScope.drawGraphNode(
     node: GraphNodeEntity,
+    heightWorld: Float,
     camera: GraphCamera,
     selected: Boolean,
     linking: Boolean,
@@ -555,7 +562,7 @@ private fun DrawScope.drawGraphNode(
 ) {
     val scale = camera.scale
     val topLeft = camera.toScreen(Offset(node.x, node.y))
-    val nodeSize = Size(GraphMetrics.NODE_WIDTH * scale, GraphMetrics.NODE_HEIGHT * scale)
+    val nodeSize = Size(GraphMetrics.NODE_WIDTH * scale, heightWorld * scale)
     if (topLeft.x > size.width || topLeft.y > size.height ||
         topLeft.x + nodeSize.width < 0f || topLeft.y + nodeSize.height < 0f
     ) {
@@ -570,7 +577,7 @@ private fun DrawScope.drawGraphNode(
         cornerRadius = corner,
     )
     drawRoundRect(color = surface, topLeft = topLeft, size = nodeSize, cornerRadius = corner)
-    val barWidth = min(nodeSize.width, max(2f, 6f * scale))
+    val barWidth = min(nodeSize.width, max(2f, GraphMetrics.NODE_BAR_WIDTH * scale))
     drawRoundRect(
         color = accent,
         topLeft = topLeft,
@@ -596,37 +603,55 @@ private fun DrawScope.drawGraphNode(
     }
     if (scale < GraphMetrics.LOD_TITLE_SCALE) return
 
-    val padding = 12f * scale
+    val padding = GraphMetrics.NODE_PADDING * scale
     val contentLeft = topLeft.x + barWidth + padding
-    val contentWidth = (nodeSize.width - barWidth - padding * 2f).toInt().coerceAtLeast(16)
+    val contentRight = topLeft.x + nodeSize.width - padding
+    val contentWidth = (contentRight - contentLeft).toInt().coerceAtLeast(16)
+    val contentTop = topLeft.y + padding
+    val contentBottom = topLeft.y + nodeSize.height - padding
     val titleText = node.title.ifBlank { untitledLabel }
     val titleLayout = textMeasurer.measure(
         text = titleText,
         style = titleStyle.copy(
-            fontSize = max(6f, 13f * scale).sp,
+            fontSize = max(6f, GraphMetrics.NODE_TITLE_FONT * scale).sp,
             color = titleColor,
         ),
         overflow = TextOverflow.Ellipsis,
-        maxLines = 2,
+        maxLines = GraphMetrics.NODE_TITLE_MAX_LINES,
         constraints = Constraints(maxWidth = contentWidth),
     )
-    drawText(titleLayout, topLeft = Offset(contentLeft, topLeft.y + padding))
-    if (scale >= GraphMetrics.LOD_BODY_SCALE && node.body.isNotBlank()) {
-        val bodyLayout = textMeasurer.measure(
+    val bodyLayout = if (scale >= GraphMetrics.LOD_BODY_SCALE && node.body.isNotBlank()) {
+        textMeasurer.measure(
             text = node.body,
             style = titleStyle.copy(
                 fontWeight = FontWeight.Normal,
-                fontSize = max(5f, 11f * scale).sp,
+                fontSize = max(5f, GraphMetrics.NODE_BODY_FONT * scale).sp,
                 color = bodyColor,
             ),
             overflow = TextOverflow.Ellipsis,
-            maxLines = 2,
+            maxLines = GraphMetrics.NODE_BODY_MAX_LINES,
             constraints = Constraints(maxWidth = contentWidth),
         )
-        drawText(
-            bodyLayout,
-            topLeft = Offset(contentLeft, topLeft.y + padding + titleLayout.size.height + 4f * scale),
-        )
+    } else {
+        null
+    }
+    // 卡片高度按同一套字号量出来，这里再裁一刀，缩放中字号被下限抬大时也不会画到卡片外
+    clipRect(
+        left = contentLeft,
+        top = contentTop,
+        right = contentRight,
+        bottom = contentBottom,
+    ) {
+        drawText(titleLayout, topLeft = Offset(contentLeft, contentTop))
+        if (bodyLayout != null) {
+            drawText(
+                bodyLayout,
+                topLeft = Offset(
+                    contentLeft,
+                    contentTop + titleLayout.size.height + GraphMetrics.NODE_TEXT_GAP * scale,
+                ),
+            )
+        }
     }
 }
 
