@@ -528,6 +528,7 @@ fun ReadingScreen(
                             ReaderTocPanel(
                                 chapters = chapters,
                                 currentChapterId = currentChapter?.id,
+                                onClose = { showToc = false },
                                 onPick = { chapterId ->
                                     showToc = false
                                     pendingLastPage = false
