@@ -33,9 +33,6 @@ object EditorFontCatalog {
     /** 内置字体族，按中文写作习惯给中文名。 */
     val builtInOptions: List<EditorFontOption> = listOf(
         EditorFontOption(SYSTEM_FONT_ID, R.string.editor_style_font_system),
-        EditorFontOption(SANS_FONT_ID, R.string.editor_style_font_sans),
-        EditorFontOption(SERIF_FONT_ID, R.string.editor_style_font_serif),
-        EditorFontOption(MONO_FONT_ID, R.string.editor_style_font_mono),
     )
 
     fun fontDir(context: Context): File = File(context.filesDir, "fonts")
@@ -70,6 +67,13 @@ object EditorFontCatalog {
     }
 
     /** 把用户选中的字体文件复制进私有目录，返回落盘文件；失败返回 null。 */
+    /** 删除已导入的字体文件，只接受 `file:` 标识。 */
+    fun deleteFont(context: Context, id: String): Boolean {
+        if (!id.startsWith(IMPORT_PREFIX)) return false
+        val target = File(fontDir(context), id.removePrefix(IMPORT_PREFIX))
+        return target.isFile && target.delete()
+    }
+
     fun importFont(context: Context, uri: Uri): File? = runCatching {
         val dir = fontDir(context)
         if (!dir.isDirectory && !dir.mkdirs()) return null
