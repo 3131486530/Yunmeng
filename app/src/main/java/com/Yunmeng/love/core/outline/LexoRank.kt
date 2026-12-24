@@ -57,3 +57,4 @@ object LexoRank {
     private fun String.digitAt(index: Int, fallback: Int): Int =
         if (index < length) DIGITS.indexOf(this[index]).takeIf { it >= 0 } ?: fallback else fallback
 }
+

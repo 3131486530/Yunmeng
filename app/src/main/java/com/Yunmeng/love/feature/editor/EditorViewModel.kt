@@ -9,11 +9,11 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.editor.EditorSymbol
+import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
-import com.Yunmeng.love.core.editor.EditorSymbol
-import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
@@ -23,12 +23,12 @@ import com.Yunmeng.love.core.text.TextMetrics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

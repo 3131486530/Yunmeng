@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -28,10 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,11 +44,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.BuildConfig
-import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.R
+import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,7 +112,7 @@ fun SettingsScreen(
     }
 
     if (showCrashDialog) {
-        AlertDialog(
+        ExpressiveAlertDialog(
             onDismissRequest = {
                 showCrashDialog = false
                 confirmClear = false

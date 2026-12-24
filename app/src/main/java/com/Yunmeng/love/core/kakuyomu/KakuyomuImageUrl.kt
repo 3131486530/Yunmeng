@@ -18,3 +18,4 @@ internal fun kakuyomuAbsoluteImageUrl(raw: String?): String {
         else -> "https://kakuyomu.jp/" + value
     }
 }
+

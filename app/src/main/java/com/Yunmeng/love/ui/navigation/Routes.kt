@@ -2,8 +2,8 @@ package com.Yunmeng.love.ui.navigation
 
 import android.net.Uri
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.Yunmeng.love.R
 

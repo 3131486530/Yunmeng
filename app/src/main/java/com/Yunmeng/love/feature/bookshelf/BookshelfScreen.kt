@@ -1,22 +1,12 @@
 package com.Yunmeng.love.feature.bookshelf
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.compose.material.icons.filled.HideImage
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.layout.ContentScale
-import android.widget.Toast
-import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import java.io.InputStream
-import com.Yunmeng.love.core.image.YunmengImageLoader
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
@@ -46,16 +37,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.HideImage
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,16 +56,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -91,12 +78,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.Yunmeng.love.R
-import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.image.YunmengImageLoader
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import java.io.InputStream
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -500,9 +496,9 @@ private fun BookCoverItem(
         // Expressive 菜单：封面与置顶同组，删除单独成组，组内按位置取圆角。
         val coverItemCount = if (novel.coverUrl != null) 2 else 1
         val primaryItemCount = coverItemCount + 1
-        DropdownMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
-                DropdownMenuItem(
+        ExpressiveMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
+                ExpressiveMenuItem(
                     onClick = {
                         menuExpanded = false
                         onPickCover()
@@ -518,7 +514,7 @@ private fun BookCoverItem(
                     leadingIcon = { Icon(imageVector = Icons.Filled.Image, contentDescription = null) },
                 )
                 if (novel.coverUrl != null) {
-                    DropdownMenuItem(
+                    ExpressiveMenuItem(
                         onClick = {
                             menuExpanded = false
                             onClearCover()
@@ -528,7 +524,7 @@ private fun BookCoverItem(
                         leadingIcon = { Icon(imageVector = Icons.Filled.HideImage, contentDescription = null) },
                     )
                 }
-                DropdownMenuItem(
+                ExpressiveMenuItem(
                     onClick = {
                         menuExpanded = false
                         onTogglePin()
@@ -544,8 +540,8 @@ private fun BookCoverItem(
                 )
             }
             ExpressiveMenuGroupGap()
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
-                DropdownMenuItem(
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
+                ExpressiveMenuItem(
                     onClick = {
                         menuExpanded = false
                         onDelete()
@@ -725,7 +721,7 @@ private fun CreateNovelDialog(
     var title by rememberSaveable { mutableStateOf("") }
     var author by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_new_novel_title)) },
         text = {

@@ -47,3 +47,4 @@ fun KakuyomuAuthor.merge(next: KakuyomuAuthor): KakuyomuAuthor {
         hasNextPage = next.hasNextPage,
     )
 }
+

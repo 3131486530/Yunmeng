@@ -92,3 +92,4 @@ class TextLineIndex(private val source: CharSequence) {
         else -> false
     }
 }
+

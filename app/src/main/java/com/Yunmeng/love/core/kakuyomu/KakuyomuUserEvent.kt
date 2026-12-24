@@ -110,3 +110,4 @@ data class KakuyomuUserEventDetail(
 
     val isEmpty: Boolean get() = title.isEmpty()
 }
+

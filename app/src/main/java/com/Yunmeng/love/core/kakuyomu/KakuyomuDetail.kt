@@ -57,3 +57,4 @@ fun formatKakuyomuDate(value: String?): String {
     if (head.length != 10 || head[4] != '-' || head[7] != '-') return ""
     return head.replace('-', '/')
 }
+

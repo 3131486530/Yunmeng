@@ -460,6 +460,7 @@
     <string name="editor_style_line_rule_color_muted">中性灰</string>
     <string name="editor_style_dialogue_highlight">对话高亮 %1$s</string>
     <string name="editor_more">更多</string>
+    <string name="editor_focus_mode">专注模式</string>
     <string name="editor_focus_mode_on">专注模式：已开启</string>
     <string name="editor_focus_mode_off">专注模式：已关闭</string>
     <string name="editor_line_select">选中当前行</string>

@@ -1,14 +1,15 @@
 package com.Yunmeng.love.core.image
+
 import android.content.Context
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.gif.AnimatedImageDecoder
 import coil3.network.CacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 object YunmengImageLoader {
     private const val MAX_PARALLEL_REQUESTS = 6

@@ -4182,3 +4182,4 @@ private fun kakuyomuTermTextOf(
     }
     return builder.toString()
 }
+

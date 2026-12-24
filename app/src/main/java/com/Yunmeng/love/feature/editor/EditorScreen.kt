@@ -1,53 +1,54 @@
 package com.Yunmeng.love.feature.editor
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -57,19 +58,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -90,13 +91,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
-import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
+import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
+import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.core.editor.EditorInputSettings
+import com.Yunmeng.love.core.editor.EditorInputTransformation
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
+import com.Yunmeng.love.core.editor.EditorSymbol
+import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.EditorTextAlign
 import com.Yunmeng.love.core.editor.EditorTextColor
 import com.Yunmeng.love.core.editor.FindMatches
@@ -107,31 +113,24 @@ import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
 import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.feature.naming.NameGenDialog
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItem
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
+import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import com.Yunmeng.love.core.editor.EditorInputSettings
-import com.Yunmeng.love.core.editor.EditorInputTransformation
-import com.Yunmeng.love.core.editor.EditorSymbol
-import com.Yunmeng.love.core.editor.EditorSymbols
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.text.font.FontFamily
-import com.Yunmeng.love.core.editor.EditorDialogueColor
-import com.Yunmeng.love.core.editor.EditorFontCatalog
-import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
-import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
+import kotlinx.coroutines.withTimeoutOrNull
+
+
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -423,13 +422,14 @@ fun EditorScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                        // Expressive 菜单：重命名、写作开关、行操作、创作辅助四组，组内按位置取圆角。
-                        DropdownMenuPopup(
+                        // Expressive 菜单：每个功能开关独立成块，重命名 / 各开关 / 行操作 / 创作辅助各自一组。
+                        val menuGroupCount = 7
+                        ExpressiveMenuPopup(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
                         ) {
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 4)) {
-                                DropdownMenuItem(
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, menuGroupCount)) {
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         showRename = true
@@ -446,89 +446,56 @@ fun EditorScreen(
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 4)) {
-                                SelectableDropdownMenuItem(
-                                    selected = editorStyle.focusModeEnabled,
-                                    onClick = {
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, menuGroupCount)) {
+                                ExpressiveMenuSwitchItem(
+                                    checked = editorStyle.focusModeEnabled,
+                                    onCheckedChange = { enabled ->
                                         showMoreMenu = false
-                                        scope.launch { editorPreferences.setFocusMode(!editorStyle.focusModeEnabled) }
+                                        scope.launch { editorPreferences.setFocusMode(enabled) }
                                     },
-                                    text = {
-                                        Text(
-                                            text = if (editorStyle.focusModeEnabled) {
-                                                stringResource(R.string.editor_focus_mode_on)
-                                            } else {
-                                                stringResource(R.string.editor_focus_mode_off)
-                                            },
-                                        )
-                                    },
-                                    shapes = MenuDefaults.itemShape(0, 4),
-                                    selectedLeadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                )
-                                SelectableDropdownMenuItem(
-                                    selected = inputSettings.symbolBarVisible,
-                                    onClick = {
-                                        showMoreMenu = false
-                                        scope.launch {
-                                            editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
-                                        }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_symbol_bar)) },
-                                    shapes = MenuDefaults.itemShape(1, 4),
-                                    selectedLeadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                )
-                                SelectableDropdownMenuItem(
-                                    selected = inputSettings.smartIndentEnabled,
-                                    onClick = {
-                                        showMoreMenu = false
-                                        scope.launch {
-                                            editorPreferences.setSmartIndent(!inputSettings.smartIndentEnabled)
-                                        }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
-                                    shapes = MenuDefaults.itemShape(2, 4),
-                                    selectedLeadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                )
-                                SelectableDropdownMenuItem(
-                                    selected = inputSettings.bracketEnterExitEnabled,
-                                    onClick = {
-                                        showMoreMenu = false
-                                        scope.launch {
-                                            editorPreferences.setBracketEnterExit(!inputSettings.bracketEnterExitEnabled)
-                                        }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_bracket_exit)) },
-                                    shapes = MenuDefaults.itemShape(3, 4),
-                                    selectedLeadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
+                                    text = { Text(stringResource(R.string.editor_focus_mode)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 4)) {
-                                DropdownMenuItem(
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, menuGroupCount)) {
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.symbolBarVisible,
+                                    onCheckedChange = { visible ->
+                                        showMoreMenu = false
+                                        scope.launch { editorPreferences.setSymbolBarVisible(visible) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_symbol_bar)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(3, menuGroupCount)) {
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.smartIndentEnabled,
+                                    onCheckedChange = { enabled ->
+                                        showMoreMenu = false
+                                        scope.launch { editorPreferences.setSmartIndent(enabled) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(4, menuGroupCount)) {
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.bracketEnterExitEnabled,
+                                    onCheckedChange = { enabled ->
+                                        showMoreMenu = false
+                                        scope.launch { editorPreferences.setBracketEnterExit(enabled) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_bracket_exit)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(5, menuGroupCount)) {
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         if (!viewModel.selectCurrentLine()) {
@@ -538,7 +505,7 @@ fun EditorScreen(
                                     text = { Text(stringResource(R.string.editor_line_select)) },
                                     shape = ExpressiveMenuItemShape(0, 4),
                                 )
-                                DropdownMenuItem(
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         if (!viewModel.deleteCurrentLine()) {
@@ -548,7 +515,7 @@ fun EditorScreen(
                                     text = { Text(stringResource(R.string.editor_line_delete)) },
                                     shape = ExpressiveMenuItemShape(1, 4),
                                 )
-                                DropdownMenuItem(
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         if (!viewModel.moveCurrentLine(up = true)) {
@@ -558,7 +525,7 @@ fun EditorScreen(
                                     text = { Text(stringResource(R.string.editor_line_move_up)) },
                                     shape = ExpressiveMenuItemShape(2, 4),
                                 )
-                                DropdownMenuItem(
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         if (!viewModel.moveCurrentLine(up = false)) {
@@ -570,8 +537,8 @@ fun EditorScreen(
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(3, 4)) {
-                                DropdownMenuItem(
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(6, menuGroupCount)) {
+                                ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
                                         showNameGen = true
@@ -992,7 +959,7 @@ private fun RenameChapterDialog(
     onConfirm: (String) -> Unit,
 ) {
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_rename_title)) },
         text = {
@@ -1054,7 +1021,7 @@ private fun EditorStyleDialog(
     onDismiss: () -> Unit,
 ) {
     var customMarks by remember { mutableStateOf("") }
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.editor_style_title)) },
         text = {

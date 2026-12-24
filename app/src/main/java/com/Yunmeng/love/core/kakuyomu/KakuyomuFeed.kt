@@ -70,3 +70,4 @@ data class KakuyomuFeedPage(
 
 /** 作品里的题材取值转中文；认不出来返回空串，界面上就不显示这一项。 */
 fun kakuyomuGenreLabelOf(value: String): String = kakuyomuGenreTextOf(value)
+

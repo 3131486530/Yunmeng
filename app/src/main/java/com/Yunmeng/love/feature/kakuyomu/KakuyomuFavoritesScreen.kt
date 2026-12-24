@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Star
@@ -30,19 +29,13 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,12 +70,21 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
+import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+
+
 
 /** 左滑取消收藏的触发距离。 */
 private val DismissThreshold = 96.dp
@@ -189,10 +190,10 @@ fun KakuyomuFavoritesScreen(
                             }
                             // Expressive 菜单：排序、只看更新、清除各自成组。
                             val sortItemCount = KakuyomuFavoritesSort.entries.size
-                            DropdownMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
+                            ExpressiveMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
                                     KakuyomuFavoritesSort.entries.forEachIndexed { index, sort ->
-                                        SelectableDropdownMenuItem(
+                                        ExpressiveMenuSelectableItem(
                                             selected = state.sort == sort,
                                             onClick = {
                                                 menuExpanded = false
@@ -200,30 +201,24 @@ fun KakuyomuFavoritesScreen(
                                             },
                                             text = { Text(sortLabels.getValue(sort)) },
                                             shapes = MenuDefaults.itemShape(index, sortItemCount),
-                                            selectedLeadingIcon = {
-                                                Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                            },
                                         )
                                     }
                                 }
                                 ExpressiveMenuGroupGap()
-                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
-                                    SelectableDropdownMenuItem(
-                                        selected = state.onlyUpdated,
-                                        onClick = {
+                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
+                                    ExpressiveMenuSwitchItem(
+                                        checked = state.onlyUpdated,
+                                        onCheckedChange = {
                                             menuExpanded = false
                                             viewModel.toggleOnlyUpdated()
                                         },
                                         text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
-                                        shapes = MenuDefaults.itemShape(0, 1),
-                                        selectedLeadingIcon = {
-                                            Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                        },
+                                        shape = ExpressiveMenuItemShape(0, 1),
                                     )
                                 }
                                 ExpressiveMenuGroupGap()
-                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
-                                    DropdownMenuItem(
+                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
+                                    ExpressiveMenuItem(
                                         onClick = {
                                             menuExpanded = false
                                             showClearConfirm = true
@@ -332,7 +327,7 @@ fun KakuyomuFavoritesScreen(
     }
 
     actionTarget?.let { favorite ->
-        ModalBottomSheet(onDismissRequest = { actionTarget = null }) {
+        ExpressiveModalBottomSheet(onDismissRequest = { actionTarget = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
                 Text(
                     text = displayTitleOf(favorite),
@@ -363,7 +358,7 @@ fun KakuyomuFavoritesScreen(
     }
 
     if (showClearConfirm) {
-        AlertDialog(
+        ExpressiveAlertDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text(stringResource(R.string.kakuyomu_favorites_clear)) },
             text = {

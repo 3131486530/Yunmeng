@@ -17,15 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -34,14 +29,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,8 +50,13 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 
 /**
  * 大纲编辑器：作品下的一棵树，支持新建、编辑、删除、同级排序与层级升降。
@@ -225,7 +222,7 @@ fun OutlineScreen(
 
     val deleteTarget = pendingDelete
     if (deleteTarget != null) {
-        AlertDialog(
+        ExpressiveAlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(text = stringResource(R.string.outline_delete_node)) },
             text = {
@@ -339,42 +336,42 @@ private fun OutlineNodeCard(
                     )
                 }
                 // Expressive 菜单：结构操作与删除分成两组，删除项独立成块。
-                DropdownMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
-                        DropdownMenuItem(
+                ExpressiveMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onAddChild() },
                             text = { Text(text = stringResource(R.string.outline_action_add_child)) },
                             shape = ExpressiveMenuItemShape(0, 6),
                         )
-                        DropdownMenuItem(
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onEdit() },
                             text = { Text(text = stringResource(R.string.outline_action_edit)) },
                             shape = ExpressiveMenuItemShape(1, 6),
                         )
-                        DropdownMenuItem(
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onMoveUp() },
                             text = { Text(text = stringResource(R.string.outline_action_move_up)) },
                             shape = ExpressiveMenuItemShape(2, 6),
                         )
-                        DropdownMenuItem(
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onMoveDown() },
                             text = { Text(text = stringResource(R.string.outline_action_move_down)) },
                             shape = ExpressiveMenuItemShape(3, 6),
                         )
-                        DropdownMenuItem(
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onIndent() },
                             text = { Text(text = stringResource(R.string.outline_action_indent)) },
                             shape = ExpressiveMenuItemShape(4, 6),
                         )
-                        DropdownMenuItem(
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onOutdent() },
                             text = { Text(text = stringResource(R.string.outline_action_outdent)) },
                             shape = ExpressiveMenuItemShape(5, 6),
                         )
                     }
                     ExpressiveMenuGroupGap()
-                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
-                        DropdownMenuItem(
+                    ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
+                        ExpressiveMenuItem(
                             onClick = { menuOpen = false; onDelete() },
                             text = {
                                 Text(
@@ -412,7 +409,7 @@ private fun OutlineEditDialog(
         ?.takeIf { it.isNotBlank() }
         ?: untitledLabel
 
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -456,9 +453,9 @@ private fun OutlineEditDialog(
                     }
                     // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
                     val chapterItemCount = chapters.size + 1
-                    DropdownMenuPopup(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
-                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                            SelectableDropdownMenuItem(
+                    ExpressiveMenuPopup(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
+                        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                            ExpressiveMenuSelectableItem(
                                 selected = chapterId == null,
                                 onClick = {
                                     chapterMenuOpen = false
@@ -466,12 +463,9 @@ private fun OutlineEditDialog(
                                 },
                                 text = { Text(text = stringResource(R.string.outline_chapter_none)) },
                                 shapes = MenuDefaults.itemShape(0, chapterItemCount),
-                                selectedLeadingIcon = {
-                                    Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                },
                             )
                             chapters.forEachIndexed { index, chapter ->
-                                SelectableDropdownMenuItem(
+                                ExpressiveMenuSelectableItem(
                                     selected = chapterId == chapter.id,
                                     onClick = {
                                         chapterMenuOpen = false
@@ -485,9 +479,6 @@ private fun OutlineEditDialog(
                                         )
                                     },
                                     shapes = MenuDefaults.itemShape(index + 1, chapterItemCount),
-                                    selectedLeadingIcon = {
-                                        Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                    },
                                 )
                             }
                         }

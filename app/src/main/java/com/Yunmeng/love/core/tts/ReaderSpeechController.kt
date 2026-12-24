@@ -1,7 +1,6 @@
 package com.Yunmeng.love.core.tts
 
 import android.content.Context
-import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale

@@ -1,5 +1,7 @@
 package com.Yunmeng.love.core.kakuyomu
 
+import java.util.LinkedHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -10,8 +12,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import java.util.LinkedHashMap
-import java.util.concurrent.TimeUnit
 
 /** 轻小说作品条目：榜单与搜索结果共用，[rank] 为 0 表示没有名次（搜索结果）。 */
 data class KakuyomuWork(

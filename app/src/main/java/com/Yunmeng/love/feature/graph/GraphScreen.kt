@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -33,12 +32,8 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -47,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -56,11 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -95,7 +87,12 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlin.math.max
 import kotlin.math.min
 
@@ -211,12 +208,12 @@ fun GraphScreen(
                             )
                         }
                         // Expressive 菜单：单项菜单取独立圆角面板。
-                        DropdownMenuPopup(
+                        ExpressiveMenuPopup(
                             expanded = arrangeMenuOpen,
                             onDismissRequest = { arrangeMenuOpen = false },
                         ) {
-                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                                DropdownMenuItem(
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                                ExpressiveMenuItem(
                                     onClick = {
                                         arrangeMenuOpen = false
                                         viewModel.resetCamera()
@@ -806,7 +803,7 @@ private fun NodeEditorDialog(
     val chapterLabel = chapters.firstOrNull { it.id == chapterId }?.title
         ?: stringResource(R.string.graph_chapter_none)
 
-    AlertDialog(
+    ExpressiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = stringResource(R.string.graph_edit_node)) },
         text = {
@@ -845,12 +842,12 @@ private fun NodeEditorDialog(
                     }
                     // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
                     val chapterItemCount = chapters.size + 1
-                    DropdownMenuPopup(
+                    ExpressiveMenuPopup(
                         expanded = chapterMenuOpen,
                         onDismissRequest = { chapterMenuOpen = false },
                     ) {
-                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                            SelectableDropdownMenuItem(
+                        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                            ExpressiveMenuSelectableItem(
                                 selected = chapterId == null,
                                 onClick = {
                                     chapterId = null
@@ -858,12 +855,9 @@ private fun NodeEditorDialog(
                                 },
                                 text = { Text(stringResource(R.string.graph_chapter_none)) },
                                 shapes = MenuDefaults.itemShape(0, chapterItemCount),
-                                selectedLeadingIcon = {
-                                    Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                },
                             )
                             chapters.forEachIndexed { index, chapter ->
-                                SelectableDropdownMenuItem(
+                                ExpressiveMenuSelectableItem(
                                     selected = chapterId == chapter.id,
                                     onClick = {
                                         chapterId = chapter.id
@@ -871,9 +865,6 @@ private fun NodeEditorDialog(
                                     },
                                     text = { Text(chapter.title) },
                                     shapes = MenuDefaults.itemShape(index + 1, chapterItemCount),
-                                    selectedLeadingIcon = {
-                                        Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                                    },
                                 )
                             }
                         }

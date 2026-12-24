@@ -68,3 +68,4 @@ object LineEditingEngine {
         return LineEditResult(moved, cursor)
     }
 }
+

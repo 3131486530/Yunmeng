@@ -37,3 +37,4 @@ object TextMetrics {
             (code in 0xAC00..0xD7AF)
     }
 }
+

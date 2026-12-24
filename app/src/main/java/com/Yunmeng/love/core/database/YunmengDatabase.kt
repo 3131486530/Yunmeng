@@ -9,18 +9,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
-import com.Yunmeng.love.core.database.dao.OutlineNodeDao
-import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.dao.NovelDao
+import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
+import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
-import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
-import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
+import com.Yunmeng.love.core.database.entity.WritingStatEntity
 
 @Database(
     entities = [

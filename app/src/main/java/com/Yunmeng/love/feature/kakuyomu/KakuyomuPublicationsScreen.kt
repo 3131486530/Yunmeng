@@ -28,20 +28,14 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -50,21 +44,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +74,9 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 import com.Yunmeng.love.core.kakuyomu.kakuyomuReleaseStateLabelOf
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -367,9 +360,9 @@ private fun FilterRow(
             }
             // Expressive 菜单：全部月份与各月份同组，当前月份带选中态。
             val monthItemCount = months.size + 1
-            DropdownMenuPopup(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
-                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                    SelectableDropdownMenuItem(
+            ExpressiveMenuPopup(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                    ExpressiveMenuSelectableItem(
                         selected = month.isEmpty(),
                         onClick = {
                             monthMenu = false
@@ -377,12 +370,9 @@ private fun FilterRow(
                         },
                         text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
                         shapes = MenuDefaults.itemShape(0, monthItemCount),
-                        selectedLeadingIcon = {
-                            Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                        },
                     )
                     months.forEachIndexed { index, key ->
-                        SelectableDropdownMenuItem(
+                        ExpressiveMenuSelectableItem(
                             selected = month == key,
                             onClick = {
                                 monthMenu = false
@@ -390,9 +380,6 @@ private fun FilterRow(
                             },
                             text = { Text(monthLabel(key)) },
                             shapes = MenuDefaults.itemShape(index + 1, monthItemCount),
-                            selectedLeadingIcon = {
-                                Icon(imageVector = Icons.Filled.Check, contentDescription = null)
-                            },
                         )
                     }
                 }

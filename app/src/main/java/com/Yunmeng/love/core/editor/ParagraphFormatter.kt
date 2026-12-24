@@ -206,3 +206,4 @@ object ParagraphFormatter {
     /** 判断整理结果是否与原文一致，供界面提示「无需整理」。 */
     fun isUnchanged(source: String, output: ParagraphFormatOutput): Boolean = source == output.text
 }
+

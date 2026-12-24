@@ -105,3 +105,4 @@ object FindReplaceEngine {
         return matches.lastOrNull { it.end < caret } ?: matches.last()
     }
 }
+
