@@ -42,12 +42,16 @@ class EditorInputTransformation(
      * 例如「（|）」变成「（」换行「空行」换行「）」，光标停在空行。
      */
     private fun TextFieldBuffer.exitBracketOnEnter(current: CharSequence, insertStart: Int, caret: Int): Boolean {
-        val openChar = current.getOrNull(insertStart - 1) ?: return false
-        val closeChar = current.getOrNull(caret) ?: return false
+        // 输入法已经写入换行，这里以缓冲区真实内容为准：光标前一字符是换行，
+        // 再前一个字符是成对符号的开符号，且光标处正是它的闭符号，才算「双符号之间回车」。
+        if (caret <= 1 || caret > length) return false
+        if (this[caret - 1] != NEWLINE_CHAR) return false
+        val openChar = this[caret - 2]
         val expected = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
-        if (expected != closeChar) return false
-        // 已经跳出过一次（闭合符号前就是换行）时不重复处理
-        if (current.getOrNull(insertStart - 2) == NEWLINE_CHAR) return false
+        if (caret >= length) return false
+        if (this[caret] != expected) return false
+        // 已经在空行里再次回车时不再重复处理，避免连续插入空行
+        if (caret >= 3 && this[caret - 3] == NEWLINE_CHAR) return false
         replace(caret, caret, NEWLINE)
         selection = TextRange(caret + 1)
         return true
