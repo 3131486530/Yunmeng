@@ -543,4 +543,36 @@
     <string name="outline_action_delete">删除节点</string>
     <string name="outline_delete_node">删除节点</string>
     <string name="outline_delete_message">将删除「%1$s」及其所有子节点，删除后无法恢复。</string>
+
+    <string name="graph_title">白板</string>
+    <string name="graph_entry">白板</string>
+    <string name="graph_node_summary">%1$d 个节点 · %2$d 条连线</string>
+    <string name="graph_untitled">未命名节点</string>
+    <string name="graph_empty_title">白板还是空的</string>
+    <string name="graph_empty_desc">点右下角加号放一个节点，双击空白也能在落点新建</string>
+    <string name="graph_new_node">新建节点</string>
+    <string name="graph_edit_node">编辑节点</string>
+    <string name="graph_field_title">标题</string>
+    <string name="graph_field_body">备注</string>
+    <string name="graph_field_chapter">关联章节</string>
+    <string name="graph_chapter_none">不关联章节</string>
+    <string name="graph_chapter_bound">对应章节：%1$s</string>
+    <string name="graph_action_edit">编辑</string>
+    <string name="graph_action_link">从这里连线</string>
+    <string name="graph_action_delete">删除节点</string>
+    <string name="graph_link_mode">连线</string>
+    <string name="graph_link_hint">点另一个节点，把它们连起来</string>
+    <string name="graph_link_cancel">退出连线</string>
+    <string name="graph_auto_arrange">自动整理</string>
+    <string name="graph_reset_view">重置视图</string>
+    <string name="graph_more_actions">更多操作</string>
+    <string name="graph_zoom_in">放大画布</string>
+    <string name="graph_zoom_out">缩小画布</string>
+    <string name="graph_notice_same_node">不能把节点连到自己</string>
+    <string name="graph_notice_duplicate">这两个节点之间已经有连线了</string>
+    <string name="graph_notice_linked">连线已建立</string>
+    <string name="graph_edge_count">相关连线 %1$d 条</string>
+    <string name="graph_close_panel">收起节点操作</string>
+    <string name="graph_save">保存</string>
+    <string name="graph_cancel">取消</string>
 </resources>

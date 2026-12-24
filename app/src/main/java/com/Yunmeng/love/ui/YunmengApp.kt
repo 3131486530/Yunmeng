@@ -39,6 +39,7 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuTagWorksScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventDetailScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
+import com.Yunmeng.love.feature.graph.GraphScreen
 import com.Yunmeng.love.feature.outline.OutlineScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
@@ -418,6 +419,7 @@ fun YunmengApp() {
                         navController.navigate(Routes.reader(novelId = novelId, chapterId = chapterId))
                     },
                     onOpenOutline = { navController.navigate(Routes.outline(novelId = novelId)) },
+                    onOpenGraph = { navController.navigate(Routes.graph(novelId = novelId)) },
                 )
             }
             composable(
@@ -426,6 +428,19 @@ fun YunmengApp() {
             ) { entry ->
                 val novelId = entry.arguments?.getLong("novelId") ?: 0L
                 OutlineScreen(
+                    novelId = novelId,
+                    onBack = { navController.popBackStack() },
+                    onOpenChapter = { chapterId ->
+                        navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                    },
+                )
+            }
+            composable(
+                route = Routes.GRAPH_ROUTE,
+                arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
+            ) { entry ->
+                val novelId = entry.arguments?.getLong("novelId") ?: 0L
+                GraphScreen(
                     novelId = novelId,
                     onBack = { navController.popBackStack() },
                     onOpenChapter = { chapterId ->

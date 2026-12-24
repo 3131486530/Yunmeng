@@ -5,6 +5,7 @@ import com.Yunmeng.love.core.cover.CoverStore
 import com.Yunmeng.love.core.database.YunmengDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
+import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
@@ -35,6 +36,9 @@ class AppContainer(context: Context) {
 
     /** 作品大纲树。 */
     val outlineNodeDao: OutlineNodeDao by lazy { database.outlineNodeDao() }
+
+    /** 白板/图谱的节点与连线。 */
+    val graphDao: GraphDao by lazy { database.graphDao() }
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
 

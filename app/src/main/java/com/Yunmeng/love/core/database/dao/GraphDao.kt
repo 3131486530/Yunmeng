@@ -1,0 +1,57 @@
+package com.Yunmeng.love.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
+import com.Yunmeng.love.core.database.entity.GraphNodeEntity
+import kotlinx.coroutines.flow.Flow
+
+/** 白板/图谱：节点与连线两张表放在一个 DAO 里，删除节点时要连带清理它的连线。 */
+@Dao
+interface GraphDao {
+
+    @Query("SELECT * FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC")
+    fun observeNodes(novelId: Long): Flow<List<GraphNodeEntity>>
+
+    @Query("SELECT * FROM graph_edges WHERE novel_id = :novelId ORDER BY id ASC")
+    fun observeEdges(novelId: Long): Flow<List<GraphEdgeEntity>>
+
+    @Query("SELECT * FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC")
+    suspend fun listNodes(novelId: Long): List<GraphNodeEntity>
+
+    @Query("SELECT * FROM graph_nodes WHERE id = :id")
+    suspend fun findNode(id: Long): GraphNodeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNode(node: GraphNodeEntity): Long
+
+    @Update
+    suspend fun updateNode(node: GraphNodeEntity)
+
+    @Query("UPDATE graph_nodes SET x = :x, y = :y, updated_at = :now WHERE id = :id")
+    suspend fun updateNodePosition(id: Long, x: Float, y: Float, now: Long)
+
+    @Query("DELETE FROM graph_nodes WHERE id = :id")
+    suspend fun deleteNode(id: Long)
+
+    @Query("SELECT * FROM graph_edges WHERE novel_id = :novelId AND from_node_id = :from AND to_node_id = :to")
+    suspend fun findEdge(novelId: Long, from: Long, to: Long): List<GraphEdgeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEdge(edge: GraphEdgeEntity): Long
+
+    @Query("DELETE FROM graph_edges WHERE id = :id")
+    suspend fun deleteEdge(id: Long)
+
+    @Query("DELETE FROM graph_edges WHERE novel_id = :novelId AND (from_node_id = :nodeId OR to_node_id = :nodeId)")
+    suspend fun deleteEdgesOfNode(novelId: Long, nodeId: Long)
+
+    @Query("DELETE FROM graph_edges WHERE novel_id = :novelId")
+    suspend fun deleteEdgesByNovel(novelId: Long)
+
+    @Query("DELETE FROM graph_nodes WHERE novel_id = :novelId")
+    suspend fun deleteNodesByNovel(novelId: Long)
+}

@@ -41,6 +41,10 @@ object Routes {
     const val OUTLINE_ROUTE = "outline/{novelId}"
     fun outline(novelId: Long) = "outline/$novelId"
 
+    // 白板/图谱：与大纲并列的作品级画布，从写作台顶部进入
+    const val GRAPH_ROUTE = "graph/{novelId}"
+    fun graph(novelId: Long) = "graph/$novelId"
+
     const val EDITOR_ROUTE = "editor/{novelId}/{chapterId}"
     fun editor(novelId: Long, chapterId: Long) = "editor/$novelId/$chapterId"
 

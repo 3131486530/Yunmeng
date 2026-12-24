@@ -1,0 +1,867 @@
+package com.Yunmeng.love.feature.graph
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.Yunmeng.love.R
+import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.database.entity.GraphNodeEntity
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import kotlin.math.max
+import kotlin.math.min
+
+/** 节点色条配色，与 [GraphViewModel.NODE_COLOR_COUNT] 对应循环。 */
+private val graphNodeAccents = listOf(
+    Color(0xFF7C6BF2),
+    Color(0xFF2FA8A0),
+    Color(0xFFE08A3C),
+    Color(0xFFD6557A),
+    Color(0xFF4C86D9),
+    Color(0xFF8A9B3D),
+)
+
+/**
+ * 白板/图谱：把人物、设定、地点铺在无限画布上，用有向连线表达关系。
+ *
+ * 画布交互全部走同一套指针处理：命中节点就是拖动节点，
+ * 否则就是平移/双指缩放；双击空白在落点新建节点。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GraphScreen(
+    novelId: Long,
+    onBack: () -> Unit,
+    onOpenChapter: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val container = application.container
+    val viewModel: GraphViewModel = viewModel(
+        key = "graph-$novelId",
+        factory = viewModelFactory {
+            initializer {
+                GraphViewModel(
+                    graphDao = container.graphDao,
+                    chapterDao = container.chapterDao,
+                    novelId = novelId,
+                )
+            }
+        },
+    )
+
+    val nodes by viewModel.nodes.collectAsStateWithLifecycle()
+    val edges by viewModel.edges.collectAsStateWithLifecycle()
+    val chapters by viewModel.chapters.collectAsStateWithLifecycle()
+    val camera by viewModel.camera.collectAsStateWithLifecycle()
+    val selectedId by viewModel.selectedNodeId.collectAsStateWithLifecycle()
+    val linkSourceId by viewModel.linkSourceId.collectAsStateWithLifecycle()
+    val editingId by viewModel.editingNodeId.collectAsStateWithLifecycle()
+
+    val hitIndex = remember(nodes) { GraphHitIndex(nodes) }
+    val cameraState = rememberUpdatedState(camera)
+    val hitIndexState = rememberUpdatedState(hitIndex)
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val noticeSame = stringResource(R.string.graph_notice_same_node)
+    val noticeDuplicate = stringResource(R.string.graph_notice_duplicate)
+    val noticeLinked = stringResource(R.string.graph_notice_linked)
+    LaunchedEffect(Unit) {
+        viewModel.notices.collect { notice ->
+            val message = when (notice) {
+                GraphNotice.SameNode -> noticeSame
+                GraphNotice.Duplicate -> noticeDuplicate
+                GraphNotice.Linked -> noticeLinked
+            }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val titleLabel = stringResource(R.string.graph_title)
+    val summaryLabel = stringResource(R.string.graph_node_summary, nodes.size, edges.size)
+    val linkModeLabel = stringResource(R.string.graph_link_mode)
+    val arrangeLabel = stringResource(R.string.graph_auto_arrange)
+    val resetViewLabel = stringResource(R.string.graph_reset_view)
+
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var arrangeMenuOpen by remember { mutableStateOf(false) }
+
+    val selectedNode = nodes.firstOrNull { it.id == selectedId }
+    val editingNode = nodes.firstOrNull { it.id == editingId }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            KakuyomuCompactTopBar(
+                title = titleLabel,
+                subtitle = summaryLabel,
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { viewModel.startLinkFromSelected() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = linkModeLabel,
+                            tint = if (linkSourceId != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    IconButton(onClick = { viewModel.autoArrange() }) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = arrangeLabel,
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { arrangeMenuOpen = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.graph_more_actions),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = arrangeMenuOpen,
+                            onDismissRequest = { arrangeMenuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(resetViewLabel) },
+                                onClick = {
+                                    arrangeMenuOpen = false
+                                    viewModel.resetCamera()
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    val center = camera.toWorld(
+                        Offset(
+                            (canvasSize.width / 2f) + ((nodes.size % 4) - 1.5f) * 30f,
+                            (canvasSize.height / 2f) + (((nodes.size / 4) % 4) - 1.5f) * 30f,
+                        ),
+                    )
+                    viewModel.addNode(center)
+                },
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.graph_new_node),
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            val edgeColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+            val cardSurface = MaterialTheme.colorScheme.surfaceContainerLow
+            val cardOutline = MaterialTheme.colorScheme.outlineVariant
+            val titleColor = MaterialTheme.colorScheme.onSurface
+            val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
+            val shadowColor = Color.Black.copy(alpha = 0.10f)
+            val textMeasurer = rememberTextMeasurer()
+            val untitledLabel = stringResource(R.string.graph_untitled)
+            val titleStyle = TextStyle(fontWeight = FontWeight.Medium)
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { canvasSize = it }
+                    .graphCanvasGestures(
+                        cameraState = cameraState,
+                        hitIndexState = hitIndexState,
+                        onTapNode = viewModel::onNodeTapped,
+                        onTapEmpty = {
+                            viewModel.selectNode(null)
+                            viewModel.cancelLink()
+                        },
+                        onDoubleTapEmpty = viewModel::addNode,
+                        onDrag = viewModel::dragTo,
+                        onDragEnd = viewModel::commitDrag,
+                        onTransform = viewModel::applyCamera,
+                    ),
+            ) {
+                drawGraphGrid(camera = camera, color = gridColor)
+                val nodeById = nodes.associateBy { it.id }
+                edges.forEach { edge ->
+                    val from = nodeById[edge.fromNodeId] ?: return@forEach
+                    val to = nodeById[edge.toNodeId] ?: return@forEach
+                    drawGraphEdge(
+                        from = from.boundsWorld(),
+                        to = to.boundsWorld(),
+                        camera = camera,
+                        color = edgeColor,
+                    )
+                }
+                nodes.forEach { node ->
+                    drawGraphNode(
+                        node = node,
+                        camera = camera,
+                        selected = node.id == selectedId,
+                        linking = node.id == linkSourceId,
+                        textMeasurer = textMeasurer,
+                        untitledLabel = untitledLabel,
+                        accent = graphNodeAccents[((node.colorIndex % graphNodeAccents.size) + graphNodeAccents.size) % graphNodeAccents.size],
+                        surface = cardSurface,
+                        outline = cardOutline,
+                        shadow = shadowColor,
+                        titleColor = titleColor,
+                        bodyColor = bodyColor,
+                        titleStyle = titleStyle,
+                    )
+                }
+            }
+
+            if (nodes.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.graph_empty_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.graph_empty_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (linkSourceId != null) {
+                LinkHintBar(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp),
+                    onCancel = viewModel::cancelLink,
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 92.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ZoomControls(
+                    scale = camera.scale,
+                    onZoomIn = { viewModel.zoomBy(1.25f, viewportCenter(canvasSize)) },
+                    onZoomOut = { viewModel.zoomBy(1f / 1.25f, viewportCenter(canvasSize)) },
+                    onReset = viewModel::resetCamera,
+                )
+            }
+
+            if (selectedNode != null) {
+                SelectionPanel(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    node = selectedNode,
+                    chapterTitle = chapters.firstOrNull { it.id == selectedNode.chapterId }?.title,
+                    edgeCount = edges.count { it.fromNodeId == selectedNode.id || it.toNodeId == selectedNode.id },
+                    onEdit = { viewModel.requestEdit(selectedNode.id) },
+                    onLink = viewModel::startLinkFromSelected,
+                    onDelete = { viewModel.deleteNode(selectedNode.id) },
+                    onOpenChapter = selectedNode.chapterId?.let { chapterId -> { onOpenChapter(chapterId) } },
+                    onClose = { viewModel.selectNode(null) },
+                )
+            }
+        }
+    }
+
+    if (editingNode != null) {
+        NodeEditorDialog(
+            node = editingNode,
+            chapters = chapters,
+            onDismiss = viewModel::dismissEdit,
+            onConfirm = { title, body, chapterId ->
+                viewModel.saveNode(editingNode.id, title, body, chapterId)
+            },
+        )
+    }
+}
+
+private fun viewportCenter(size: IntSize): Offset = Offset(size.width / 2f, size.height / 2f)
+
+/**
+ * 画布手势：一次按下先做命中判定，
+ * 命中节点就拖动那张卡片（抬指不移动则算点击），
+ * 空白处则交给相机做平移与双指缩放，并且识别空白双击新建。
+ */
+private fun Modifier.graphCanvasGestures(
+    cameraState: State<GraphCamera>,
+    hitIndexState: State<GraphHitIndex>,
+    onTapNode: (Long) -> Unit,
+    onTapEmpty: () -> Unit,
+    onDoubleTapEmpty: (Offset) -> Unit,
+    onDrag: (Long, Offset) -> Unit,
+    onDragEnd: (Long) -> Unit,
+    onTransform: (zoom: Float, pan: Offset, pivot: Offset) -> Unit,
+): Modifier = pointerInput(Unit) {
+    var lastTapAt = 0L
+    var lastTapPosition = Offset.Zero
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val camera = cameraState.value
+        val hitNode = hitIndexState.value.hit(camera.toWorld(down.position))
+        if (hitNode != null) {
+            val grabOffset = camera.toWorld(down.position) - Offset(hitNode.x, hitNode.y)
+            var dragging = false
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                if (!dragging && (change.position - down.position).getDistance() > GraphMetrics.TAP_SLOP) {
+                    dragging = true
+                }
+                if (dragging) {
+                    onDrag(hitNode.id, cameraState.value.toWorld(change.position) - grabOffset)
+                }
+                change.consume()
+            }
+            if (dragging) {
+                onDragEnd(hitNode.id)
+            } else {
+                onTapNode(hitNode.id)
+            }
+        } else {
+            var maxPointers = 1
+            var totalPan = Offset.Zero
+            while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.isEmpty()) break
+                maxPointers = max(maxPointers, pressed.size)
+                if (pressed.size >= 2) {
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    val centroid = event.calculateCentroid(useCurrent = true)
+                    if (centroid != Offset.Unspecified) {
+                        onTransform(zoom, pan, centroid)
+                    }
+                    totalPan += pan
+                    event.changes.forEach { it.consume() }
+                } else {
+                    val change = pressed.first()
+                    val delta = change.positionChange()
+                    onTransform(1f, delta, change.position)
+                    totalPan += delta
+                    change.consume()
+                }
+            }
+            if (maxPointers == 1 && totalPan.getDistance() <= GraphMetrics.TAP_SLOP) {
+                val now = System.currentTimeMillis()
+                val doubleTap = lastTapAt != 0L &&
+                    now - lastTapAt <= GraphMetrics.DOUBLE_TAP_MS &&
+                    (down.position - lastTapPosition).getDistance() <= GraphMetrics.DOUBLE_TAP_SLOP
+                if (doubleTap) {
+                    lastTapAt = 0L
+                    onDoubleTapEmpty(cameraState.value.toWorld(down.position))
+                } else {
+                    lastTapAt = now
+                    lastTapPosition = down.position
+                    onTapEmpty()
+                }
+            }
+        }
+    }
+}
+
+/** 背景网格：按相机缩放换算出像素间距，间距太密时跳级，避免糊成一片。 */
+private fun DrawScope.drawGraphGrid(camera: GraphCamera, color: Color) {
+    var step = GraphMetrics.GRID_STEP * camera.scale
+    while (step < 18f) step *= 4f
+    var x = camera.offset.x % step
+    if (x > 0f) x -= step
+    while (x < size.width) {
+        drawLine(color, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+        x += step
+    }
+    var y = camera.offset.y % step
+    if (y > 0f) y -= step
+    while (y < size.height) {
+        drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+        y += step
+    }
+}
+
+/** 有向连线：沿两点法线方向弯出一段弧，末端加箭头，方向一眼可辨。 */
+private fun DrawScope.drawGraphEdge(from: Rect, to: Rect, camera: GraphCamera, color: Color) {
+    val start = camera.toScreen(edgeAnchor(from, to))
+    val end = camera.toScreen(edgeAnchor(to, from))
+    val span = end - start
+    if (span.getDistance() < 8f) return
+    val normal = Offset(-span.y, span.x).safeNormalized()
+    val bend = span.getDistance() * 0.16f
+    val control = (start + end) / 2f + normal * bend
+    val path = Path().apply {
+        moveTo(start.x, start.y)
+        cubicTo(control.x, control.y, control.x, control.y, end.x, end.y)
+    }
+    drawPath(path = path, color = color, style = Stroke(width = max(1.2f, 1.6f * camera.scale)))
+    val direction = (end - control).safeNormalized()
+    val side = Offset(-direction.y, direction.x)
+    val head = max(6f, 11f * camera.scale)
+    val arrow = Path().apply {
+        moveTo(end.x, end.y)
+        val left = end - direction * head + side * head * 0.55f
+        val right = end - direction * head - side * head * 0.55f
+        lineTo(left.x, left.y)
+        lineTo(right.x, right.y)
+        close()
+    }
+    drawPath(path = arrow, color = color)
+}
+
+/**
+ * 画一张节点卡片：左侧色条区分主题，缩得越小画的细节越少，
+ * 缩到 [GraphMetrics.LOD_TITLE_SCALE] 以下只留色块，保证大图谱拖动时不掉帧。
+ */
+private fun DrawScope.drawGraphNode(
+    node: GraphNodeEntity,
+    camera: GraphCamera,
+    selected: Boolean,
+    linking: Boolean,
+    textMeasurer: TextMeasurer,
+    untitledLabel: String,
+    accent: Color,
+    surface: Color,
+    outline: Color,
+    shadow: Color,
+    titleColor: Color,
+    bodyColor: Color,
+    titleStyle: TextStyle,
+) {
+    val scale = camera.scale
+    val topLeft = camera.toScreen(Offset(node.x, node.y))
+    val nodeSize = Size(GraphMetrics.NODE_WIDTH * scale, GraphMetrics.NODE_HEIGHT * scale)
+    if (topLeft.x > size.width || topLeft.y > size.height ||
+        topLeft.x + nodeSize.width < 0f || topLeft.y + nodeSize.height < 0f
+    ) {
+        return
+    }
+    val radius = GraphMetrics.NODE_RADIUS * scale
+    val corner = CornerRadius(radius, radius)
+    drawRoundRect(
+        color = shadow,
+        topLeft = topLeft + Offset(0f, 3f * scale),
+        size = nodeSize,
+        cornerRadius = corner,
+    )
+    drawRoundRect(color = surface, topLeft = topLeft, size = nodeSize, cornerRadius = corner)
+    val barWidth = min(nodeSize.width, max(2f, 6f * scale))
+    drawRoundRect(
+        color = accent,
+        topLeft = topLeft,
+        size = Size(barWidth, nodeSize.height),
+        cornerRadius = corner,
+    )
+    if (selected || linking) {
+        drawRoundRect(
+            color = accent,
+            topLeft = topLeft,
+            size = nodeSize,
+            cornerRadius = corner,
+            style = Stroke(width = max(1.5f, 2.4f * scale)),
+        )
+    } else {
+        drawRoundRect(
+            color = outline,
+            topLeft = topLeft,
+            size = nodeSize,
+            cornerRadius = corner,
+            style = Stroke(width = max(0.8f, 1f * scale)),
+        )
+    }
+    if (scale < GraphMetrics.LOD_TITLE_SCALE) return
+
+    val padding = 12f * scale
+    val contentLeft = topLeft.x + barWidth + padding
+    val contentWidth = (nodeSize.width - barWidth - padding * 2f).toInt().coerceAtLeast(16)
+    val titleText = node.title.ifBlank { untitledLabel }
+    val titleLayout = textMeasurer.measure(
+        text = titleText,
+        style = titleStyle.copy(
+            fontSize = max(6f, 13f * scale).sp,
+            color = titleColor,
+        ),
+        overflow = TextOverflow.Ellipsis,
+        maxLines = 2,
+        constraints = Constraints(maxWidth = contentWidth),
+    )
+    drawText(titleLayout, topLeft = Offset(contentLeft, topLeft.y + padding))
+    if (scale >= GraphMetrics.LOD_BODY_SCALE && node.body.isNotBlank()) {
+        val bodyLayout = textMeasurer.measure(
+            text = node.body,
+            style = titleStyle.copy(
+                fontWeight = FontWeight.Normal,
+                fontSize = max(5f, 11f * scale).sp,
+                color = bodyColor,
+            ),
+            overflow = TextOverflow.Ellipsis,
+            maxLines = 2,
+            constraints = Constraints(maxWidth = contentWidth),
+        )
+        drawText(
+            bodyLayout,
+            topLeft = Offset(contentLeft, topLeft.y + padding + titleLayout.size.height + 4f * scale),
+        )
+    }
+}
+
+@Composable
+private fun LinkHintBar(modifier: Modifier = Modifier, onCancel: () -> Unit) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.graph_link_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.graph_link_cancel),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomControls(
+    scale: Float,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            IconButton(onClick = onZoomIn, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.graph_zoom_in),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = "${(scale * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            IconButton(onClick = onZoomOut, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Remove,
+                    contentDescription = stringResource(R.string.graph_zoom_out),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(onClick = onReset, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.CenterFocusStrong,
+                    contentDescription = stringResource(R.string.graph_reset_view),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 选中节点后的操作条：编辑、连线、跳章节、删除都在这里，不额外占顶栏。 */
+@Composable
+private fun SelectionPanel(
+    node: GraphNodeEntity,
+    chapterTitle: String?,
+    edgeCount: Int,
+    onEdit: () -> Unit,
+    onLink: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenChapter: (() -> Unit)?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = node.title.ifBlank { stringResource(R.string.graph_untitled) },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (chapterTitle != null) {
+                            stringResource(R.string.graph_chapter_bound, chapterTitle)
+                        } else {
+                            stringResource(R.string.graph_chapter_none)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.graph_close_panel),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = stringResource(R.string.graph_action_edit))
+                }
+                TextButton(onClick = onLink) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = stringResource(R.string.graph_action_link))
+                }
+                if (onOpenChapter != null) {
+                    TextButton(onClick = onOpenChapter) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.graph_action_delete),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.graph_edge_count, edgeCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+            )
+        }
+    }
+}
+
+/** 节点编辑：标题、备注、关联章节，保存后立即回到画布。 */
+@Composable
+private fun NodeEditorDialog(
+    node: GraphNodeEntity,
+    chapters: List<ChapterEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, body: String, chapterId: Long?) -> Unit,
+) {
+    var title by remember(node.id) { mutableStateOf(node.title) }
+    var body by remember(node.id) { mutableStateOf(node.body) }
+    var chapterId by remember(node.id) { mutableStateOf(node.chapterId) }
+    var chapterMenuOpen by remember { mutableStateOf(false) }
+    val chapterLabel = chapters.firstOrNull { it.id == chapterId }?.title
+        ?: stringResource(R.string.graph_chapter_none)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.graph_edit_node)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.graph_field_title)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text(stringResource(R.string.graph_field_body)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 88.dp),
+                    maxLines = 4,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Box {
+                    TextButton(onClick = { chapterMenuOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = chapterLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = chapterMenuOpen,
+                        onDismissRequest = { chapterMenuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.graph_chapter_none)) },
+                            onClick = {
+                                chapterId = null
+                                chapterMenuOpen = false
+                            },
+                        )
+                        chapters.forEach { chapter ->
+                            DropdownMenuItem(
+                                text = { Text(chapter.title) },
+                                onClick = {
+                                    chapterId = chapter.id
+                                    chapterMenuOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(title, body, chapterId) }) {
+                Text(text = stringResource(R.string.graph_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.graph_cancel))
+            }
+        },
+    )
+}

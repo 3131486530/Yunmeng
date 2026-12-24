@@ -8,12 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
+import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
+import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
+import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
@@ -27,8 +30,10 @@ import com.Yunmeng.love.core.database.entity.ReadProgressEntity
         GeneratedNameEntity::class,
         WritingStatEntity::class,
         OutlineNodeEntity::class,
+        GraphNodeEntity::class,
+        GraphEdgeEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -44,6 +49,7 @@ abstract class YunmengDatabase : RoomDatabase() {
     abstract fun writingStatDao(): WritingStatDao
 
     abstract fun outlineNodeDao(): OutlineNodeDao
+    abstract fun graphDao(): GraphDao
 
     companion object {
         private const val DB_NAME = "yunmeng.db"
@@ -127,6 +133,38 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6：新增白板/图谱节点表与连线表 */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `graph_nodes` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`novel_id` INTEGER NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`body` TEXT NOT NULL, " +
+                            "`x` REAL NOT NULL, " +
+                            "`y` REAL NOT NULL, " +
+                            "`color_index` INTEGER NOT NULL, " +
+                            "`chapter_id` INTEGER, " +
+                            "`created_at` INTEGER NOT NULL, " +
+                            "`updated_at` INTEGER NOT NULL)",
+                )
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_novel_id` ON `graph_nodes` (`novel_id`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_chapter_id` ON `graph_nodes` (`chapter_id`)")
+                        db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `graph_edges` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`novel_id` INTEGER NOT NULL, " +
+                            "`from_node_id` INTEGER NOT NULL, " +
+                            "`to_node_id` INTEGER NOT NULL, " +
+                            "`label` TEXT NOT NULL, " +
+                            "`created_at` INTEGER NOT NULL)",
+                )
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_novel_id` ON `graph_edges` (`novel_id`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_from_node_id` ON `graph_edges` (`from_node_id`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_to_node_id` ON `graph_edges` (`to_node_id`)")
+                }
+        }
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -143,7 +181,7 @@ abstract class YunmengDatabase : RoomDatabase() {
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }
