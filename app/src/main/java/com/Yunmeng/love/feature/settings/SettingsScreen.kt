@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,8 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -504,7 +507,23 @@ fun SettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            val translateBusy = translateStatus is TranslateStatus.Running
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = translateDraft.requestsPerMinute.toString(),
+                                onValueChange = translateViewModel::setRequestsPerMinute,
+                                label = { Text(text = stringResource(R.string.settings_translate_rpm)) },
+                                supportingText = {
+                                    Text(text = stringResource(R.string.settings_translate_rpm_hint))
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val translateBusy = translateStatus is TranslateStatus.Running ||
+                                translateStatus is TranslateStatus.Queued
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Button(
@@ -525,6 +544,10 @@ fun SettingsScreen(
                             val translateStatusText = when (val state = translateStatus) {
                                 is TranslateStatus.Idle -> null
                                 is TranslateStatus.Running -> stringResource(R.string.settings_translate_running)
+                                is TranslateStatus.Queued -> stringResource(
+                                    R.string.settings_translate_queued,
+                                    state.waitSeconds,
+                                )
                                 is TranslateStatus.Done -> state.message
                                 is TranslateStatus.Failed -> state.message
                             }

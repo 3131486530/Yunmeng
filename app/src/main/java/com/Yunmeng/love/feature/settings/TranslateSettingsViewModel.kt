@@ -14,6 +14,9 @@ import kotlinx.coroutines.launch
 sealed interface TranslateStatus {
     data object Idle : TranslateStatus
     data object Running : TranslateStatus
+
+    /** 排队中：已达每分钟上限，等到窗口重置再发。 */
+    data class Queued(val waitSeconds: Int) : TranslateStatus
     data class Done(val message: String) : TranslateStatus
     data class Failed(val message: String) : TranslateStatus
 }
@@ -59,6 +62,16 @@ class TranslateSettingsViewModel(
         resetStatus()
     }
 
+    /** 只接受纯数字；留空或 0 表示不限速。 */
+    fun setRequestsPerMinute(value: String) {
+        val digits = value.filter { it.isDigit() }.take(3)
+        val parsed = digits.toIntOrNull() ?: 0
+        _draft.value = _draft.value.copy(
+            requestsPerMinute = parsed.coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE),
+        )
+        resetStatus()
+    }
+
     fun saveAndTest() {
         val settings = _draft.value
         if (!settings.configured) {
@@ -68,7 +81,15 @@ class TranslateSettingsViewModel(
         viewModelScope.launch {
             _status.value = TranslateStatus.Running
             preferences.save(settings)
-            client.translate(settings, PROBE_TEXT).fold(
+            client.translate(
+                settings = settings,
+                text = PROBE_TEXT,
+                onQueued = { waitMillis ->
+                    _status.value = TranslateStatus.Queued(
+                        ((waitMillis + 999L) / 1000L).toInt().coerceAtLeast(1),
+                    )
+                },
+            ).fold(
                 onSuccess = { result ->
                     _status.value = TranslateStatus.Done(
                         "连通正常，示例译文：" + result.replace('\n', ' ').take(40),
@@ -82,8 +103,10 @@ class TranslateSettingsViewModel(
     }
 
     private fun resetStatus() {
-        if (_status.value is TranslateStatus.Done || _status.value is TranslateStatus.Failed) {
-            _status.value = TranslateStatus.Idle
+        when (_status.value) {
+            is TranslateStatus.Done, is TranslateStatus.Failed, is TranslateStatus.Queued ->
+                _status.value = TranslateStatus.Idle
+            else -> Unit
         }
     }
 

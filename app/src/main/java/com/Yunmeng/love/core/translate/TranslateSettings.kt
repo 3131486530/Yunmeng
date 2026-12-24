@@ -2,6 +2,7 @@ package com.Yunmeng.love.core.translate
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -18,10 +19,15 @@ data class TranslateSettings(
     val apiKey: String = "",
     val model: String = DEFAULT_MODEL,
     val targetLanguage: String = DEFAULT_TARGET_LANGUAGE,
+    val requestsPerMinute: Int = DEFAULT_REQUESTS_PER_MINUTE,
 ) {
     /** 三项都填了才算可用。 */
     val configured: Boolean
         get() = endpoint.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank()
+
+    /** 0 表示不限速，其余按每分钟次数在客户端排队。 */
+    val rateLimited: Boolean
+        get() = requestsPerMinute > 0
 
     companion object {
         const val DEFAULT_ENDPOINT = "https://api.agnes-ai.cn/v1"
@@ -29,6 +35,10 @@ data class TranslateSettings(
         /** 模型 ID 用接口文档里的全小写连字符形式，不是控制台里的显示名。 */
         const val DEFAULT_MODEL = "agnes-3.0-flash"
         const val DEFAULT_TARGET_LANGUAGE = "简体中文"
+
+        /** 免费额度常见上限是每分钟 10 次，默认 9 次留一次余量。 */
+        const val DEFAULT_REQUESTS_PER_MINUTE = 9
+        const val MAX_REQUESTS_PER_MINUTE = 600
     }
 }
 
@@ -45,6 +55,8 @@ class TranslatePreferences(private val context: Context) {
             apiKey = preferences[KEY_API_KEY].orEmpty(),
             model = preferences[KEY_MODEL] ?: TranslateSettings.DEFAULT_MODEL,
             targetLanguage = preferences[KEY_TARGET_LANGUAGE] ?: TranslateSettings.DEFAULT_TARGET_LANGUAGE,
+            requestsPerMinute = preferences[KEY_REQUESTS_PER_MINUTE]
+                ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
         )
     }
 
@@ -55,6 +67,8 @@ class TranslatePreferences(private val context: Context) {
             preferences[KEY_MODEL] = settings.model.trim()
             preferences[KEY_TARGET_LANGUAGE] = settings.targetLanguage.trim()
                 .ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE }
+            preferences[KEY_REQUESTS_PER_MINUTE] = settings.requestsPerMinute
+                .coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE)
         }
     }
 
@@ -63,6 +77,7 @@ class TranslatePreferences(private val context: Context) {
         val KEY_API_KEY = stringPreferencesKey("api_key")
         val KEY_MODEL = stringPreferencesKey("model")
         val KEY_TARGET_LANGUAGE = stringPreferencesKey("target_language")
+        val KEY_REQUESTS_PER_MINUTE = intPreferencesKey("requests_per_minute")
     }
 }
 

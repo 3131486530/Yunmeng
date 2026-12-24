@@ -1,7 +1,11 @@
 package com.Yunmeng.love.core.translate
 
+import android.os.SystemClock
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
@@ -25,14 +29,32 @@ class TranslateClient(
     private val client: OkHttpClient = defaultClient(),
 ) {
 
-    suspend fun translate(settings: TranslateSettings, text: String): Result<String> =
-        withContext(Dispatchers.IO) {
+    /** 限流闸门：所有翻译请求共用一份计数，保证跨页面也守住每分钟上限。 */
+    private val gate = Mutex()
+    private var windowStartMillis = 0L
+    private var windowCount = 0
+
+    /**
+     * 翻译一段文字。
+     *
+     * 超过每分钟上限时不报错，先排队等窗口重置，再用 [onQueued] 告知还要等多少毫秒。
+     */
+    suspend fun translate(
+        settings: TranslateSettings,
+        text: String,
+        onQueued: (suspend (waitMillis: Long) -> Unit)? = null,
+    ): Result<String> {
+        val source = text.trim()
+        if (source.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
+        if (!settings.configured) {
+            return Result.failure(
+                TranslateException("翻译未配置：请先在设置里填接口地址、模型名与 API Key"),
+            )
+        }
+        val gateError = awaitSlot(settings, onQueued)
+        if (gateError != null) return Result.failure(gateError)
+        return withContext(Dispatchers.IO) {
             runCatching {
-                val source = text.trim()
-                if (source.isEmpty()) throw TranslateException("没有可翻译的内容")
-                if (!settings.configured) {
-                    throw TranslateException("翻译未配置：请先在设置里填接口地址、模型名与 API Key")
-                }
                 val request = Request.Builder()
                     .url(chatCompletionsUrl(settings.endpoint))
                     .header("Authorization", "Bearer ${settings.apiKey.trim()}")
@@ -48,6 +70,43 @@ class TranslateClient(
                 }
             }
         }
+    }
+
+    /**
+     * 抢一个请求名额。
+     *
+     * 名额够用时立刻返回 null；名额用完则挂起，等当前窗口满 61 秒后再放行。
+     * 计时起点是本轮第一次请求发出的时刻，因此不会出现「越排队越慢」的漂移。
+     */
+    private suspend fun awaitSlot(
+        settings: TranslateSettings,
+        onQueued: (suspend (waitMillis: Long) -> Unit)?,
+    ): TranslateException? {
+        if (!settings.rateLimited) return null
+        val limit = settings.requestsPerMinute
+        var notified = false
+        while (true) {
+            val waitMillis = gate.withLock {
+                val now = SystemClock.elapsedRealtime()
+                if (windowStartMillis == 0L || now - windowStartMillis >= WINDOW_MILLIS) {
+                    windowStartMillis = now
+                    windowCount = 0
+                }
+                if (windowCount < limit) {
+                    windowCount += 1
+                    0L
+                } else {
+                    (WINDOW_MILLIS - (now - windowStartMillis)).coerceAtLeast(0L)
+                }
+            }
+            if (waitMillis <= 0L) return null
+            if (!notified) {
+                notified = true
+                onQueued?.invoke(waitMillis)
+            }
+            delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + 60L)
+        }
+    }
 
     private fun payload(settings: TranslateSettings, source: String): String {
         val systemPrompt = buildString {
@@ -157,6 +216,9 @@ class TranslateClient(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
+        const val WINDOW_MILLIS = 61_000L
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

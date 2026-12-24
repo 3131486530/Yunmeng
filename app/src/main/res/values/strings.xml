@@ -598,6 +598,9 @@
     <string name="settings_translate_model">模型名</string>
     <string name="settings_translate_key">API Key</string>
     <string name="settings_translate_target">目标语言</string>
+    <string name="settings_translate_rpm">每分钟请求上限</string>
+    <string name="settings_translate_rpm_hint">免费额度一般每分钟 10 次，默认 9 次留余量。达到上限后新请求排队，从首个请求起满 61 秒重置计数；填 0 不限速。</string>
     <string name="settings_translate_test">保存并测试</string>
     <string name="settings_translate_running">正在请求接口验证</string>
+    <string name="settings_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
 </resources>

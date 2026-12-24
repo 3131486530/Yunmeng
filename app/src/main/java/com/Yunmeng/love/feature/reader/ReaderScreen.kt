@@ -292,12 +292,14 @@ fun ReadingScreen(
     var translatedText by remember { mutableStateOf("") }
     var translateError by remember { mutableStateOf<String?>(null) }
     var translateTarget by remember { mutableStateOf("") }
+    var translateQueuedSeconds by remember { mutableStateOf(0) }
 
     fun runTranslate() {
         if (translating) return
         translateOpen = true
         translateError = null
         translatedText = ""
+        translateQueuedSeconds = 0
         if (pageText.isBlank()) {
             translating = false
             translateError = "当前页没有可翻译的文字"
@@ -307,8 +309,16 @@ fun ReadingScreen(
         translateScope.launch {
             val settings = application.container.translatePreferences.settings.first()
             translateTarget = settings.targetLanguage
-            val result = application.container.translateClient.translate(settings, pageText)
+            val result = application.container.translateClient.translate(
+                settings = settings,
+                text = pageText,
+                onQueued = { waitMillis ->
+                    translateQueuedSeconds =
+                        ((waitMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
+                },
+            )
             translating = false
+            translateQueuedSeconds = 0
             result.fold(
                 onSuccess = { translatedText = it },
                 onFailure = { error -> translateError = error.message ?: "翻译失败" },
@@ -622,7 +632,11 @@ fun ReadingScreen(
                             strokeWidth = 2.dp,
                         )
                         Text(
-                            text = stringResource(R.string.reader_translate_running),
+                            text = if (translateQueuedSeconds > 0) {
+                                stringResource(R.string.reader_translate_queued, translateQueuedSeconds)
+                            } else {
+                                stringResource(R.string.reader_translate_running)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 10.dp),
