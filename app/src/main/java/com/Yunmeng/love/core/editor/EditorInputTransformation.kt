@@ -45,13 +45,13 @@ class EditorInputTransformation(
         // 输入法已经写入换行，这里以缓冲区真实内容为准：光标前一字符是换行，
         // 再前一个字符是成对符号的开符号，且光标处正是它的闭符号，才算「双符号之间回车」。
         if (caret <= 1 || caret > length) return false
-        if (this[caret - 1] != NEWLINE_CHAR) return false
-        val openChar = this[caret - 2]
+        if (charAt(caret - 1) != NEWLINE_CHAR) return false
+        val openChar = charAt(caret - 2)
         val expected = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
         if (caret >= length) return false
-        if (this[caret] != expected) return false
+        if (charAt(caret) != expected) return false
         // 已经在空行里再次回车时不再重复处理，避免连续插入空行
-        if (caret >= 3 && this[caret - 3] == NEWLINE_CHAR) return false
+        if (caret >= 3 && charAt(caret - 3) == NEWLINE_CHAR) return false
         replace(caret, caret, NEWLINE)
         selection = TextRange(caret + 1)
         return true
