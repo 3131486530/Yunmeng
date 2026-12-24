@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
@@ -413,7 +413,7 @@ fun ExpressiveFilterIconButton(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     active: Boolean = false,
-    imageVector: ImageVector = Icons.Filled.FilterList,
+    imageVector: ImageVector = Icons.Filled.Category,
 ) {
     IconButton(
         onClick = onClick,

@@ -179,18 +179,17 @@ fun KakuyomuPublicationsScreen(
                         )
                     }
                     GenreKindBar(
-                    genre = state.genre,
-                    onGenre = viewModel::setGenre,
-                    kind = state.kind,
-                    onKind = viewModel::setKind,
-                )
-                FilterRow(
-                    release = state.release,
-                    onRelease = viewModel::setRelease,
-                    months = state.months,
-                    month = state.month,
-                    onMonth = viewModel::setMonth,
-                )
+                        genre = state.genre,
+                        onGenre = viewModel::setGenre,
+                        kind = state.kind,
+                        onKind = viewModel::setKind,
+                        release = state.release,
+                        onRelease = viewModel::setRelease,
+                        months = state.months,
+                        month = state.month,
+                        onMonth = viewModel::setMonth,
+                    )
+
                 },
             ) {
                 SearchBlock(
@@ -224,7 +223,7 @@ fun KakuyomuPublicationsScreen(
     }
 }
 
-/** 题材与介质合成一个分类列表：题材项在前，介质项接在后面，不再分两个分组。 */
+/** 书籍化唯一筛选入口：题材、介质、发布状态与月份合并在同一个分类面板内。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GenreKindBar(
@@ -232,12 +231,17 @@ private fun GenreKindBar(
     onGenre: (KakuyomuPublicationGenre) -> Unit,
     kind: KakuyomuPublicationKind?,
     onKind: (KakuyomuPublicationKind?) -> Unit,
+    release: KakuyomuPublicationRelease,
+    onRelease: (KakuyomuPublicationRelease) -> Unit,
+    months: List<String>,
+    month: String,
+    onMonth: (String) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     ExpressiveFilterIconButton(
         onClick = { expanded = true },
         contentDescription = stringResource(R.string.kakuyomu_filter_category),
-        active = kind != null,
+        active = kind != null || release != KakuyomuPublicationRelease.All || month.isNotEmpty(),
         imageVector = Icons.Filled.Category,
     )
     ExpressiveFilterSheet(
@@ -262,6 +266,33 @@ private fun GenreKindBar(
                 label = item.label,
                 selected = kind == item,
                 onClick = { onKind(item) },
+            )
+        }
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_release))
+        KakuyomuPublicationRelease.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(releaseLabelRes(item)),
+                selected = release == item,
+                onClick = { onRelease(item) },
+            )
+        }
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_month))
+        ExpressiveSheetChoiceRow(
+            label = stringResource(R.string.kakuyomu_publication_list_month_all),
+            selected = month.isEmpty(),
+            onClick = {
+                expanded = false
+                onMonth("")
+            },
+        )
+        months.forEach { key ->
+            ExpressiveSheetChoiceRow(
+                label = monthLabel(key),
+                selected = month == key,
+                onClick = {
+                    expanded = false
+                    onMonth(key)
+                },
             )
         }
     }
@@ -333,55 +364,6 @@ private fun SearchBlock(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FilterRow(
-    release: KakuyomuPublicationRelease,
-    onRelease: (KakuyomuPublicationRelease) -> Unit,
-    months: List<String>,
-    month: String,
-    onMonth: (String) -> Unit,
-) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    ExpressiveFilterIconButton(
-        onClick = { expanded = true },
-        contentDescription = stringResource(R.string.kakuyomu_filter_release),
-        active = month.isNotEmpty(),
-    )
-    ExpressiveFilterSheet(
-        visible = expanded,
-        title = stringResource(R.string.kakuyomu_filter_release),
-        onDismissRequest = { expanded = false },
-    ) {
-        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_release))
-        KakuyomuPublicationRelease.entries.forEach { item ->
-            ExpressiveSheetChoiceRow(
-                label = stringResource(releaseLabelRes(item)),
-                selected = release == item,
-                onClick = { onRelease(item) },
-            )
-        }
-        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_month))
-        ExpressiveSheetChoiceRow(
-            label = stringResource(R.string.kakuyomu_publication_list_month_all),
-            selected = month.isEmpty(),
-            onClick = {
-                expanded = false
-                onMonth("")
-            },
-        )
-        months.forEach { key ->
-            ExpressiveSheetChoiceRow(
-                label = monthLabel(key),
-                selected = month == key,
-                onClick = {
-                    expanded = false
-                    onMonth(key)
-                },
-            )
-        }
-    }
-}
 
 /** 发布状态的文案键。 */
 private fun releaseLabelRes(release: KakuyomuPublicationRelease): Int = when (release) {
