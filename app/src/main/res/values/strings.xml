@@ -576,8 +576,8 @@
     <string name="graph_save">保存</string>
     <string name="graph_cancel">取消</string>
     <string name="settings_section_sync">云同步</string>
-    <string name="settings_sync_hint">坚果云三步：一、网页端「我的坚果云」里新建文件夹，例如 yunmeng；二、「账户信息 - 安全选项」添加应用，权限勾选读与写，访问范围选这个文件夹；三、服务器地址填 https://dav.jianguoyun.com/dav/yunmeng/ ，密码填应用生成的那串，不是登录密码。</string>
-    <string name="settings_sync_server">服务器地址（坚果云示例 https://dav.jianguoyun.com/dav/yunmeng/）</string>
+    <string name="settings_sync_hint">坚果云两步：一、「账户信息 - 安全选项」添加应用，权限勾选读与写，访问范围选「全部」；二、服务器地址填 https://dav.jianguoyun.com/dav/ ，密码填应用生成的那串，不是登录密码。Yunmeng 文件夹由本应用在同步时自动创建，无需你去网页端新建。</string>
+    <string name="settings_sync_server">服务器地址（坚果云填 https://dav.jianguoyun.com/dav/ 即可）</string>
     <string name="settings_sync_username">账号</string>
     <string name="settings_sync_password">应用密码</string>
     <string name="settings_sync_file">同步文件名</string>
