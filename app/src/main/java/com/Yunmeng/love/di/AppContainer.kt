@@ -4,8 +4,10 @@ import android.content.Context
 import com.Yunmeng.love.core.cover.CoverStore
 import com.Yunmeng.love.core.database.YunmengDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
+import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
+import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.reader.ReaderPreferences
 
@@ -24,6 +26,11 @@ class AppContainer(context: Context) {
     val chapterDao: ChapterDao by lazy { database.chapterDao() }
 
     val readProgressDao: ReadProgressDao by lazy { database.readProgressDao() }
+
+    /** 随机取名结果与每日写作量。 */
+    val generatedNameDao: GeneratedNameDao by lazy { database.generatedNameDao() }
+
+    val writingStatDao: WritingStatDao by lazy { database.writingStatDao() }
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
 

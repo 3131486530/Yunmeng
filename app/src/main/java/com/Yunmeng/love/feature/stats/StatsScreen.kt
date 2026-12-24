@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.stats
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +41,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 
 /**
@@ -58,6 +63,7 @@ fun StatsScreen(
                 StatsViewModel(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
+                    writingStatDao = application.container.writingStatDao,
                 )
             }
         },
@@ -114,6 +120,14 @@ fun StatsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                    }
+                    item {
+                        WritingTrendCard(
+                            trend = stats.trend,
+                            streakDays = stats.streakDays,
+                            averageWords = stats.averageWords,
+                            bestDay = stats.bestDay,
+                        )
                     }
                     item {
                         Text(
@@ -215,5 +229,116 @@ private fun BookRankRow(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
+    }
+}
+/** 近两周写作趋势与节奏指标。 */
+@Composable
+private fun WritingTrendCard(
+    trend: List<DailyWords>,
+    streakDays: Int,
+    averageWords: Int,
+    bestDay: DailyWords?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .padding(16.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.stats_trend),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = stringResource(R.string.stats_trend_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        TrendChart(trend = trend)
+        if (trend.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Text(
+                    text = WritingDay.shortLabel(trend.first().dateKey),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = WritingDay.shortLabel(trend.last().dateKey),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TrendMetric(
+                value = stringResource(R.string.stats_streak_value, streakDays),
+                label = stringResource(R.string.stats_streak),
+                modifier = Modifier.weight(1f),
+            )
+            TrendMetric(
+                value = stringResource(R.string.stats_average_value, averageWords),
+                label = stringResource(R.string.stats_average),
+                modifier = Modifier.weight(1f),
+            )
+            TrendMetric(
+                value = stringResource(R.string.stats_best_value, bestDay?.words ?: 0),
+                label = stringResource(R.string.stats_best),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** Canvas 自绘柱状趋势图，按峰值归一化，空白天用细浅色柱占位。 */
+@Composable
+private fun TrendChart(trend: List<DailyWords>, modifier: Modifier = Modifier) {
+    val barColor = MaterialTheme.colorScheme.primary
+    val emptyColor = MaterialTheme.colorScheme.outlineVariant
+    Canvas(modifier = modifier.fillMaxWidth().height(96.dp)) {
+        if (trend.isEmpty() || size.width <= 0f) return@Canvas
+        val maxWords = (trend.maxOfOrNull { it.words } ?: 0).coerceAtLeast(1)
+        val slot = size.width / trend.size
+        val gap = slot * 0.3f
+        val barWidth = slot - gap
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val minBar = 3.dp.toPx()
+        trend.forEachIndexed { index, day ->
+            val ratio = day.words.toFloat() / maxWords
+            val barHeight = if (day.words > 0) {
+                (size.height * ratio).coerceAtLeast(6.dp.toPx())
+            } else {
+                minBar
+            }
+            drawRoundRect(
+                color = if (day.words > 0) barColor else emptyColor,
+                topLeft = Offset(x = index * slot + gap / 2f, y = size.height - barHeight),
+                size = Size(width = barWidth, height = barHeight),
+                cornerRadius = radius,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrendMetric(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

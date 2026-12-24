@@ -7,15 +7,25 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
+import com.Yunmeng.love.core.database.dao.GeneratedNameDao
+import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
+import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 
 @Database(
-    entities = [NovelEntity::class, ChapterEntity::class, ReadProgressEntity::class],
-    version = 3,
+    entities = [
+        NovelEntity::class,
+        ChapterEntity::class,
+        ReadProgressEntity::class,
+        GeneratedNameEntity::class,
+        WritingStatEntity::class,
+    ],
+    version = 4,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -25,6 +35,10 @@ abstract class YunmengDatabase : RoomDatabase() {
     abstract fun chapterDao(): ChapterDao
 
     abstract fun readProgressDao(): ReadProgressDao
+
+    abstract fun generatedNameDao(): GeneratedNameDao
+
+    abstract fun writingStatDao(): WritingStatDao
 
     companion object {
         private const val DB_NAME = "yunmeng.db"
@@ -48,6 +62,35 @@ abstract class YunmengDatabase : RoomDatabase() {
          * 旧版 Flutter 用独立回收站目录 + 回收项表实现回收站，原生版正文在数据库内，
          * 用 deleted_at = 0 表示在架，非 0 表示移入回收站的时间戳。
          */
+        /**
+         * v3 -> v4：新增随机取名结果表与每日写作量表。
+         * 取名表按 name + style 唯一，重复生成直接忽略；写作量按本地日期一行一天累加。
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `generated_names` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`style` TEXT NOT NULL, " +
+                        "`favorite` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_generated_names_name_style` " +
+                        "ON `generated_names` (`name`, `style`)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `writing_stats` (" +
+                        "`dateKey` TEXT NOT NULL, " +
+                        "`wordsAdded` INTEGER NOT NULL, " +
+                        "`minutes` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`dateKey`))",
+                )
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -64,7 +107,7 @@ abstract class YunmengDatabase : RoomDatabase() {
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

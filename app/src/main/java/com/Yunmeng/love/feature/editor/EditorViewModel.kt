@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
+import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
@@ -17,6 +18,7 @@ import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
+import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.core.text.TextMetrics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,6 +56,7 @@ enum class ParagraphFormatOutcome {
 class EditorViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
+    private val writingStatDao: WritingStatDao,
     private val novelId: Long,
     private val chapterId: Long,
 ) : ViewModel() {
@@ -423,14 +426,20 @@ class EditorViewModel(
             }
             _saveState.value = SaveState.Saving
             val now = System.currentTimeMillis()
+            val newWordCount = TextMetrics.countWords(text)
             val updated = current.copy(
                 content = text,
-                wordCount = TextMetrics.countWords(text),
+                wordCount = newWordCount,
                 updatedAt = now,
             )
             chapterDao.update(updated)
             _chapter.value = updated
             savedSnapshot = text
+            // 统计只累加净增字数：删改不扣减，撤销回退也不产生负数。
+            val added = newWordCount - current.wordCount
+            if (added > 0) {
+                runCatching { writingStatDao.addWords(WritingDay.keyOf(now), added, now) }
+            }
             refreshNovelStats(now)
             _saveState.value = SaveState.Saved
         }

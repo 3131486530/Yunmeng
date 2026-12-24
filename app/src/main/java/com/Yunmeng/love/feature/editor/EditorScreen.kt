@@ -89,6 +89,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
+import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
@@ -146,6 +147,7 @@ fun EditorScreen(
                 EditorViewModel(
                     novelDao = container.novelDao,
                     chapterDao = container.chapterDao,
+                    writingStatDao = container.writingStatDao,
                     novelId = novelId,
                     chapterId = chapterId,
                 )
@@ -182,6 +184,7 @@ fun EditorScreen(
     var showRename by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
+    var showNameGen by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
     var titleEditing by remember { mutableStateOf(false) }
     val titleFocusRequester = remember { FocusRequester() }
@@ -540,6 +543,13 @@ fun EditorScreen(
                                     }
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_more_name_gen)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showNameGen = true
+                                },
+                            )
                         }
                     }
                 },
@@ -729,6 +739,9 @@ fun EditorScreen(
         }
     }
 
+    if (showNameGen) {
+        NameGenDialog(onDismiss = { showNameGen = false })
+    }
     if (showRename) {
         RenameChapterDialog(
             initialTitle = chapterTitleLabel,

@@ -1,0 +1,162 @@
+package com.Yunmeng.love.core.naming
+
+import kotlin.random.Random
+
+/** 取名风格。 */
+enum class NameStyle(val key: String) {
+    Classic("classic"),
+    Elegant("elegant"),
+    Japanese("japanese"),
+    Fantasy("fantasy"),
+    Modern("modern"),
+    ;
+
+    companion object {
+        fun ofKey(raw: String?): NameStyle = entries.firstOrNull { it.key == raw } ?: Classic
+    }
+}
+
+/** 单个风格的取词池：姓氏、双字名首字、双字名末字。 */
+internal class NamePool(
+    val surnames: List<String>,
+    val first: List<String>,
+    val second: List<String>,
+)
+
+/**
+ * 本地取名词库。
+ *
+ * 纯离线，不依赖网络与模型；每个风格给出姓氏池、双字名首字池与双字名末字池，
+ * 覆盖古风、雅致、日式、西幻、现代五类，复姓只出现在古风池。
+ */
+internal object NamePools {
+
+    val classic = NamePool(
+        surnames = listOf(
+            "沈", "谢", "顾", "陆", "苏", "宋", "江", "萧", "温", "裴",
+            "洛", "晏", "程", "崔", "薛", "宁", "秦", "傅", "卫", "岑",
+            "欧阳", "上官", "南宫", "慕容", "司徒", "独孤", "东方", "夏侯",
+        ),
+        first = listOf(
+            "云", "青", "长", "无", "子", "怀", "景", "承", "知", "望",
+            "清", "临", "疏", "瑾", "琉", "晚", "听", "南", "非", "若",
+            "书", "虞", "澈", "砚", "容", "寒", "砚", "鹤",
+        ),
+        second = listOf(
+            "舟", "辞", "之", "澜", "韬", "影", "枝", "衣", "客", "山",
+            "川", "雪", "月", "生", "年", "棠", "溪", "尘", "弦", "夜",
+        ),
+    )
+
+    val elegant = NamePool(
+        surnames = listOf(
+            "林", "苏", "沈", "温", "白", "许", "叶", "安", "孟", "柳",
+            "闻", "容", "冉", "舒", "曲", "岑", "沐", "微", "祝", "简",
+        ),
+        first = listOf(
+            "婉", "清", "静", "知", "如", "忆", "初", "月", "语", "书",
+            "念", "柔", "依", "望", "未", "枕", "栖", "浅", "悠", "棠",
+        ),
+        second = listOf(
+            "宁", "玉", "微", "书", "音", "柔", "晚", "南", "眠", "白",
+            "青", "吟", "葭", "若", "亦", "栎", "潇", "砚", "语", "归",
+        ),
+    )
+
+    val japanese = NamePool(
+        surnames = listOf(
+            "佐藤", "铃木", "高桥", "田中", "渡边", "伊藤", "山本", "中村",
+            "小林", "加藤", "吉田", "山田", "佐佐木", "山口", "松本", "井上",
+            "木村", "清水", "山崎", "森田", "池田", "桥本", "石川", "前田",
+        ),
+        first = listOf(
+            "樱", "凛", "葵", "结", "千", "雪", "春", "夏", "秋", "美",
+            "优", "真", "阳", "花", "莉", "柚", "枫", "澪", "栞", "遥",
+        ),
+        second = listOf(
+            "衣", "乃", "夏", "月", "希", "奈", "子", "绪", "叶", "音",
+            "织", "莉", "香", "爱", "凛", "花", "澄", "奈", "帆", "菜",
+        ),
+    )
+
+    val fantasy = NamePool(
+        surnames = listOf(
+            "罗兰", "温特", "布莱克", "格雷", "诺曼", "塞西尔", "阿尔文",
+            "埃文斯", "杜兰", "卡文迪许", "蒙塔古", "斯特林", "维斯特",
+            "奥斯本", "林德", "费舍尔", "霍尔", "兰斯", "伯德", "卡莱尔",
+        ),
+        first = listOf(
+            "艾", "伊", "塞", "薇", "奥", "莉", "诺", "安", "凯", "米",
+            "索", "菲", "德", "维", "希", "莱", "缪", "瑟", "娜", "黛",
+        ),
+        second = listOf(
+            "琳", "恩", "娅", "德", "尔", "丽丝", "娜", "斯", "温", "菲",
+            "洛", "文", "兰", "希", "拉", "妮", "雅", "莎", "娅", "克",
+        ),
+    )
+
+    val modern = NamePool(
+        surnames = listOf(
+            "王", "李", "张", "刘", "陈", "杨", "黄", "赵", "吴", "周",
+            "徐", "孙", "马", "朱", "胡", "郭", "何", "高", "林", "罗",
+        ),
+        first = listOf(
+            "子", "雨", "晨", "思", "宇", "嘉", "梓", "心", "一", "知",
+            "亦", "沐", "清", "若", "安", "逸", "锦", "南", "书", "星",
+        ),
+        second = listOf(
+            "涵", "宁", "辰", "然", "阳", "嘉", "萱", "恒", "瑶", "斐",
+            "桐", "言", "凡", "朵", "舟", "梁", "朗", "泽", "嫣", "辰",
+        ),
+    )
+
+    fun poolOf(style: NameStyle): NamePool = when (style) {
+        NameStyle.Classic -> classic
+        NameStyle.Elegant -> elegant
+        NameStyle.Japanese -> japanese
+        NameStyle.Fantasy -> fantasy
+        NameStyle.Modern -> modern
+    }
+}
+
+/**
+ * 离线随机取名。
+ *
+ * 生成规则：七成双字名、三成单字名；批次内不重复，并避开调用方传入的已有序号。
+ * 随机源可注入，便于测试或复现同一批姓名。
+ */
+object NameGenerator {
+
+    private const val MAX_ATTEMPTS_PER_NAME = 40
+
+    fun generate(
+        style: NameStyle,
+        count: Int,
+        exclude: Set<String> = emptySet(),
+        random: Random = Random.Default,
+    ): List<String> {
+        if (count <= 0) return emptyList()
+        val pool = NamePools.poolOf(style)
+        val surnames = pool.surnames.filter { it.isNotBlank() }
+        val first = pool.first.filter { it.isNotBlank() }
+        val second = pool.second.filter { it.isNotBlank() }
+        if (surnames.isEmpty() || first.isEmpty() || second.isEmpty()) return emptyList()
+
+        val picked = LinkedHashSet<String>()
+        var attempts = 0
+        val limit = count * MAX_ATTEMPTS_PER_NAME
+        while (picked.size < count && attempts < limit) {
+            attempts++
+            val surname = surnames[random.nextInt(surnames.size)]
+            val given = if (random.nextInt(10) < 3) {
+                first[random.nextInt(first.size)]
+            } else {
+                first[random.nextInt(first.size)] + second[random.nextInt(second.size)]
+            }
+            val name = surname + given
+            if (name in exclude || picked.contains(name)) continue
+            picked.add(name)
+        }
+        return picked.toList()
+    }
+}
