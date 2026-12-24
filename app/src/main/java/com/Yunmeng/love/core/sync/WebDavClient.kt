@@ -157,7 +157,11 @@ class WebDavClient(
         val folder = config.folderUrl.toHttpUrlOrNull() ?: return -1
         val segments = folder.pathSegments.filter { it.isNotEmpty() }
         var lastCode = 0
+        // 第一段是服务根（坚果云的 dav），它必然已存在，对它 MKCOL 会被拒；
+        // 从第二段起逐级创建，避免因根目录被拒而中断真正的建目录动作。
+        val startIndex = if (segments.size > 1) 1 else 0
         segments.forEachIndexed { index, _ ->
+            if (index < startIndex) return@forEachIndexed
             val partial = segments.subList(0, index + 1)
             val url = folder.newBuilder()
                 .encodedPath("/" + partial.joinToString("/") + "/")
