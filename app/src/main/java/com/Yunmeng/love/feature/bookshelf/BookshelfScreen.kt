@@ -53,13 +53,15 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
@@ -93,6 +95,8 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -493,52 +497,75 @@ private fun BookCoverItem(
             )
         }
 
-        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        stringResource(
-                            if (novel.coverUrl == null) R.string.bookshelf_cover_add else R.string.bookshelf_cover_change,
-                        ),
-                    )
-                },
-                leadingIcon = { Icon(imageVector = Icons.Filled.Image, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onPickCover()
-                },
-            )
-            if (novel.coverUrl != null) {
+        // Expressive 菜单：封面与置顶同组，删除单独成组，组内按位置取圆角。
+        val coverItemCount = if (novel.coverUrl != null) 2 else 1
+        val primaryItemCount = coverItemCount + 1
+        DropdownMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.bookshelf_cover_clear)) },
-                    leadingIcon = { Icon(imageVector = Icons.Filled.HideImage, contentDescription = null) },
                     onClick = {
                         menuExpanded = false
-                        onClearCover()
+                        onPickCover()
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                if (novel.coverUrl == null) R.string.bookshelf_cover_add else R.string.bookshelf_cover_change,
+                            ),
+                        )
+                    },
+                    shape = ExpressiveMenuItemShape(0, primaryItemCount),
+                    leadingIcon = { Icon(imageVector = Icons.Filled.Image, contentDescription = null) },
+                )
+                if (novel.coverUrl != null) {
+                    DropdownMenuItem(
+                        onClick = {
+                            menuExpanded = false
+                            onClearCover()
+                        },
+                        text = { Text(stringResource(R.string.bookshelf_cover_clear)) },
+                        shape = ExpressiveMenuItemShape(1, primaryItemCount),
+                        leadingIcon = { Icon(imageVector = Icons.Filled.HideImage, contentDescription = null) },
+                    )
+                }
+                DropdownMenuItem(
+                    onClick = {
+                        menuExpanded = false
+                        onTogglePin()
+                    },
+                    text = { Text(stringResource(if (novel.isPinned) R.string.bookshelf_unpin else R.string.bookshelf_pin)) },
+                    shape = ExpressiveMenuItemShape(primaryItemCount - 1, primaryItemCount),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (novel.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
+                            contentDescription = null,
+                        )
                     },
                 )
             }
-            DropdownMenuItem(
-                text = { Text(stringResource(if (novel.isPinned) R.string.bookshelf_unpin else R.string.bookshelf_pin)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = if (novel.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
-                        contentDescription = null,
-                    )
-                },
-                onClick = {
-                    menuExpanded = false
-                    onTogglePin()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.bookshelf_delete)) },
-                leadingIcon = { Icon(imageVector = Icons.Filled.Delete, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onDelete()
-                },
-            )
+            ExpressiveMenuGroupGap()
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
+                DropdownMenuItem(
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.bookshelf_delete),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    shape = ExpressiveMenuItemShape(0, 1),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                )
+            }
         }
     }
 }

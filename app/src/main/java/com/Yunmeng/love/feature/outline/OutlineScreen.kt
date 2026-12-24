@@ -17,20 +17,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +58,8 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 
 /**
  * 大纲编辑器：作品下的一棵树，支持新建、编辑、删除、同级排序与层级升降。
@@ -332,40 +338,53 @@ private fun OutlineNodeCard(
                         contentDescription = stringResource(R.string.outline_node_actions),
                     )
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_add_child)) },
-                        onClick = { menuOpen = false; onAddChild() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_edit)) },
-                        onClick = { menuOpen = false; onEdit() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_move_up)) },
-                        onClick = { menuOpen = false; onMoveUp() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_move_down)) },
-                        onClick = { menuOpen = false; onMoveDown() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_indent)) },
-                        onClick = { menuOpen = false; onIndent() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.outline_action_outdent)) },
-                        onClick = { menuOpen = false; onOutdent() },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.outline_action_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
+                // Expressive 菜单：结构操作与删除分成两组，删除项独立成块。
+                DropdownMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onAddChild() },
+                            text = { Text(text = stringResource(R.string.outline_action_add_child)) },
+                            shape = ExpressiveMenuItemShape(0, 6),
+                        )
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onEdit() },
+                            text = { Text(text = stringResource(R.string.outline_action_edit)) },
+                            shape = ExpressiveMenuItemShape(1, 6),
+                        )
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onMoveUp() },
+                            text = { Text(text = stringResource(R.string.outline_action_move_up)) },
+                            shape = ExpressiveMenuItemShape(2, 6),
+                        )
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onMoveDown() },
+                            text = { Text(text = stringResource(R.string.outline_action_move_down)) },
+                            shape = ExpressiveMenuItemShape(3, 6),
+                        )
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onIndent() },
+                            text = { Text(text = stringResource(R.string.outline_action_indent)) },
+                            shape = ExpressiveMenuItemShape(4, 6),
+                        )
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onOutdent() },
+                            text = { Text(text = stringResource(R.string.outline_action_outdent)) },
+                            shape = ExpressiveMenuItemShape(5, 6),
+                        )
+                    }
+                    ExpressiveMenuGroupGap()
+                    DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
+                        DropdownMenuItem(
+                            onClick = { menuOpen = false; onDelete() },
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.outline_action_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            shape = ExpressiveMenuItemShape(0, 1),
+                        )
+                    }
                 }
             }
         }
@@ -435,28 +454,42 @@ private fun OutlineEditDialog(
                             },
                         )
                     }
-                    DropdownMenu(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(text = stringResource(R.string.outline_chapter_none)) },
-                            onClick = {
-                                chapterMenuOpen = false
-                                onChapterChange(null)
-                            },
-                        )
-                        chapters.forEach { chapter ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = chapter.title.takeIf { it.isNotBlank() } ?: untitledLabel,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
+                    // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
+                    val chapterItemCount = chapters.size + 1
+                    DropdownMenuPopup(expanded = chapterMenuOpen, onDismissRequest = { chapterMenuOpen = false }) {
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                            SelectableDropdownMenuItem(
+                                selected = chapterId == null,
                                 onClick = {
                                     chapterMenuOpen = false
-                                    onChapterChange(chapter.id)
+                                    onChapterChange(null)
+                                },
+                                text = { Text(text = stringResource(R.string.outline_chapter_none)) },
+                                shapes = MenuDefaults.itemShape(0, chapterItemCount),
+                                selectedLeadingIcon = {
+                                    Icon(imageVector = Icons.Filled.Check, contentDescription = null)
                                 },
                             )
+                            chapters.forEachIndexed { index, chapter ->
+                                SelectableDropdownMenuItem(
+                                    selected = chapterId == chapter.id,
+                                    onClick = {
+                                        chapterMenuOpen = false
+                                        onChapterChange(chapter.id)
+                                    },
+                                    text = {
+                                        Text(
+                                            text = chapter.title.takeIf { it.isNotBlank() } ?: untitledLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    shapes = MenuDefaults.itemShape(index + 1, chapterItemCount),
+                                    selectedLeadingIcon = {
+                                        Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+                                    },
+                                )
+                            }
                         }
                     }
                 }

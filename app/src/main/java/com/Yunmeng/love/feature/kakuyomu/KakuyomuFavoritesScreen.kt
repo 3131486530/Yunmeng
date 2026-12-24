@@ -32,15 +32,17 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,6 +78,8 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -183,57 +187,63 @@ fun KakuyomuFavoritesScreen(
                                     contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
                                 )
                             }
-                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                KakuyomuFavoritesSort.entries.forEach { sort ->
-                                    DropdownMenuItem(
-                                        text = { Text(sortLabels.getValue(sort)) },
-                                        leadingIcon = {
-                                            if (state.sort == sort) {
-                                                Icon(Icons.Filled.Check, contentDescription = null)
-                                            } else {
-                                                Spacer(Modifier.size(24.dp))
-                                            }
-                                        },
+                            // Expressive 菜单：排序、只看更新、清除各自成组。
+                            val sortItemCount = KakuyomuFavoritesSort.entries.size
+                            DropdownMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
+                                    KakuyomuFavoritesSort.entries.forEachIndexed { index, sort ->
+                                        SelectableDropdownMenuItem(
+                                            selected = state.sort == sort,
+                                            onClick = {
+                                                menuExpanded = false
+                                                viewModel.setSort(sort)
+                                            },
+                                            text = { Text(sortLabels.getValue(sort)) },
+                                            shapes = MenuDefaults.itemShape(index, sortItemCount),
+                                            selectedLeadingIcon = {
+                                                Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+                                            },
+                                        )
+                                    }
+                                }
+                                ExpressiveMenuGroupGap()
+                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
+                                    SelectableDropdownMenuItem(
+                                        selected = state.onlyUpdated,
                                         onClick = {
                                             menuExpanded = false
-                                            viewModel.setSort(sort)
+                                            viewModel.toggleOnlyUpdated()
+                                        },
+                                        text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
+                                        shapes = MenuDefaults.itemShape(0, 1),
+                                        selectedLeadingIcon = {
+                                            Icon(imageVector = Icons.Filled.Check, contentDescription = null)
                                         },
                                     )
                                 }
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
-                                    leadingIcon = {
-                                        if (state.onlyUpdated) {
-                                            Icon(Icons.Filled.Check, contentDescription = null)
-                                        } else {
-                                            Spacer(Modifier.size(24.dp))
-                                        }
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        viewModel.toggleOnlyUpdated()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.kakuyomu_favorites_clear),
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        showClearConfirm = true
-                                    },
-                                )
+                                ExpressiveMenuGroupGap()
+                                DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            menuExpanded = false
+                                            showClearConfirm = true
+                                        },
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.kakuyomu_favorites_clear),
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        shape = ExpressiveMenuItemShape(0, 1),
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                    )
+                                }
                             }
                         }
                 },

@@ -37,16 +37,17 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -126,6 +127,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.font.FontFamily
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -420,136 +423,163 @@ fun EditorScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                        DropdownMenu(
+                        // Expressive 菜单：重命名、写作开关、行操作、创作辅助四组，组内按位置取圆角。
+                        DropdownMenuPopup(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_rename)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showRename = true
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (editorStyle.focusModeEnabled) {
-                                            stringResource(R.string.editor_focus_mode_on)
-                                        } else {
-                                            stringResource(R.string.editor_focus_mode_off)
-                                        },
-                                    )
-                                },
-                                leadingIcon = {
-                                    Checkbox(
-                                        checked = editorStyle.focusModeEnabled,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch { editorPreferences.setFocusMode(!editorStyle.focusModeEnabled) }
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_symbol_bar)) },
-                                leadingIcon = {
-                                    Checkbox(
-                                        checked = inputSettings.symbolBarVisible,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch {
-                                        editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_smart_indent)) },
-                                leadingIcon = {
-                                    Checkbox(
-                                        checked = inputSettings.smartIndentEnabled,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch {
-                                        editorPreferences.setSmartIndent(!inputSettings.smartIndentEnabled)
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_bracket_exit)) },
-                                leadingIcon = {
-                                    Checkbox(
-                                        checked = inputSettings.bracketEnterExitEnabled,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch {
-                                        editorPreferences.setBracketEnterExit(!inputSettings.bracketEnterExitEnabled)
-                                    }
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_line_select)) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    if (!viewModel.selectCurrentLine()) {
-                                        scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_line_delete)) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    if (!viewModel.deleteCurrentLine()) {
-                                        scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_line_move_up)) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    if (!viewModel.moveCurrentLine(up = true)) {
-                                        scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_line_move_down)) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    if (!viewModel.moveCurrentLine(up = false)) {
-                                        scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.editor_more_name_gen)) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showNameGen = true
-                                },
-                            )
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 4)) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showRename = true
+                                    },
+                                    text = { Text(stringResource(R.string.editor_rename)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 4)) {
+                                SelectableDropdownMenuItem(
+                                    selected = editorStyle.focusModeEnabled,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch { editorPreferences.setFocusMode(!editorStyle.focusModeEnabled) }
+                                    },
+                                    text = {
+                                        Text(
+                                            text = if (editorStyle.focusModeEnabled) {
+                                                stringResource(R.string.editor_focus_mode_on)
+                                            } else {
+                                                stringResource(R.string.editor_focus_mode_off)
+                                            },
+                                        )
+                                    },
+                                    shapes = MenuDefaults.itemShape(0, 4),
+                                    selectedLeadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                SelectableDropdownMenuItem(
+                                    selected = inputSettings.symbolBarVisible,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch {
+                                            editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_symbol_bar)) },
+                                    shapes = MenuDefaults.itemShape(1, 4),
+                                    selectedLeadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                SelectableDropdownMenuItem(
+                                    selected = inputSettings.smartIndentEnabled,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch {
+                                            editorPreferences.setSmartIndent(!inputSettings.smartIndentEnabled)
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
+                                    shapes = MenuDefaults.itemShape(2, 4),
+                                    selectedLeadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                SelectableDropdownMenuItem(
+                                    selected = inputSettings.bracketEnterExitEnabled,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch {
+                                            editorPreferences.setBracketEnterExit(!inputSettings.bracketEnterExitEnabled)
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_bracket_exit)) },
+                                    shapes = MenuDefaults.itemShape(3, 4),
+                                    selectedLeadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(2, 4)) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (!viewModel.selectCurrentLine()) {
+                                            scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_line_select)) },
+                                    shape = ExpressiveMenuItemShape(0, 4),
+                                )
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (!viewModel.deleteCurrentLine()) {
+                                            scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_line_delete)) },
+                                    shape = ExpressiveMenuItemShape(1, 4),
+                                )
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (!viewModel.moveCurrentLine(up = true)) {
+                                            scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_line_move_up)) },
+                                    shape = ExpressiveMenuItemShape(2, 4),
+                                )
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (!viewModel.moveCurrentLine(up = false)) {
+                                            scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_line_move_down)) },
+                                    shape = ExpressiveMenuItemShape(3, 4),
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(3, 4)) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showNameGen = true
+                                    },
+                                    text = { Text(stringResource(R.string.editor_more_name_gen)) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
                         }
                     }
                 },

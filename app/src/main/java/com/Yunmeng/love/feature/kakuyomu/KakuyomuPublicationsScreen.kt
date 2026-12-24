@@ -30,16 +30,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerticalAlignTop
-import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -47,8 +49,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -361,22 +365,36 @@ private fun FilterRow(
                     tint = if (month.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
-                    onClick = {
-                        monthMenu = false
-                        onMonth("")
-                    },
-                )
-                months.forEach { key ->
-                    DropdownMenuItem(
-                        text = { Text(monthLabel(key)) },
+            // Expressive 菜单：全部月份与各月份同组，当前月份带选中态。
+            val monthItemCount = months.size + 1
+            DropdownMenuPopup(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                    SelectableDropdownMenuItem(
+                        selected = month.isEmpty(),
                         onClick = {
                             monthMenu = false
-                            onMonth(key)
+                            onMonth("")
+                        },
+                        text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
+                        shapes = MenuDefaults.itemShape(0, monthItemCount),
+                        selectedLeadingIcon = {
+                            Icon(imageVector = Icons.Filled.Check, contentDescription = null)
                         },
                     )
+                    months.forEachIndexed { index, key ->
+                        SelectableDropdownMenuItem(
+                            selected = month == key,
+                            onClick = {
+                                monthMenu = false
+                                onMonth(key)
+                            },
+                            text = { Text(monthLabel(key)) },
+                            shapes = MenuDefaults.itemShape(index + 1, monthItemCount),
+                            selectedLeadingIcon = {
+                                Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+                            },
+                        )
+                    }
                 }
             }
         }

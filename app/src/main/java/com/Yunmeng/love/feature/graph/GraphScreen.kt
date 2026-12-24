@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -35,15 +36,18 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -91,6 +95,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import kotlin.math.max
 import kotlin.math.min
 
@@ -205,17 +210,21 @@ fun GraphScreen(
                                 contentDescription = stringResource(R.string.graph_more_actions),
                             )
                         }
-                        DropdownMenu(
+                        // Expressive 菜单：单项菜单取独立圆角面板。
+                        DropdownMenuPopup(
                             expanded = arrangeMenuOpen,
                             onDismissRequest = { arrangeMenuOpen = false },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text(resetViewLabel) },
-                                onClick = {
-                                    arrangeMenuOpen = false
-                                    viewModel.resetCamera()
-                                },
-                            )
+                            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        arrangeMenuOpen = false
+                                        viewModel.resetCamera()
+                                    },
+                                    text = { Text(resetViewLabel) },
+                                    shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
                         }
                     }
                 },
@@ -834,25 +843,39 @@ private fun NodeEditorDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    DropdownMenu(
+                    // Expressive 菜单：不关联与各章节同组，当前绑定章节带选中态。
+                    val chapterItemCount = chapters.size + 1
+                    DropdownMenuPopup(
                         expanded = chapterMenuOpen,
                         onDismissRequest = { chapterMenuOpen = false },
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.graph_chapter_none)) },
-                            onClick = {
-                                chapterId = null
-                                chapterMenuOpen = false
-                            },
-                        )
-                        chapters.forEach { chapter ->
-                            DropdownMenuItem(
-                                text = { Text(chapter.title) },
+                        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                            SelectableDropdownMenuItem(
+                                selected = chapterId == null,
                                 onClick = {
-                                    chapterId = chapter.id
+                                    chapterId = null
                                     chapterMenuOpen = false
                                 },
+                                text = { Text(stringResource(R.string.graph_chapter_none)) },
+                                shapes = MenuDefaults.itemShape(0, chapterItemCount),
+                                selectedLeadingIcon = {
+                                    Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+                                },
                             )
+                            chapters.forEachIndexed { index, chapter ->
+                                SelectableDropdownMenuItem(
+                                    selected = chapterId == chapter.id,
+                                    onClick = {
+                                        chapterId = chapter.id
+                                        chapterMenuOpen = false
+                                    },
+                                    text = { Text(chapter.title) },
+                                    shapes = MenuDefaults.itemShape(index + 1, chapterItemCount),
+                                    selectedLeadingIcon = {
+                                        Icon(imageVector = Icons.Filled.Check, contentDescription = null)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
