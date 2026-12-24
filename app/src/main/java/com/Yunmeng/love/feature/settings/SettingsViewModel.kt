@@ -45,11 +45,21 @@ class SettingsViewModel(
         _downloadState.value = DownloadUiState.Downloading(0)
         viewModelScope.launch {
             val fileName = available.downloadUrl.substringAfterLast('/').ifBlank { "update.apk" }
-            val result = updateInstaller.download(
-                url = available.downloadUrl,
-                fileName = fileName,
-                onProgress = { percent -> _downloadState.value = DownloadUiState.Downloading(percent) },
-            )
+            // 已有同版本安装包直接复用；顺手清理旧版本安装包，避免重复下载与堆积垃圾。
+            val cached = updateInstaller.cachedApk(fileName)
+            updateInstaller.clearStaleApks(keep = cached)
+            val result = if (cached != null) {
+                _downloadState.value = DownloadUiState.Downloading(100)
+                Result.success(cached)
+            } else {
+                updateInstaller.download(
+                    url = available.downloadUrl,
+                    fileName = fileName,
+                    onProgress = { percent ->
+                        _downloadState.value = DownloadUiState.Downloading(percent)
+                    },
+                )
+            }
             result
                 .onSuccess { apk ->
                     if (!updateInstaller.canInstallPackages()) {
