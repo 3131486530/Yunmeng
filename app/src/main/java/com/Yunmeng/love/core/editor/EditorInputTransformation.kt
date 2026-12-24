@@ -51,7 +51,7 @@ class EditorInputTransformation(
         val expected = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
         if (charAt(caret) != expected) return false
         // 撤掉这次换行，闭符号前移到 insertStart，光标随即停在闭符号右边
-        delete(insertStart, caret)
+        replace(insertStart, caret, "")
         selection = TextRange(caret)
         return true
     }
