@@ -34,9 +34,21 @@ class WriterViewModel(
             initialValue = emptyList(),
         )
 
+    /** 新建章节默认标题：第 N 章 + 一个全角空格占位。 */
+    private fun nextChapterTitle(): String {
+        val pattern = Regex("第\\s*(\\d+)\\s*章")
+        val maxIndex = chapters.value
+            .mapNotNull { chapter ->
+                pattern.find(chapter.title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+            .maxOrNull()
+        val next = (maxIndex ?: 0) + 1
+        return "第" + next + "章\u3000"
+    }
+
     fun addChapter(title: String, onCreated: (Long) -> Unit = {}) {
         val trimmed = title.trim()
-        val finalTitle = trimmed.ifEmpty { "第" + (chapters.value.size + 1) + "章" }
+        val finalTitle = trimmed.ifEmpty { nextChapterTitle() }
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val position = chapterDao.maxPosition(novelId) + 1
