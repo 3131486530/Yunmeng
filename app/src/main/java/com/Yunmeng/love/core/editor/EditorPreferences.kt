@@ -268,9 +268,9 @@ class EditorPreferences(private val context: Context) {
                 .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING),
             textColor = parseTextColor(prefs[KEY_TEXT_COLOR]),
             dialogueHighlightEnabled = prefs[KEY_DIALOGUE_HIGHLIGHT]
+                ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             dialogueHighlightColor = parseDialogueColor(prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR]),
             fontId = prefs[KEY_FONT_ID] ?: EditorStyle.DEFAULT_FONT_ID,
-                ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
             chapterHeaderVisible = prefs[KEY_CHAPTER_HEADER] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE,
             chapterHeaderColor = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]),

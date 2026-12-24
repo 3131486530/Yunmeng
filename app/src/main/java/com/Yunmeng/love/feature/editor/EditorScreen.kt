@@ -312,6 +312,15 @@ fun EditorScreen(
         )
     }
 
+    val appContext = LocalContext.current
+    var fontLibraryVersion by remember { mutableStateOf(0) }
+    val importedFonts = remember(appContext, fontLibraryVersion) {
+        EditorFontCatalog.importedFonts(appContext)
+    }
+
+    val editorFontFamily = remember(appContext, editorStyle.fontId, fontLibraryVersion) {
+        EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
+    }
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = bodyColor,
         fontFamily = editorFontFamily,
@@ -322,14 +331,6 @@ fun EditorScreen(
     )
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
-    val appContext = LocalContext.current
-    var fontLibraryVersion by remember { mutableStateOf(0) }
-    val importedFonts = remember(appContext, fontLibraryVersion) {
-        EditorFontCatalog.importedFonts(appContext)
-    }
-    val editorFontFamily = remember(appContext, editorStyle.fontId, fontLibraryVersion) {
-        EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
-    }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
