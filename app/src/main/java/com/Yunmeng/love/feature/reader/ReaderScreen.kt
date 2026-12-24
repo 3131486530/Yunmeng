@@ -67,6 +67,20 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderPaginator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -199,11 +213,8 @@ fun ReadingScreen(
 
     var showToc by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var chromeVisible by rememberSaveable { mutableStateOf(true) }
 
-    val paragraphs = remember(currentChapter?.id, currentChapter?.content) {
-        val raw = currentChapter?.content.orEmpty()
-        if (raw.isBlank()) emptyList() else raw.split("\n")
-    }
     val palette = remember(style.theme) { paletteOf(style.theme) }
     val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
         TextStyle(
@@ -212,32 +223,67 @@ fun ReadingScreen(
             fontFamily = if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
         )
     }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+
+    val chapterText = currentChapter?.content.orEmpty()
+    val paragraphStarts = remember(chapterText) { ReaderPaginator.paragraphStartsOf(chapterText) }
+
+    var pages by remember(currentChapter?.id) { mutableStateOf<List<ReaderPage>>(emptyList()) }
+    var pageIndex by remember(currentChapter?.id) { mutableIntStateOf(0) }
+    var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
+    var lastChapterId by remember { mutableStateOf<Long?>(null) }
+    var pendingLastPage by remember { mutableStateOf(false) }
+    var direction by remember { mutableIntStateOf(1) }
+    val pageAnim = remember { Animatable(1f) }
 
     val currentIndex = chapters.indexOfFirst { it.id == currentChapter?.id }
     val canGoPrevious = currentIndex > 0
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
+    fun saveCurrentPage() {
+        val page = pages.getOrNull(pageIndex) ?: return
+        viewModel.saveProgressNow(page.paragraphIndex)
+    }
+
+    fun goPage(delta: Int) {
+        if (pages.isEmpty()) return
+        direction = if (delta >= 0) 1 else -1
+        val target = pageIndex + delta
+        if (target in pages.indices) {
+            pageIndex = target
+            return
+        }
+        if (delta > 0) {
+            if (!canGoNext) return
+            pendingLastPage = false
+            viewModel.nextChapter()
+        } else {
+            if (!canGoPrevious) return
+            pendingLastPage = true
+            viewModel.previousChapter()
+        }
+    }
+
     fun leaveReader() {
-        viewModel.saveProgressNow(listState.firstVisibleItemIndex)
+        saveCurrentPage()
         onBack()
     }
 
     BackHandler { leaveReader() }
 
-    LaunchedEffect(currentChapter?.id, restoreIndex, paragraphs.size) {
-        if (paragraphs.isNotEmpty()) {
-            listState.scrollToItem(restoreIndex.coerceIn(0, paragraphs.lastIndex))
-        }
+    LaunchedEffect(pageIndex, pages) {
+        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+        anchorOffset = page.startOffset
+        pageAnim.snapTo(0f)
+        pageAnim.animateTo(1f, tween(READER_PAGE_ANIM_MILLIS))
     }
 
-    LaunchedEffect(currentChapter?.id) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .collectLatest { index ->
-                delay(700L)
-                viewModel.saveProgress(index)
-            }
+    LaunchedEffect(pageIndex, pages) {
+        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+        delay(READER_PROGRESS_DEBOUNCE_MILLIS)
+        viewModel.saveProgress(page.paragraphIndex)
     }
 
     Scaffold(
@@ -254,73 +300,158 @@ fun ReadingScreen(
                 headerNovelTitle.isNotBlank() -> headerNovelTitle
                 else -> headerUntitled
             }
-            KakuyomuCompactTopBar(
-                title = headerReaderTitle,
-                onBack = { leaveReader() },
-                containerColor = palette.background,
-                contentColor = palette.content,
-                actions = {
+            if (chromeVisible) {
+                KakuyomuCompactTopBar(
+                    title = headerReaderTitle,
+                    onBack = { leaveReader() },
+                    containerColor = palette.background,
+                    contentColor = palette.content,
+                    actions = {
                         IconButton(onClick = { showToc = true }) {
                             Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
                         }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(imageVector = Icons.Filled.Settings, contentDescription = stringResource(R.string.reader_settings))
                         }
-                },
-            )
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                LazyColumn(
-                    state = listState,
+                    },
+                )
+            }
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(palette.background)
+                    .padding(padding),
+            ) {
+                val horizontalPadding = 22.dp
+                val verticalPadding = 16.dp
+                val footerHeight = 26.dp
+                val textWidthPx = with(density) {
+                    (maxWidth - horizontalPadding * 2).roundToPx().coerceAtLeast(0)
+                }
+                val textHeightPx = with(density) {
+                    (maxHeight - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
+                }
+
+                val paginated = remember(chapterText, bodyStyle, textWidthPx, textHeightPx) {
+                    ReaderPaginator.paginate(
+                        text = chapterText,
+                        measurer = measurer,
+                        style = bodyStyle,
+                        widthPx = textWidthPx,
+                        heightPx = textHeightPx,
+                        layoutDirection = layoutDirection,
+                    )
+                }
+
+                LaunchedEffect(paginated, currentChapter?.id) {
+                    val chapterChanged = lastChapterId != currentChapter?.id
+                    lastChapterId = currentChapter?.id
+                    pages = paginated
+                    if (paginated.isEmpty()) {
+                        pageIndex = 0
+                        return@LaunchedEffect
+                    }
+                    val targetOffset = if (chapterChanged) {
+                        val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
+                        paragraphStarts[paragraphIndex]
+                    } else {
+                        anchorOffset
+                    }
+                    val targetIndex = if (chapterChanged && pendingLastPage) {
+                        paginated.lastIndex
+                    } else {
+                        paginated.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
+                    }
+                    pageIndex = targetIndex.coerceIn(0, paginated.lastIndex)
+                    pendingLastPage = false
+                }
+
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(palette.background)
-                        .padding(padding),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = horizontalPadding, vertical = verticalPadding),
                 ) {
-                    if (paragraphs.isEmpty()) {
-                        item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .pointerInput(paginated.size, currentIndex) {
+                                detectTapGestures { offset ->
+                                    val width = size.width.toFloat()
+                                    when {
+                                        offset.x < width / 3f -> {
+                                            chromeVisible = false
+                                            goPage(-1)
+                                        }
+                                        offset.x > width * 2f / 3f -> {
+                                            chromeVisible = false
+                                            goPage(1)
+                                        }
+                                        else -> chromeVisible = !chromeVisible
+                                    }
+                                }
+                            }
+                            .pointerInput(paginated.size, currentIndex) {
+                                val threshold = READER_SWIPE_THRESHOLD_DP.dp.toPx()
+                                var accumulated = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { accumulated = 0f },
+                                    onDragEnd = {
+                                        when {
+                                            accumulated <= -threshold -> goPage(1)
+                                            accumulated >= threshold -> goPage(-1)
+                                        }
+                                        accumulated = 0f
+                                    },
+                                ) { _, dragAmount -> accumulated += dragAmount }
+                            },
+                    ) {
+                        if (paginated.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.reader_chapter_empty),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.secondary,
                             )
-                        }
-                    } else {
-                        itemsIndexed(paragraphs) { _, paragraph ->
-                            if (paragraph.isBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                            } else {
-                                Column {
-                                    Text(text = paragraph, style = bodyStyle, color = palette.content)
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                }
-                            }
+                        } else {
+                            val pageText = paginated.getOrNull(pageIndex)?.textOf(chapterText).orEmpty()
+                            Text(
+                                text = pageText,
+                                style = bodyStyle,
+                                color = palette.content,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clipToBounds()
+                                    .graphicsLayer {
+                                        val progress = pageAnim.value
+                                        translationX = direction * (1f - progress) * size.width * 0.12f
+                                        alpha = 0.35f + 0.65f * progress
+                                    },
+                            )
                         }
                     }
-                    item {
-                        Column(modifier = Modifier.padding(top = 24.dp)) {
-                            HorizontalDivider(color = palette.secondary.copy(alpha = 0.3f))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                TextButton(onClick = { viewModel.previousChapter() }, enabled = canGoPrevious) {
-                                    Text(text = stringResource(R.string.reader_prev_chapter))
-                                }
-                                if (chapters.isNotEmpty() && currentIndex >= 0) {
-                                    Text(
-                                        text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.secondary,
-                                        modifier = Modifier.align(Alignment.CenterVertically),
-                                    )
-                                }
-                                TextButton(onClick = { viewModel.nextChapter() }, enabled = canGoNext) {
-                                    Text(text = stringResource(R.string.reader_next_chapter))
-                                }
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(footerHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.reader_page_position,
+                                pageIndex + 1,
+                                pages.size.coerceAtLeast(1),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.secondary,
+                        )
+                        if (chapters.isNotEmpty() && currentIndex >= 0) {
+                            Text(
+                                text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.secondary,
+                            )
                         }
                     }
                 }
@@ -348,8 +479,8 @@ fun ReadingScreen(
                         selected = chapter.id == currentChapter?.id,
                         onClick = {
                             showToc = false
+                            pendingLastPage = false
                             viewModel.openChapter(chapter.id)
-                            scope.launch { listState.scrollToItem(0) }
                         },
                     )
                 }
@@ -369,6 +500,10 @@ fun ReadingScreen(
         }
     }
 }
+
+private const val READER_PAGE_ANIM_MILLIS = 220
+private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
+private const val READER_SWIPE_THRESHOLD_DP = 48
 
 @Composable
 private fun TocRow(
