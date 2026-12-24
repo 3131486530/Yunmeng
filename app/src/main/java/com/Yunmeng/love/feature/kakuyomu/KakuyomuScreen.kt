@@ -80,6 +80,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveFilterIconButton
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 
 
 
@@ -344,7 +345,7 @@ private fun FilterBar(
                 checked = hideRead,
                 onCheckedChange = { onToggleHideRead() },
                 text = { Text(stringResource(R.string.kakuyomu_hide_read)) },
-                shape = MenuDefaults.itemShape(0, 1),
+                shape = ExpressiveMenuItemShape(0, 1),
             )
         }
     }
