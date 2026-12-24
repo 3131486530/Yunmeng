@@ -57,6 +57,8 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
 import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveFilterSheet
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveTopMenu
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
@@ -745,20 +747,20 @@ private fun UserEventTabFilter(
         onClick = { expanded = true },
         contentDescription = stringResource(R.string.kakuyomu_filter_tab),
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val entries = KakuyomuUserEventTab.entries
-            entries.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = tab == item,
-                    onClick = {
-                        expanded = false
-                        onTab(item)
-                    },
-                    text = { Text(stringResource(userEventTabLabelRes(item))) },
-                    shapes = MenuDefaults.itemShape(index, entries.size),
-                )
-            }
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_tab),
+        onDismissRequest = { expanded = false },
+    ) {
+        KakuyomuUserEventTab.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(userEventTabLabelRes(item)),
+                selected = tab == item,
+                onClick = {
+                    expanded = false
+                    onTab(item)
+                },
+            )
         }
     }
 }

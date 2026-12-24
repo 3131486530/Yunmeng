@@ -75,6 +75,10 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreLabelOf
 import java.time.Instant
 import java.time.ZoneId
 import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveFilterSheet
+import com.Yunmeng.love.ui.ExpressiveSectionTitle
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
+import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveTopMenu
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
@@ -288,78 +292,52 @@ private fun FilterBar(
         contentDescription = stringResource(R.string.kakuyomu_filter_tooltip),
         active = hideRead,
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_tooltip),
+        onDismissRequest = { expanded = false },
+    ) {
         if (searching) {
-            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_order))
-            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                val entries = KakuyomuSearchOrder.entries
-                entries.forEachIndexed { index, item ->
-                    ExpressiveMenuSelectableItem(
-                        selected = order == item,
-                        onClick = { onOrder(item) },
-                        text = { Text(item.label) },
-                        shapes = MenuDefaults.itemShape(index, entries.size),
-                    )
-                }
+            ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_order))
+            KakuyomuSearchOrder.entries.forEach { item ->
+                ExpressiveSheetChoiceRow(
+                    label = item.label,
+                    selected = order == item,
+                    onClick = { onOrder(item) },
+                )
             }
         } else {
-            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_genre))
-            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                val entries = KakuyomuRankingGenre.entries
-                entries.forEachIndexed { index, item ->
-                    ExpressiveMenuSelectableItem(
-                        selected = genre == item,
-                        onClick = { onGenre(item) },
-                        text = { Text(item.label) },
-                        shapes = MenuDefaults.itemShape(index, entries.size),
-                    )
-                }
+            ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_genre))
+            KakuyomuRankingGenre.entries.forEach { item ->
+                ExpressiveSheetChoiceRow(
+                    label = item.label,
+                    selected = genre == item,
+                    onClick = { onGenre(item) },
+                )
             }
-            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_period))
-            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                val entries = KakuyomuRankingPeriod.entries
-                entries.forEachIndexed { index, item ->
-                    ExpressiveMenuSelectableItem(
-                        selected = period == item,
-                        onClick = { onPeriod(item) },
-                        text = { Text(item.label) },
-                        shapes = MenuDefaults.itemShape(index, entries.size),
-                    )
-                }
+            ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_period))
+            KakuyomuRankingPeriod.entries.forEach { item ->
+                ExpressiveSheetChoiceRow(
+                    label = item.label,
+                    selected = period == item,
+                    onClick = { onPeriod(item) },
+                )
             }
-            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_length))
-            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                val entries = KakuyomuRankingLength.entries
-                entries.forEachIndexed { index, item ->
-                    ExpressiveMenuSelectableItem(
-                        selected = length == item,
-                        onClick = { onLength(item) },
-                        text = { Text(item.label) },
-                        shapes = MenuDefaults.itemShape(index, entries.size),
-                    )
-                }
+            ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_length))
+            KakuyomuRankingLength.entries.forEach { item ->
+                ExpressiveSheetChoiceRow(
+                    label = item.label,
+                    selected = length == item,
+                    onClick = { onLength(item) },
+                )
             }
         }
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            ExpressiveMenuSwitchItem(
-                checked = hideRead,
-                onCheckedChange = { onToggleHideRead() },
-                text = { Text(stringResource(R.string.kakuyomu_hide_read)) },
-                shape = ExpressiveMenuItemShape(0, 1),
-            )
-        }
+        ExpressiveSwitchRow(
+            label = stringResource(R.string.kakuyomu_hide_read),
+            checked = hideRead,
+            onCheckedChange = { onToggleHideRead() },
+        )
     }
-}
-
-/** 弹窗内分组标题：块与块之间靠标题区分题材、周期与篇幅。 */
-@Composable
-private fun FilterGroupTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-    )
 }
 
 @Composable

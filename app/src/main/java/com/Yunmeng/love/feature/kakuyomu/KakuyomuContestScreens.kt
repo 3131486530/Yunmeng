@@ -72,6 +72,9 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
 import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveFilterSheet
+import com.Yunmeng.love.ui.ExpressiveSectionTitle
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveTopMenu
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
@@ -997,29 +1000,28 @@ private fun ContestYearFilter(
         contentDescription = stringResource(R.string.kakuyomu_filter_year),
         active = year != 0,
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val count = years.size + 1
-            ExpressiveMenuSelectableItem(
-                selected = year == 0,
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_year),
+        onDismissRequest = { expanded = false },
+    ) {
+        ExpressiveSheetChoiceRow(
+            label = stringResource(R.string.kakuyomu_contest_year_all),
+            selected = year == 0,
+            onClick = {
+                expanded = false
+                onPick(0)
+            },
+        )
+        years.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(R.string.kakuyomu_contest_year_header, item.toString()),
+                selected = year == item,
                 onClick = {
                     expanded = false
-                    onPick(0)
+                    onPick(item)
                 },
-                text = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
-                shapes = MenuDefaults.itemShape(0, count),
             )
-            years.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = year == item,
-                    onClick = {
-                        expanded = false
-                        onPick(item)
-                    },
-                    text = { Text(stringResource(R.string.kakuyomu_contest_year_header, item.toString())) },
-                    shapes = MenuDefaults.itemShape(index + 1, count),
-                )
-            }
         }
     }
 }
@@ -1039,43 +1041,38 @@ private fun ContestWorksFilter(
         contentDescription = stringResource(R.string.kakuyomu_filter_order),
         active = category != 0,
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        ContestFilterTitle(stringResource(R.string.kakuyomu_filter_order))
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val entries = KakuyomuContestOrder.entries
-            entries.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = order == item,
-                    onClick = { onOrder(item) },
-                    text = { Text(stringResource(contestOrderLabelRes(item))) },
-                    shapes = MenuDefaults.itemShape(index, entries.size),
-                )
-            }
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_order),
+        onDismissRequest = { expanded = false },
+    ) {
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_order))
+        KakuyomuContestOrder.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(contestOrderLabelRes(item)),
+                selected = order == item,
+                onClick = { onOrder(item) },
+            )
         }
         if (departments.isNotEmpty()) {
-            ContestFilterTitle(stringResource(R.string.kakuyomu_filter_department))
-            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                val count = departments.size + 1
-                ExpressiveMenuSelectableItem(
-                    selected = category == 0,
+            ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_department))
+            ExpressiveSheetChoiceRow(
+                label = stringResource(R.string.kakuyomu_contest_department_all),
+                selected = category == 0,
+                onClick = {
+                    expanded = false
+                    onCategory(0)
+                },
+            )
+            departments.forEach { item ->
+                ExpressiveSheetChoiceRow(
+                    label = kakuyomuContestDepartmentTextOf(item.second),
+                    selected = category == item.first,
                     onClick = {
                         expanded = false
-                        onCategory(0)
+                        onCategory(item.first)
                     },
-                    text = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
-                    shapes = MenuDefaults.itemShape(0, count),
                 )
-                departments.forEachIndexed { index, item ->
-                    ExpressiveMenuSelectableItem(
-                        selected = category == item.first,
-                        onClick = {
-                            expanded = false
-                            onCategory(item.first)
-                        },
-                        text = { Text(kakuyomuContestDepartmentTextOf(item.second)) },
-                        shapes = MenuDefaults.itemShape(index + 1, count),
-                    )
-                }
             }
         }
     }
@@ -1087,13 +1084,3 @@ private fun contestOrderLabelRes(order: KakuyomuContestOrder): Int = when (order
     KakuyomuContestOrder.Latest -> R.string.kakuyomu_contest_order_latest
 }
 
-/** 弹窗内分组标题。 */
-@Composable
-private fun ContestFilterTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-    )
-}

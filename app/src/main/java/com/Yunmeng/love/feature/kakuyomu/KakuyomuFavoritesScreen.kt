@@ -78,6 +78,10 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
+import com.Yunmeng.love.ui.ExpressiveFilterSheet
+import com.Yunmeng.love.ui.ExpressiveSheetActionRow
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
+import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
@@ -199,54 +203,40 @@ fun KakuyomuFavoritesScreen(
                                     contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
                                 )
                             }
-                            // Expressive 菜单：排序与「只看更新」放在同一块内，清除单独一块。
-                            val sortItemCount = KakuyomuFavoritesSort.entries.size
-                            ExpressiveTopMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
-                                    KakuyomuFavoritesSort.entries.forEachIndexed { index, sort ->
-                                        ExpressiveMenuSelectableItem(
-                                            selected = state.sort == sort,
-                                            onClick = {
-                                                menuExpanded = false
-                                                viewModel.setSort(sort)
-                                            },
-                                            text = { Text(sortLabels.getValue(sort)) },
-                                            shapes = MenuDefaults.itemShape(index, sortItemCount),
-                                        )
-                                    }
-                                    ExpressiveMenuSwitchItem(
-                                        checked = state.onlyUpdated,
-                                        onCheckedChange = {
-                                            menuExpanded = false
-                                            viewModel.toggleOnlyUpdated()
-                                        },
-                                        text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
-                                        shape = ExpressiveMenuItemShape(sortItemCount, sortItemCount + 1),
-                                    )
-                                }
-                                ExpressiveMenuGroupGap()
-                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
-                                    ExpressiveMenuItem(
+                            ExpressiveFilterSheet(
+                                visible = menuExpanded,
+                                title = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                KakuyomuFavoritesSort.entries.forEach { sort ->
+                                    ExpressiveSheetChoiceRow(
+                                        label = sortLabels.getValue(sort),
+                                        selected = state.sort == sort,
                                         onClick = {
                                             menuExpanded = false
-                                            showClearConfirm = true
-                                        },
-                                        text = {
-                                            Text(
-                                                text = stringResource(R.string.kakuyomu_favorites_clear),
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        shape = ExpressiveMenuItemShape(0, 1),
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.Delete,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                            )
+                                            viewModel.setSort(sort)
                                         },
                                     )
                                 }
+                                ExpressiveSwitchRow(
+                                    label = stringResource(R.string.kakuyomu_favorites_only_updated),
+                                    checked = state.onlyUpdated,
+                                    onCheckedChange = {
+                                        menuExpanded = false
+                                        viewModel.toggleOnlyUpdated()
+                                    },
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                ExpressiveSheetActionRow(
+                                    label = stringResource(R.string.kakuyomu_favorites_clear),
+                                    onClick = {
+                                        menuExpanded = false
+                                        showClearConfirm = true
+                                    },
+                                    icon = Icons.Filled.Delete,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
                             }
                         }
                 },

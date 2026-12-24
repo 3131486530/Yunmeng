@@ -84,6 +84,9 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 import com.Yunmeng.love.core.kakuyomu.kakuyomuReleaseStateLabelOf
+import com.Yunmeng.love.ui.ExpressiveFilterSheet
+import com.Yunmeng.love.ui.ExpressiveSectionTitle
+import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
@@ -235,36 +238,31 @@ private fun GenreKindBar(
         contentDescription = stringResource(R.string.kakuyomu_filter_genre),
         active = kind != null,
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_genre))
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val entries = KakuyomuPublicationGenre.entries
-            entries.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = genre == item,
-                    onClick = { onGenre(item) },
-                    text = { Text(item.label) },
-                    shapes = MenuDefaults.itemShape(index, entries.size),
-                )
-            }
-        }
-        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_kind))
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val total = KakuyomuPublicationKind.entries.size + 1
-            ExpressiveMenuSelectableItem(
-                selected = kind == null,
-                onClick = { onKind(null) },
-                text = { Text(stringResource(R.string.kakuyomu_publication_list_kind_all)) },
-                shapes = MenuDefaults.itemShape(0, total),
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_genre),
+        onDismissRequest = { expanded = false },
+    ) {
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_genre))
+        KakuyomuPublicationGenre.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = item.label,
+                selected = genre == item,
+                onClick = { onGenre(item) },
             )
-            KakuyomuPublicationKind.entries.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = kind == item,
-                    onClick = { onKind(item) },
-                    text = { Text(item.label) },
-                    shapes = MenuDefaults.itemShape(index + 1, total),
-                )
-            }
+        }
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_kind))
+        ExpressiveSheetChoiceRow(
+            label = stringResource(R.string.kakuyomu_publication_list_kind_all),
+            selected = kind == null,
+            onClick = { onKind(null) },
+        )
+        KakuyomuPublicationKind.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = item.label,
+                selected = kind == item,
+                onClick = { onKind(item) },
+            )
         }
     }
 }
@@ -350,42 +348,37 @@ private fun FilterRow(
         contentDescription = stringResource(R.string.kakuyomu_filter_release),
         active = month.isNotEmpty(),
     )
-    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_release))
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val entries = KakuyomuPublicationRelease.entries
-            entries.forEachIndexed { index, item ->
-                ExpressiveMenuSelectableItem(
-                    selected = release == item,
-                    onClick = { onRelease(item) },
-                    text = { Text(stringResource(releaseLabelRes(item))) },
-                    shapes = MenuDefaults.itemShape(index, entries.size),
-                )
-            }
+    ExpressiveFilterSheet(
+        visible = expanded,
+        title = stringResource(R.string.kakuyomu_filter_release),
+        onDismissRequest = { expanded = false },
+    ) {
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_release))
+        KakuyomuPublicationRelease.entries.forEach { item ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(releaseLabelRes(item)),
+                selected = release == item,
+                onClick = { onRelease(item) },
+            )
         }
-        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_month))
-        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            val monthItemCount = months.size + 1
-            ExpressiveMenuSelectableItem(
-                selected = month.isEmpty(),
+        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_month))
+        ExpressiveSheetChoiceRow(
+            label = stringResource(R.string.kakuyomu_publication_list_month_all),
+            selected = month.isEmpty(),
+            onClick = {
+                expanded = false
+                onMonth("")
+            },
+        )
+        months.forEach { key ->
+            ExpressiveSheetChoiceRow(
+                label = monthLabel(key),
+                selected = month == key,
                 onClick = {
                     expanded = false
-                    onMonth("")
+                    onMonth(key)
                 },
-                text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
-                shapes = MenuDefaults.itemShape(0, monthItemCount),
             )
-            months.forEachIndexed { index, key ->
-                ExpressiveMenuSelectableItem(
-                    selected = month == key,
-                    onClick = {
-                        expanded = false
-                        onMonth(key)
-                    },
-                    text = { Text(monthLabel(key)) },
-                    shapes = MenuDefaults.itemShape(index + 1, monthItemCount),
-                )
-            }
         }
     }
 }
@@ -395,17 +388,6 @@ private fun releaseLabelRes(release: KakuyomuPublicationRelease): Int = when (re
     KakuyomuPublicationRelease.All -> R.string.kakuyomu_publication_list_release_all
     KakuyomuPublicationRelease.Released -> R.string.kakuyomu_publication_list_release_released
     KakuyomuPublicationRelease.Upcoming -> R.string.kakuyomu_publication_list_release_upcoming
-}
-
-/** 弹窗内分组标题：题材、介质、状态与月份各成一块。 */
-@Composable
-private fun FilterGroupTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-    )
 }
 
 @Composable
