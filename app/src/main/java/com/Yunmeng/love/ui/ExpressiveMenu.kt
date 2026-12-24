@@ -68,6 +68,7 @@ fun ExpressiveMenuGroupGap() {
  * Expressive 菜单面板：宽度铺满屏幕（左右各留 12dp），上下不再留空白填充，
  * 使组与组内的菜单项都撑满整块区域，点击反馈覆盖所在块的全部范围而不是只有文字附近。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveMenuSheet(
     expanded: Boolean,
