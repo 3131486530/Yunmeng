@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuGroupShapes
@@ -67,6 +68,7 @@ fun ExpressiveMenuGroupGap() {
  * 使组与组内的菜单项都撑满整块区域，点击反馈覆盖所在块的全部范围而不是只有文字附近。
  */
 @Suppress("UNUSED_PARAMETER")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveMenuPopup(
     expanded: Boolean,
@@ -294,6 +296,7 @@ fun ExpressiveMenuPanelHeader(
  * 仍然是浮层——独立窗口、圆角阴影、点击外部关闭，既不从底部滑出，也不是 AlertDialog。
  */
 @Suppress("UNUSED_PARAMETER")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveFloatingPanel(
     visible: Boolean,
@@ -366,6 +369,7 @@ internal fun expressiveTopPopoverMaxHeight(): Dp {
  * 顶栏下沿菜单：弹出的菜单顶端贴在顶部工具栏下面，整条向下展开。
  * 用于顶栏按钮触发的「更多」等菜单——锚定顶栏按钮会被屏幕边界夹住并盖住工具栏。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveTopMenu(
     expanded: Boolean,
@@ -386,6 +390,7 @@ fun ExpressiveTopMenu(
  * 顶栏下沿面板：自带圆角容器的浮层，顶端同样贴在顶部工具栏下面。
  * 用于资料较多的面板（如编辑器排版），与 [ExpressiveTopMenu] 只差一层容器。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpressiveTopPanel(
     visible: Boolean,

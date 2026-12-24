@@ -18,10 +18,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
  * 完全离线：词库在本地，生成结果落库去重，支持收藏与一键复制，
  * 复制走系统剪贴板，不申请任何额外权限。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NameGenDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
