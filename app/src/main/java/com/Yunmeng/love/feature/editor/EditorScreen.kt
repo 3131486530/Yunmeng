@@ -121,6 +121,7 @@ import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveFloatingPanel
 import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
 import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
@@ -427,44 +428,51 @@ fun EditorScreen(
                                 style = MaterialTheme.typography.titleSmall,
                             )
                         }
-                        // 排版面板与「更多」菜单、长按条目弹出的是同一浮层形态：
-                        // 锚定排版按钮悬浮展开，不再使用居中弹窗。
-                        EditorStylePanel(
-                            style = editorStyle,
-                            paragraphSettings = paragraphSettings,
-                            onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
-                            onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
-                            onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
-                            onToggleParagraphGap = { enabled ->
-                            scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
-                            },
-                            onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
-                            onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
-                            onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
-                            onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
-                            onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
-                            onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
-                            onToggleDialogueHighlight = { enabled ->
-                            scope.launch { editorPreferences.setDialogueHighlight(enabled) }
-                            },
-                            onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
-                            importedFonts = importedFonts,
-                            onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
-                            onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
-                            onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
-                            onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
-                            onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
-                            onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
-                            onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
-                            onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
-                            onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
-                            onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
-                            onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
-                            onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
-                            onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
-                            onReset = { scope.launch { editorPreferences.reset() } },
-                            onDismiss = { showStyle = false },
-                        )
+                        // 排版内容很长，锚定顶栏按钮会被屏幕顶部夹住、盖住工具栏，
+                        // 因此改用居中悬浮面板：仍是浮层（圆角阴影、点外部关闭），不是对话框。
+                        if (showStyle) {
+                            ExpressiveFloatingPanel(
+                                visible = showStyle,
+                                onDismissRequest = { showStyle = false },
+                            ) {
+                                    EditorStylePanel(
+                                style = editorStyle,
+                                paragraphSettings = paragraphSettings,
+                                onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
+                                onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
+                                onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
+                                onToggleParagraphGap = { enabled ->
+                                scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
+                                },
+                                onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
+                                onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
+                                onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
+                                onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
+                                onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
+                                onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
+                                onToggleDialogueHighlight = { enabled ->
+                                scope.launch { editorPreferences.setDialogueHighlight(enabled) }
+                                },
+                                onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
+                                importedFonts = importedFonts,
+                                onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
+                                onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
+                                onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
+                                onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
+                                onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
+                                onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
+                                onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
+                                onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
+                                onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
+                                onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
+                                onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
+                                onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
+                                onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
+                                onReset = { scope.launch { editorPreferences.reset() } },
+                                onDismiss = { showStyle = false },
+                            )
+                            }
+                        }
                     }
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 /**
  * 菜单项形状：组内项一律为直角矩形，圆角只由所属分组容器裁切，
@@ -278,6 +281,46 @@ fun ExpressiveMenuPanelHeader(
         }
     }
 }
+
+/**
+ * 居中悬浮面板：触发控件位于屏幕边缘（如顶部工具栏）时使用。
+ * 仍然是浮层——独立窗口、圆角阴影、点击外部关闭，既不从底部滑出，也不是 AlertDialog。
+ */
+@Composable
+fun ExpressiveFloatingPanel(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!visible) return
+    val configuration = LocalConfiguration.current
+    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
+    val maxHeightDp = maxOf(
+        (configuration.screenHeightDp * MenuPanelHeightFraction).toInt(),
+        MenuPanelMinHeightDp.toInt(),
+    )
+    Popup(
+        alignment = Alignment.Center,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            modifier = modifier
+                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
+                .heightIn(max = maxHeightDp.dp),
+            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = MenuDefaults.TonalElevation,
+            shadowElevation = ExpressiveFloatingPanelShadow,
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+private val ExpressiveFloatingPanelCorner = 28.dp
+private val ExpressiveFloatingPanelShadow = 12.dp
 
 private const val MenuPanelHorizontalMargin = 12
 private const val MenuPanelMinWidth = 240

@@ -591,19 +591,12 @@ private fun ReaderTocPanel(
     onClose: () -> Unit,
     onPick: (Long) -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = expressiveMenuPanelMaxHeight()),
-        contentPadding = PaddingValues(bottom = 8.dp),
-    ) {
-        item {
-            ExpressiveMenuPanelHeader(
-                title = stringResource(R.string.reader_toc),
-                onClose = onClose,
-            )
-        }
-        itemsIndexed(chapters) { index, chapter ->
+    ExpressiveMenuPanelScrollColumn {
+        ExpressiveMenuPanelHeader(
+            title = stringResource(R.string.reader_toc),
+            onClose = onClose,
+        )
+        chapters.forEachIndexed { index, chapter ->
             TocRow(
                 chapter = chapter,
                 index = index,
@@ -611,6 +604,7 @@ private fun ReaderTocPanel(
                 onClick = { onPick(chapter.id) },
             )
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
