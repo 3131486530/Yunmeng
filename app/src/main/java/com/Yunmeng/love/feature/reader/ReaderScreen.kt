@@ -390,14 +390,12 @@ fun ReadingScreen(
             ) {
                 val horizontalPadding = 22.dp
                 val verticalPadding = 16.dp
-                // 顶栏高度作为恒定的顶部留白，正文不会随顶栏显隐改变高度或被遮挡。
-                val topBarInset = READER_TOP_BAR_HEIGHT
                 val footerHeight = 26.dp
                 val textWidthPx = with(density) {
                     (maxWidth - horizontalPadding * 2).roundToPx().coerceAtLeast(0)
                 }
                 val textHeightPx = with(density) {
-                    (maxHeight - topBarInset - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
+                    (maxHeight - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
                 }
 
                 val paginated = remember(chapterText, bodyStyle, textWidthPx, textHeightPx) {
@@ -437,12 +435,7 @@ fun ReadingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = verticalPadding + topBarInset,
-                            bottom = verticalPadding,
-                        ),
+                        .padding(horizontal = horizontalPadding, vertical = verticalPadding),
                 ) {
                     Box(
                         modifier = Modifier
@@ -490,12 +483,13 @@ fun ReadingScreen(
                             )
                         }
                     }
+                    // 底部只保留页码，放在原先章节位置（右端）。
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(footerHeight),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                     ) {
                         Text(
                             text = stringResource(
@@ -506,13 +500,6 @@ fun ReadingScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.secondary,
                         )
-                        if (chapters.isNotEmpty() && currentIndex >= 0) {
-                            Text(
-                                text = stringResource(R.string.reader_chapter_position, currentIndex + 1, chapters.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.secondary,
-                            )
-                        }
                     }
                 }
                 if (chromeVisible) {
@@ -632,9 +619,6 @@ fun ReadingScreen(
 
 private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
 private const val READER_SWIPE_THRESHOLD_DP = 48
-
-/** 轻小说统一顶栏标题行的固定高度，作为正文顶部恒定留白，避免顶栏显隐引起重新分页。 */
-private val READER_TOP_BAR_HEIGHT = 38.dp
 
 @Composable
 private fun TocRow(

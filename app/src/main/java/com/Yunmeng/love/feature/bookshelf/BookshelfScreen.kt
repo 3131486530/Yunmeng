@@ -32,6 +32,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -75,6 +78,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -298,8 +304,22 @@ private fun BookshelfTopBar(
     onDelete: () -> Unit,
     onExit: () -> Unit,
 ) {
+    // 状态栏在当前页面之上由根容器负责背景，颜色与顶栏不一致会形成一道色差。
+    // 这里在顶栏坐标系内向状态栏区域补绘同色块，让顶栏视觉上覆盖状态栏，且不改变任何布局位移。
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val barColor = MaterialTheme.colorScheme.surface
     KakuyomuCompactTopBar(
         title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
+        modifier = Modifier.drawBehind {
+            val extra = statusBarTop.toPx()
+            if (extra > 0f) {
+                drawRect(
+                    color = barColor,
+                    topLeft = Offset(0f, -extra),
+                    size = Size(size.width, extra),
+                )
+            }
+        },
         actions = {
             if (batchMode) {
                 IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
