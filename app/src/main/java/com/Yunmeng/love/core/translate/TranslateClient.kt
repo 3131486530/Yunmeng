@@ -120,8 +120,8 @@ class TranslateClient(
         val error = runCatching {
             Json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
         }.getOrNull() ?: return null
-        val errorCode = error["code"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-        val message = error["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val errorCode = runCatching { error["code"]?.jsonPrimitive?.content }.getOrNull()?.trim().orEmpty()
+        val message = runCatching { error["message"]?.jsonPrimitive?.content }.getOrNull()?.trim().orEmpty()
         if (errorCode.isEmpty() && message.isEmpty()) return null
         val hint = when (errorCode) {
             "model_not_found" -> "模型不可用：当前 API Key 或账户分组不支持这个模型，请填文档里的模型 ID"
