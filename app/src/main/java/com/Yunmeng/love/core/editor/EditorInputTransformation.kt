@@ -48,7 +48,7 @@ class EditorInputTransformation(
         if (expected != closeChar) return false
         // 已经跳出过一次（闭合符号前就是换行）时不重复处理
         if (current.getOrNull(insertStart - 2) == NEWLINE_CHAR) return false
-        insert(caret, NEWLINE)
+        replace(caret, caret, NEWLINE)
         selection = TextRange(caret + 1)
         return true
     }
@@ -65,7 +65,7 @@ class EditorInputTransformation(
         if (indent.isEmpty()) return
         // 下一行已经带相同缩进时不重复叠加
         if (startsWithAt(current, caret, indent)) return
-        insert(caret, indent)
+        replace(caret, caret, indent)
         selection = TextRange(caret + indent.length)
     }
 

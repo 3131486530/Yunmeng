@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
@@ -128,6 +129,19 @@ class EditorViewModel(
             }
             loaded = true
             observeTextChanges()
+            observeTitleChanges()
+        }
+    }
+
+    /** 标题编辑只做防抖提交，与正文自动保存分离，两套状态互不触发。 */
+    private fun observeTitleChanges() {
+        viewModelScope.launch {
+            snapshotFlow { titleState.text.toString() }
+                .drop(1)
+                .collectLatest {
+                    delay(TITLE_SAVE_DELAY_MS)
+                    commitTitle()
+                }
         }
     }
 
@@ -212,9 +226,9 @@ class EditorViewModel(
     /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
     fun insertSymbol(symbol: EditorSymbol) {
         val source = textState.text
-        val selection = textState.selection
-        val start = minOf(selection.start, selection.end).coerceIn(0, source.length)
-        val end = maxOf(selection.start, selection.end).coerceIn(0, source.length)
+        val sel = textState.selection
+        val start = minOf(sel.start, sel.end).coerceIn(0, source.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, source.length)
         val insertion = EditorSymbols.insertionFor(
             symbol = symbol,
             source = source,
@@ -438,5 +452,6 @@ class EditorViewModel(
 
     private companion object {
         const val AUTO_SAVE_DELAY_MS = 700L
+        const val TITLE_SAVE_DELAY_MS = 800L
     }
 }
