@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MenuBook
@@ -61,6 +62,7 @@ fun WriterScreen(
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
     onReadChapter: (Long) -> Unit,
+    onOpenOutline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -108,6 +110,14 @@ fun WriterScreen(
                 title = novelTitleLabel,
                 subtitle = stringResource(R.string.novel_meta, chapters.size, totalWords),
                 onBack = onBack,
+                actions = {
+                    IconButton(onClick = onOpenOutline) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountTree,
+                            contentDescription = stringResource(R.string.outline_entry),
+                        )
+                    }
+                },
             )
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 if (chapters.isEmpty()) {

@@ -37,6 +37,10 @@ object Routes {
     const val WRITER_ROUTE = "writer/{novelId}"
     fun writer(novelId: Long) = "writer/$novelId"
 
+    // 大纲编辑器：从写作台顶部进入，操作的是同一部作品的大纲树
+    const val OUTLINE_ROUTE = "outline/{novelId}"
+    fun outline(novelId: Long) = "outline/$novelId"
+
     const val EDITOR_ROUTE = "editor/{novelId}/{chapterId}"
     fun editor(novelId: Long, chapterId: Long) = "editor/$novelId/$chapterId"
 

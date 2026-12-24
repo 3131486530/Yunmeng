@@ -8,11 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
+import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
+import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
@@ -24,8 +26,9 @@ import com.Yunmeng.love.core.database.entity.ReadProgressEntity
         ReadProgressEntity::class,
         GeneratedNameEntity::class,
         WritingStatEntity::class,
+        OutlineNodeEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -39,6 +42,8 @@ abstract class YunmengDatabase : RoomDatabase() {
     abstract fun generatedNameDao(): GeneratedNameDao
 
     abstract fun writingStatDao(): WritingStatDao
+
+    abstract fun outlineNodeDao(): OutlineNodeDao
 
     companion object {
         private const val DB_NAME = "yunmeng.db"
@@ -91,6 +96,37 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5：新增大纲节点表。
+         * 一个作品一棵树，parent_id 为 NULL 表示顶层；sort_rank 存 LexoRank 排序键，
+         * 同级插入只改一行，不做整段重排。
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `outline_nodes` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`novel_id` INTEGER NOT NULL, " +
+                        "`parent_id` INTEGER, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`summary` TEXT NOT NULL, " +
+                        "`sort_rank` TEXT NOT NULL, " +
+                        "`chapter_id` INTEGER, " +
+                        "`collapsed` INTEGER NOT NULL, " +
+                        "`created_at` INTEGER NOT NULL, " +
+                        "`updated_at` INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_outline_nodes_novel_id` " +
+                        "ON `outline_nodes` (`novel_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_outline_nodes_parent_id` " +
+                        "ON `outline_nodes` (`parent_id`)",
+                )
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -107,7 +143,7 @@ abstract class YunmengDatabase : RoomDatabase() {
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

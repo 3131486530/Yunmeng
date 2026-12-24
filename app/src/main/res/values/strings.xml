@@ -516,4 +516,31 @@
     <string name="stats_average_value">%1$d 字</string>
     <string name="stats_best">单日最高</string>
     <string name="stats_best_value">%1$d 字</string>
+
+    <string name="outline_title">大纲</string>
+    <string name="outline_entry">大纲</string>
+    <string name="outline_node_count">共 %1$d 个节点</string>
+    <string name="outline_empty_title">还没有大纲</string>
+    <string name="outline_empty_desc">点右下角新建第一个节点，再逐层展开分卷、分章、场景</string>
+    <string name="outline_new_root">新建大纲节点</string>
+    <string name="outline_new_node">新建节点</string>
+    <string name="outline_edit_node">编辑节点</string>
+    <string name="outline_default_title">新节点</string>
+    <string name="outline_field_title">标题</string>
+    <string name="outline_field_summary">梗概</string>
+    <string name="outline_field_chapter">对应章节</string>
+    <string name="outline_chapter_none">不关联章节</string>
+    <string name="outline_chapter_bound">对应章节：%1$s</string>
+    <string name="outline_expand">展开子节点</string>
+    <string name="outline_collapse">收起子节点</string>
+    <string name="outline_node_actions">节点操作</string>
+    <string name="outline_action_add_child">新建子节点</string>
+    <string name="outline_action_edit">编辑</string>
+    <string name="outline_action_move_up">上移</string>
+    <string name="outline_action_move_down">下移</string>
+    <string name="outline_action_indent">降一级</string>
+    <string name="outline_action_outdent">升一级</string>
+    <string name="outline_action_delete">删除节点</string>
+    <string name="outline_delete_node">删除节点</string>
+    <string name="outline_delete_message">将删除「%1$s」及其所有子节点，删除后无法恢复。</string>
 </resources>
