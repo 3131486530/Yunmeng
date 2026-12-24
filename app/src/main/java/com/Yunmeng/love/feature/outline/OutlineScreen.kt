@@ -66,6 +66,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -347,7 +348,7 @@ private fun OutlineNodeCard(
                     )
                 }
                 // Expressive 菜单：结构操作与删除分成两组，删除项独立成块。
-                ExpressiveMenuPopup(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                ExpressiveTopMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                         ExpressiveMenuItem(
                             onClick = { menuOpen = false; onAddChild() },

@@ -56,6 +56,14 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
 import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
+import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveTopMenu
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveFilterIconButton
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
 
 
 
@@ -94,6 +102,15 @@ fun KakuyomuUserEventsScreen(
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.kakuyomu_user_event_list_title),
                 onBack = onBack,
+                actions = {
+                    UserEventTabFilter(
+                        tab = state.tab,
+                        onTab = {
+                            viewModel.setTab(it)
+                            scope.launch { listState.scrollToItem(0) }
+                        },
+                    )
+                },
             ) {
                 Column(
                     modifier = Modifier
@@ -105,25 +122,6 @@ fun KakuyomuUserEventsScreen(
                         onKeywordChange = viewModel::setKeyword,
                         onClear = viewModel::clearKeyword,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.tab == KakuyomuUserEventTab.Opened,
-                            onClick = {
-                                viewModel.setTab(KakuyomuUserEventTab.Opened)
-                                scope.launch { listState.scrollToItem(0) }
-                            },
-                            label = { Text(stringResource(R.string.kakuyomu_user_event_tab_opened)) },
-                        )
-                        FilterChip(
-                            selected = state.tab == KakuyomuUserEventTab.Closed,
-                            onClick = {
-                                viewModel.setTab(KakuyomuUserEventTab.Closed)
-                                scope.launch { listState.scrollToItem(0) }
-                            },
-                            label = { Text(stringResource(R.string.kakuyomu_user_event_tab_closed)) },
-                        )
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(
@@ -734,4 +732,39 @@ private fun UserEventEmptyRow(title: String, hint: String) {
             )
         }
     }
+}
+
+/** 顶栏状态筛选：点击后在顶部工具栏下方展开状态弹窗。 */
+@Composable
+private fun UserEventTabFilter(
+    tab: KakuyomuUserEventTab,
+    onTab: (KakuyomuUserEventTab) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_tab),
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val entries = KakuyomuUserEventTab.entries
+            entries.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = tab == item,
+                    onClick = {
+                        expanded = false
+                        onTab(item)
+                    },
+                    text = { Text(stringResource(userEventTabLabelRes(item))) },
+                    shapes = MenuDefaults.itemShape(index, entries.size),
+                )
+            }
+        }
+    }
+}
+
+/** 活动状态文案键。 */
+private fun userEventTabLabelRes(tab: KakuyomuUserEventTab): Int = when (tab) {
+    KakuyomuUserEventTab.Opened -> R.string.kakuyomu_user_event_tab_opened
+    KakuyomuUserEventTab.Closed -> R.string.kakuyomu_user_event_tab_closed
 }

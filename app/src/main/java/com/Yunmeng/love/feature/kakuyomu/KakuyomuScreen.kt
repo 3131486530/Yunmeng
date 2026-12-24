@@ -74,6 +74,12 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreLabelOf
 import java.time.Instant
 import java.time.ZoneId
+import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveTopMenu
+import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 
 
 
@@ -120,6 +126,21 @@ fun KakuyomuScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.kakuyomu_title),
+                actions = {
+                    FilterBar(
+                        searching = searching,
+                        genre = state.genre,
+                        period = state.period,
+                        length = state.length,
+                        order = state.order,
+                        hideRead = state.hideRead,
+                        onGenre = viewModel::setGenre,
+                        onPeriod = viewModel::setPeriod,
+                        onLength = viewModel::setLength,
+                        onOrder = viewModel::setOrder,
+                        onToggleHideRead = { viewModel.toggleHideRead() },
+                    )
+                },
             ) {
                 Column(
                     modifier = Modifier
@@ -154,20 +175,6 @@ fun KakuyomuScreen(
                             onClear = { viewModel.clearHistory() },
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    FilterBar(
-                        searching = searching,
-                        genre = state.genre,
-                        period = state.period,
-                        length = state.length,
-                        order = state.order,
-                        hideRead = state.hideRead,
-                        onGenre = viewModel::setGenre,
-                        onPeriod = viewModel::setPeriod,
-                        onLength = viewModel::setLength,
-                        onOrder = viewModel::setOrder,
-                        onToggleHideRead = { viewModel.toggleHideRead() },
-                    )
                 }
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -274,58 +281,84 @@ private fun FilterBar(
     onOrder: (KakuyomuSearchOrder) -> Unit,
     onToggleHideRead: () -> Unit,
 ) {
-    val hideReadChip: @Composable () -> Unit = {
-        FilterChipItem(
-            label = stringResource(R.string.kakuyomu_hide_read),
-            selected = hideRead,
-            onClick = onToggleHideRead,
-        )
-    }
-    if (searching) {
-        ChipRow {
-            KakuyomuSearchOrder.entries.forEach { item ->
-                FilterChipItem(
-                    label = item.label,
-                    selected = order == item,
-                    onClick = { onOrder(item) },
-                )
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_tooltip),
+        active = hideRead,
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (searching) {
+            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_order))
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                val entries = KakuyomuSearchOrder.entries
+                entries.forEachIndexed { index, item ->
+                    ExpressiveMenuSelectableItem(
+                        selected = order == item,
+                        onClick = { onOrder(item) },
+                        text = { Text(item.label) },
+                        shapes = MenuDefaults.itemShape(index, entries.size),
+                    )
+                }
             }
-            FilterSeparator()
-            hideReadChip()
+        } else {
+            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_genre))
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                val entries = KakuyomuRankingGenre.entries
+                entries.forEachIndexed { index, item ->
+                    ExpressiveMenuSelectableItem(
+                        selected = genre == item,
+                        onClick = { onGenre(item) },
+                        text = { Text(item.label) },
+                        shapes = MenuDefaults.itemShape(index, entries.size),
+                    )
+                }
+            }
+            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_period))
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                val entries = KakuyomuRankingPeriod.entries
+                entries.forEachIndexed { index, item ->
+                    ExpressiveMenuSelectableItem(
+                        selected = period == item,
+                        onClick = { onPeriod(item) },
+                        text = { Text(item.label) },
+                        shapes = MenuDefaults.itemShape(index, entries.size),
+                    )
+                }
+            }
+            FilterGroupTitle(stringResource(R.string.kakuyomu_filter_length))
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                val entries = KakuyomuRankingLength.entries
+                entries.forEachIndexed { index, item ->
+                    ExpressiveMenuSelectableItem(
+                        selected = length == item,
+                        onClick = { onLength(item) },
+                        text = { Text(item.label) },
+                        shapes = MenuDefaults.itemShape(index, entries.size),
+                    )
+                }
+            }
         }
-        return
-    }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        ChipRow {
-            KakuyomuRankingGenre.entries.forEach { item ->
-                FilterChipItem(
-                    label = item.label,
-                    selected = genre == item,
-                    onClick = { onGenre(item) },
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        ChipRow {
-            KakuyomuRankingPeriod.entries.forEach { item ->
-                FilterChipItem(
-                    label = item.label,
-                    selected = period == item,
-                    onClick = { onPeriod(item) },
-                )
-            }
-            FilterSeparator()
-            KakuyomuRankingLength.entries.forEach { item ->
-                FilterChipItem(
-                    label = item.label,
-                    selected = length == item,
-                    onClick = { onLength(item) },
-                )
-            }
-            FilterSeparator()
-            hideReadChip()
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            ExpressiveMenuSwitchItem(
+                checked = hideRead,
+                onCheckedChange = { onToggleHideRead() },
+                text = { Text(stringResource(R.string.kakuyomu_hide_read)) },
+                shape = MenuDefaults.itemShape(0, 1),
+            )
         }
     }
+}
+
+/** 弹窗内分组标题：块与块之间靠标题区分题材、周期与篇幅。 */
+@Composable
+private fun FilterGroupTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+    )
 }
 
 @Composable

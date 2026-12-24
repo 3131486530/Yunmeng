@@ -71,6 +71,11 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuContestDepartmentTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
+import androidx.compose.material3.MenuDefaults
+import com.Yunmeng.love.ui.ExpressiveTopMenu
+import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 
 
 /** 赛事海报是横图，按 16:9 裁切，列表里不占太多高度。 */
@@ -126,6 +131,11 @@ fun KakuyomuContestsScreen(
                         IconButton(onClick = viewModel::refresh) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_contest_retry))
                         }
+                        ContestYearFilter(
+                            years = state.years,
+                            year = state.year,
+                            onPick = { pickYear(it) },
+                        )
                 },
             ) {
                 // 搜索与年份筛选属于固定区，跟顶部一起常驻，不再随列表滚走
@@ -141,27 +151,6 @@ fun KakuyomuContestsScreen(
                     },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-                if (state.years.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "year-all") {
-                            FilterChip(
-                                selected = state.year == 0,
-                                onClick = { pickYear(0) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
-                            )
-                        }
-                        items(state.years, key = { "year-$it" }) { year ->
-                            FilterChip(
-                                selected = state.year == year,
-                                onClick = { pickYear(year) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_year_header, year.toString())) },
-                            )
-                        }
-                    }
-                }
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
@@ -372,6 +361,13 @@ fun KakuyomuContestWorksScreen(
                         IconButton(onClick = onOpenDetail) {
                             Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.kakuyomu_contest_open_detail))
                         }
+                        ContestWorksFilter(
+                            order = state.order,
+                            onOrder = { viewModel.setOrder(it) },
+                            category = state.category,
+                            departments = state.categories.map { it.number to it.name },
+                            onCategory = { viewModel.setCategory(it) },
+                        )
                 },
             ) {
                 // 搜索、排序与部门芯片属于固定区，跟顶部一起常驻，不再随列表滚走
@@ -387,46 +383,6 @@ fun KakuyomuContestWorksScreen(
                     },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item(key = "order-weekly") {
-                        FilterChip(
-                            selected = state.order == KakuyomuContestOrder.Weekly,
-                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Weekly) },
-                            label = { Text(stringResource(R.string.kakuyomu_contest_order_weekly)) },
-                        )
-                    }
-                    item(key = "order-latest") {
-                        FilterChip(
-                            selected = state.order == KakuyomuContestOrder.Latest,
-                            onClick = { viewModel.setOrder(KakuyomuContestOrder.Latest) },
-                            label = { Text(stringResource(R.string.kakuyomu_contest_order_latest)) },
-                        )
-                    }
-                }
-                if (state.categories.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "dept-all") {
-                            FilterChip(
-                                selected = state.category == 0,
-                                onClick = { viewModel.setCategory(0) },
-                                label = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
-                            )
-                        }
-                        items(state.categories, key = { "dept-${it.number}" }) { category ->
-                            FilterChip(
-                                selected = state.category == category.number,
-                                onClick = { viewModel.setCategory(category.number) },
-                                label = { Text(kakuyomuContestDepartmentTextOf(category.name)) },
-                            )
-                        }
-                    }
-                }
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
@@ -1026,4 +982,118 @@ private fun EmptyRow(title: String, hint: String) {
             )
         }
     }
+}
+
+/** 顶栏年份筛选：点击后在顶部工具栏下方展开年份弹窗。 */
+@Composable
+private fun ContestYearFilter(
+    years: List<Int>,
+    year: Int,
+    onPick: (Int) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_year),
+        active = year != 0,
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val count = years.size + 1
+            ExpressiveMenuSelectableItem(
+                selected = year == 0,
+                onClick = {
+                    expanded = false
+                    onPick(0)
+                },
+                text = { Text(stringResource(R.string.kakuyomu_contest_year_all)) },
+                shapes = MenuDefaults.itemShape(0, count),
+            )
+            years.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = year == item,
+                    onClick = {
+                        expanded = false
+                        onPick(item)
+                    },
+                    text = { Text(stringResource(R.string.kakuyomu_contest_year_header, item.toString())) },
+                    shapes = MenuDefaults.itemShape(index + 1, count),
+                )
+            }
+        }
+    }
+}
+
+/** 顶栏排序与部门筛选：点击后在顶部工具栏下方展开弹窗。 */
+@Composable
+private fun ContestWorksFilter(
+    order: KakuyomuContestOrder,
+    onOrder: (KakuyomuContestOrder) -> Unit,
+    category: Int,
+    departments: List<Pair<Int, String>>,
+    onCategory: (Int) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_order),
+        active = category != 0,
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ContestFilterTitle(stringResource(R.string.kakuyomu_filter_order))
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val entries = KakuyomuContestOrder.entries
+            entries.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = order == item,
+                    onClick = { onOrder(item) },
+                    text = { Text(stringResource(contestOrderLabelRes(item))) },
+                    shapes = MenuDefaults.itemShape(index, entries.size),
+                )
+            }
+        }
+        if (departments.isNotEmpty()) {
+            ContestFilterTitle(stringResource(R.string.kakuyomu_filter_department))
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                val count = departments.size + 1
+                ExpressiveMenuSelectableItem(
+                    selected = category == 0,
+                    onClick = {
+                        expanded = false
+                        onCategory(0)
+                    },
+                    text = { Text(stringResource(R.string.kakuyomu_contest_department_all)) },
+                    shapes = MenuDefaults.itemShape(0, count),
+                )
+                departments.forEachIndexed { index, item ->
+                    ExpressiveMenuSelectableItem(
+                        selected = category == item.first,
+                        onClick = {
+                            expanded = false
+                            onCategory(item.first)
+                        },
+                        text = { Text(kakuyomuContestDepartmentTextOf(item.second)) },
+                        shapes = MenuDefaults.itemShape(index + 1, count),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 排序文案键。 */
+private fun contestOrderLabelRes(order: KakuyomuContestOrder): Int = when (order) {
+    KakuyomuContestOrder.Weekly -> R.string.kakuyomu_contest_order_weekly
+    KakuyomuContestOrder.Latest -> R.string.kakuyomu_contest_order_latest
+}
+
+/** 弹窗内分组标题。 */
+@Composable
+private fun ContestFilterTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+    )
 }

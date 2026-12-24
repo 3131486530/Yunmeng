@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.statusBarsPadding
 
@@ -401,5 +403,114 @@ fun ExpressiveFloatingDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * 顶部工具栏高度：标题行 34dp 与上下各 2dp 内边距，与 KakuyomuCompactTopBar 的标题行一致。
+ * 顶栏下沿浮层以此为起点向下展开。
+ */
+val ExpressiveTopBarHeight = 38.dp
+
+/** 顶栏下沿浮层的起始位置：状态栏高度 + 工具栏高度 + 6dp 间隙。 */
+@Composable
+internal fun expressiveTopPopoverOffset(): Dp {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    return statusBarTop + ExpressiveTopBarHeight + 6.dp
+}
+
+/** 顶栏下沿浮层的最大高度：屏幕高度减去起始位置与底部留白后的剩余空间。 */
+@Composable
+internal fun expressiveTopPopoverMaxHeight(): Dp {
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    return (screenHeightDp.dp - expressiveTopPopoverOffset() - 24.dp).coerceAtLeast(200.dp)
+}
+
+/**
+ * 顶栏下沿菜单：弹出的菜单顶端贴在顶部工具栏下面，整条向下展开。
+ * 用于顶栏按钮触发的「更多」等菜单——锚定顶栏按钮会被屏幕边界夹住并盖住工具栏。
+ */
+@Composable
+fun ExpressiveTopMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!expanded) return
+    val configuration = LocalConfiguration.current
+    val maxWidthDp = (configuration.screenWidthDp - MenuPanelHorizontalMargin * 2).coerceAtLeast(MenuPanelMinWidth)
+    Popup(
+        alignment = Alignment.TopCenter,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            modifier = modifier
+                .padding(top = expressiveTopPopoverOffset(), start = MenuPanelHorizontalMargin.dp, end = MenuPanelHorizontalMargin.dp)
+                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
+                .heightIn(max = expressiveTopPopoverMaxHeight())
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+            content = content,
+        )
+    }
+}
+
+/**
+ * 顶栏下沿面板：自带圆角容器的浮层，顶端同样贴在顶部工具栏下面。
+ * 用于资料较多的面板（如编辑器排版），与 [ExpressiveTopMenu] 只差一层容器。
+ */
+@Composable
+fun ExpressiveTopPanel(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!visible) return
+    val configuration = LocalConfiguration.current
+    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
+    Popup(
+        alignment = Alignment.TopCenter,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            modifier = modifier
+                .padding(top = expressiveTopPopoverOffset())
+                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
+                .heightIn(max = expressiveTopPopoverMaxHeight()),
+            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = MenuDefaults.TonalElevation,
+            shadowElevation = MenuDefaults.ShadowElevation,
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+/**
+ * 顶栏筛选按钮：点击后在顶部工具栏下方展开分类/筛选弹窗。
+ * 尺寸与顶栏其它图标一致，有生效中的筛选时用主色提示。
+ */
+@Composable
+fun ExpressiveFilterIconButton(
+    onClick: () -> Unit,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(ExpressiveTopBarHeight - 4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.FilterList,
+            contentDescription = contentDescription,
+            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

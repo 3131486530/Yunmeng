@@ -91,6 +91,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -200,7 +201,7 @@ fun KakuyomuFavoritesScreen(
                             }
                             // Expressive 菜单：排序与「只看更新」放在同一块内，清除单独一块。
                             val sortItemCount = KakuyomuFavoritesSort.entries.size
-                            ExpressiveMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            ExpressiveTopMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                 ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                                     KakuyomuFavoritesSort.entries.forEachIndexed { index, sort ->
                                         ExpressiveMenuSelectableItem(

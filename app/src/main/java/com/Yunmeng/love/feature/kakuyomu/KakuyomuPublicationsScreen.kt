@@ -89,6 +89,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import com.Yunmeng.love.ui.ExpressiveTopMenu
+import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 
 
 
@@ -172,14 +174,21 @@ fun KakuyomuPublicationsScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                },
-            ) {
-                GenreKindBar(
+                    GenreKindBar(
                     genre = state.genre,
                     onGenre = viewModel::setGenre,
                     kind = state.kind,
                     onKind = viewModel::setKind,
                 )
+                FilterRow(
+                    release = state.release,
+                    onRelease = viewModel::setRelease,
+                    months = state.months,
+                    month = state.month,
+                    onMonth = viewModel::setMonth,
+                )
+                },
+            ) {
                 SearchBlock(
                     draft = draft,
                     onDraftChange = { draft = it },
@@ -195,13 +204,6 @@ fun KakuyomuPublicationsScreen(
                     },
                     onForgetHistory = viewModel::forgetKeyword,
                     onClearHistory = viewModel::clearHistory,
-                )
-                FilterRow(
-                    release = state.release,
-                    onRelease = viewModel::setRelease,
-                    months = state.months,
-                    month = state.month,
-                    onMonth = viewModel::setMonth,
                 )
                 SummaryLine(state = state)
             }
@@ -227,40 +229,42 @@ private fun GenreKindBar(
     kind: KakuyomuPublicationKind?,
     onKind: (KakuyomuPublicationKind?) -> Unit,
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        listItems(KakuyomuPublicationGenre.entries.toList()) { item ->
-            FilterChip(
-                selected = item == genre,
-                onClick = { onGenre(item) },
-                label = { Text(item.label) },
-            )
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_genre),
+        active = kind != null,
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_genre))
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val entries = KakuyomuPublicationGenre.entries
+            entries.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = genre == item,
+                    onClick = { onGenre(item) },
+                    text = { Text(item.label) },
+                    shapes = MenuDefaults.itemShape(index, entries.size),
+                )
+            }
         }
-        item {
-            // 题材与介质之间插一条竖线，滑到分界处看得出换组了
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
-            )
-        }
-        item {
-            FilterChip(
+        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_kind))
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val total = KakuyomuPublicationKind.entries.size + 1
+            ExpressiveMenuSelectableItem(
                 selected = kind == null,
                 onClick = { onKind(null) },
-                label = { Text(stringResource(R.string.kakuyomu_publication_list_kind_all)) },
+                text = { Text(stringResource(R.string.kakuyomu_publication_list_kind_all)) },
+                shapes = MenuDefaults.itemShape(0, total),
             )
-        }
-        listItems(KakuyomuPublicationKind.entries.toList()) { item ->
-            FilterChip(
-                selected = item == kind,
-                onClick = { onKind(item) },
-                label = { Text(item.label) },
-            )
+            KakuyomuPublicationKind.entries.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = kind == item,
+                    onClick = { onKind(item) },
+                    text = { Text(item.label) },
+                    shapes = MenuDefaults.itemShape(index + 1, total),
+                )
+            }
         }
     }
 }
@@ -340,64 +344,68 @@ private fun FilterRow(
     month: String,
     onMonth: (String) -> Unit,
 ) {
-    var monthMenu by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip(
-            selected = release == KakuyomuPublicationRelease.All,
-            onClick = { onRelease(KakuyomuPublicationRelease.All) },
-            label = { Text(stringResource(R.string.kakuyomu_publication_list_release_all)) },
-        )
-        FilterChip(
-            selected = release == KakuyomuPublicationRelease.Released,
-            onClick = { onRelease(KakuyomuPublicationRelease.Released) },
-            label = { Text(stringResource(R.string.kakuyomu_publication_list_release_released)) },
-        )
-        FilterChip(
-            selected = release == KakuyomuPublicationRelease.Upcoming,
-            onClick = { onRelease(KakuyomuPublicationRelease.Upcoming) },
-            label = { Text(stringResource(R.string.kakuyomu_publication_list_release_upcoming)) },
-        )
-        Box {
-            // 月份只能在已加载的条目里挑：站点没有按月查询，翻得越多可选月份越多
-            IconButton(onClick = { monthMenu = true }, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.CalendarMonth,
-                    contentDescription = stringResource(R.string.kakuyomu_publication_list_month_filter),
-                    tint = if (month.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ExpressiveFilterIconButton(
+        onClick = { expanded = true },
+        contentDescription = stringResource(R.string.kakuyomu_filter_release),
+        active = month.isNotEmpty(),
+    )
+    ExpressiveTopMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_release))
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            val entries = KakuyomuPublicationRelease.entries
+            entries.forEachIndexed { index, item ->
+                ExpressiveMenuSelectableItem(
+                    selected = release == item,
+                    onClick = { onRelease(item) },
+                    text = { Text(stringResource(releaseLabelRes(item))) },
+                    shapes = MenuDefaults.itemShape(index, entries.size),
                 )
             }
-            // Expressive 菜单：全部月份与各月份同组，当前月份带选中态。
+        }
+        FilterGroupTitle(stringResource(R.string.kakuyomu_filter_month))
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
             val monthItemCount = months.size + 1
-            ExpressiveMenuPopup(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
-                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                    ExpressiveMenuSelectableItem(
-                        selected = month.isEmpty(),
-                        onClick = {
-                            monthMenu = false
-                            onMonth("")
-                        },
-                        text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
-                        shapes = MenuDefaults.itemShape(0, monthItemCount),
-                    )
-                    months.forEachIndexed { index, key ->
-                        ExpressiveMenuSelectableItem(
-                            selected = month == key,
-                            onClick = {
-                                monthMenu = false
-                                onMonth(key)
-                            },
-                            text = { Text(monthLabel(key)) },
-                            shapes = MenuDefaults.itemShape(index + 1, monthItemCount),
-                        )
-                    }
-                }
+            ExpressiveMenuSelectableItem(
+                selected = month.isEmpty(),
+                onClick = {
+                    expanded = false
+                    onMonth("")
+                },
+                text = { Text(stringResource(R.string.kakuyomu_publication_list_month_all)) },
+                shapes = MenuDefaults.itemShape(0, monthItemCount),
+            )
+            months.forEachIndexed { index, key ->
+                ExpressiveMenuSelectableItem(
+                    selected = month == key,
+                    onClick = {
+                        expanded = false
+                        onMonth(key)
+                    },
+                    text = { Text(monthLabel(key)) },
+                    shapes = MenuDefaults.itemShape(index + 1, monthItemCount),
+                )
             }
         }
     }
+}
+
+/** 发布状态的文案键。 */
+private fun releaseLabelRes(release: KakuyomuPublicationRelease): Int = when (release) {
+    KakuyomuPublicationRelease.All -> R.string.kakuyomu_publication_list_release_all
+    KakuyomuPublicationRelease.Released -> R.string.kakuyomu_publication_list_release_released
+    KakuyomuPublicationRelease.Upcoming -> R.string.kakuyomu_publication_list_release_upcoming
+}
+
+/** 弹窗内分组标题：题材、介质、状态与月份各成一块。 */
+@Composable
+private fun FilterGroupTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+    )
 }
 
 @Composable

@@ -104,6 +104,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlin.math.max
 import kotlin.math.min
+import com.Yunmeng.love.ui.ExpressiveTopMenu
 
 
 
@@ -219,7 +220,7 @@ fun GraphScreen(
                             )
                         }
                         // Expressive 菜单：单项菜单取独立圆角面板。
-                        ExpressiveMenuPopup(
+                        ExpressiveTopMenu(
                             expanded = arrangeMenuOpen,
                             onDismissRequest = { arrangeMenuOpen = false },
                         ) {
