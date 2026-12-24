@@ -223,6 +223,8 @@ fun GraphScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
+            // 选中节点时让出底部空间，新建与缩放都先收起来，避免和节点操作条抢位置
+            if (selectedNode == null) {
             FloatingActionButton(
                 onClick = {
                     val center = camera.toWorld(
@@ -238,6 +240,7 @@ fun GraphScreen(
                     imageVector = Icons.Filled.Add,
                     contentDescription = stringResource(R.string.graph_new_node),
                 )
+            }
             }
         },
     ) { innerPadding ->
@@ -336,18 +339,20 @@ fun GraphScreen(
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 92.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                ZoomControls(
-                    scale = camera.scale,
-                    onZoomIn = { viewModel.zoomBy(1.25f, viewportCenter(canvasSize)) },
-                    onZoomOut = { viewModel.zoomBy(1f / 1.25f, viewportCenter(canvasSize)) },
-                    onReset = viewModel::resetCamera,
-                )
+            if (selectedNode == null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 92.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ZoomControls(
+                        scale = camera.scale,
+                        onZoomIn = { viewModel.zoomBy(1.25f, viewportCenter(canvasSize)) },
+                        onZoomOut = { viewModel.zoomBy(1f / 1.25f, viewportCenter(canvasSize)) },
+                        onReset = viewModel::resetCamera,
+                    )
+                }
             }
 
             if (selectedNode != null) {
