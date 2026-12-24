@@ -55,13 +55,13 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.theme.ThemeMode
+import com.Yunmeng.love.core.theme.ThemePalette
 import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
-import com.Yunmeng.love.ui.theme.supportsDynamicColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -269,13 +269,9 @@ fun SettingsScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = stringResource(
-                                            when (appearance.mode) {
-                                                ThemeMode.System -> R.string.settings_theme_system
-                                                ThemeMode.Light -> R.string.settings_theme_light
-                                                ThemeMode.Dark -> R.string.settings_theme_dark
-                                            },
-                                        ),
+                                        text = stringResource(modeLabelRes(appearance.mode)) +
+                                            " · " +
+                                            stringResource(paletteLabelRes(appearance.palette)),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -284,28 +280,6 @@ fun SettingsScreen(
                                     imageVector = Icons.Filled.KeyboardArrowRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (supportsDynamicColor) {
-                                Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
-                                    ExpressiveSwitchRow(
-                                        label = stringResource(R.string.settings_dynamic_color),
-                                        checked = appearance.dynamicColor,
-                                        onCheckedChange = appearanceViewModel::setDynamicColorEnabled,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_dynamic_color_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 4.dp, end = 4.dp),
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.settings_dynamic_color_unsupported),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                                 )
                             }
                         }
@@ -701,21 +675,43 @@ fun SettingsScreen(
             ) {
                 ThemeMode.entries.forEach { mode ->
                     ExpressiveSheetChoiceRow(
-                        label = stringResource(
-                            when (mode) {
-                                ThemeMode.System -> R.string.settings_theme_system
-                                ThemeMode.Light -> R.string.settings_theme_light
-                                ThemeMode.Dark -> R.string.settings_theme_dark
-                            },
-                        ),
+                        label = stringResource(modeLabelRes(mode)),
                         selected = appearance.mode == mode,
-                        onClick = {
-                            appearanceViewModel.setMode(mode)
-                            showThemeSheet = false
-                        },
+                        onClick = { appearanceViewModel.setMode(mode) },
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.settings_theme_palette),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                )
+                ThemePalette.entries.forEach { palette ->
+                    ExpressiveSheetChoiceRow(
+                        label = stringResource(paletteLabelRes(palette)),
+                        selected = appearance.palette == palette,
+                        onClick = { appearanceViewModel.setPalette(palette) },
                     )
                 }
             }
         }
     }
+}
+
+@androidx.annotation.StringRes
+private fun modeLabelRes(mode: ThemeMode): Int = when (mode) {
+    ThemeMode.System -> R.string.settings_theme_system
+    ThemeMode.Light -> R.string.settings_theme_light
+    ThemeMode.Dark -> R.string.settings_theme_dark
+}
+
+@androidx.annotation.StringRes
+private fun paletteLabelRes(palette: ThemePalette): Int = when (palette) {
+    ThemePalette.Cloud -> R.string.settings_theme_palette_cloud
+    ThemePalette.Bamboo -> R.string.settings_theme_palette_bamboo
+    ThemePalette.Ocean -> R.string.settings_theme_palette_ocean
+    ThemePalette.Sunset -> R.string.settings_theme_palette_sunset
+    ThemePalette.Ink -> R.string.settings_theme_palette_ink
+    ThemePalette.Sakura -> R.string.settings_theme_palette_sakura
 }
