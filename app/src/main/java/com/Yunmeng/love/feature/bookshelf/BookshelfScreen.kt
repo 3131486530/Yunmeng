@@ -94,6 +94,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.image.YunmengImageLoader
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
@@ -731,7 +732,7 @@ private fun CreateNovelDialog(
     var title by rememberSaveable { mutableStateOf("") }
     var author by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
-    ExpressiveAlertDialog(
+    ExpressiveFloatingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_new_novel_title)) },
         text = {

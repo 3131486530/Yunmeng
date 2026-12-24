@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -422,10 +423,11 @@ fun EditorScreen(
                         )
                     }
                     Box {
-                        TextButton(onClick = { showStyle = true }) {
-                            Text(
-                                text = stringResource(R.string.editor_style_short),
-                                style = MaterialTheme.typography.titleSmall,
+                        IconButton(onClick = { showStyle = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = stringResource(R.string.editor_style_short),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         // 排版内容很长，锚定顶栏按钮会被屏幕顶部夹住、盖住工具栏，

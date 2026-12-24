@@ -58,6 +58,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
@@ -419,7 +420,7 @@ private fun OutlineEditDialog(
         ?.takeIf { it.isNotBlank() }
         ?: untitledLabel
 
-    ExpressiveAlertDialog(
+    ExpressiveFloatingDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(

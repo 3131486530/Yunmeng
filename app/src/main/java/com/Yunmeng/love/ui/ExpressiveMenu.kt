@@ -2,6 +2,7 @@ package com.Yunmeng.love.ui
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.statusBarsPadding
 
 /**
  * 菜单项形状：组内项一律为直角矩形，圆角只由所属分组容器裁切，
@@ -326,3 +330,77 @@ private const val MenuPanelHorizontalMargin = 12
 private const val MenuPanelMinWidth = 240
 private const val MenuPanelHeightFraction = 0.68f
 private const val MenuPanelMinHeightDp = 260f
+
+/**
+ * 居中悬浮输入面板：标题 + 可滚动正文 + 底部右对齐操作。
+ * 与「更多」「长按条目」同属浮层形态：独立窗口、圆角阴影、点击外部或取消收起，
+ * 不再使用系统对话框的居中模态框。键盘弹出时贴顶展开，保证输入框不被遮挡。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExpressiveFloatingDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    val configuration = LocalConfiguration.current
+    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
+    val maxHeightDp = maxOf(
+        (configuration.screenHeightDp * MenuPanelHeightFraction).toInt(),
+        MenuPanelMinHeightDp.toInt(),
+    )
+    val imeVisible = WindowInsets.isImeVisible
+    Popup(
+        alignment = if (imeVisible) Alignment.TopCenter else Alignment.Center,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            modifier = modifier
+                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
+                .heightIn(max = maxHeightDp.dp)
+                .then(if (imeVisible) Modifier.statusBarsPadding() else Modifier),
+            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = MenuDefaults.TonalElevation,
+            shadowElevation = ExpressiveFloatingPanelShadow,
+        ) {
+            Column {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = (maxHeightDp - 96).coerceAtLeast(160).dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 4.dp),
+                ) {
+                    if (title != null) {
+                        ProvideTextStyle(
+                            value = MaterialTheme.typography.headlineSmall.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) { title() }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    if (text != null) {
+                        ProvideTextStyle(
+                            value = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) { text() }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        }
+    }
+}

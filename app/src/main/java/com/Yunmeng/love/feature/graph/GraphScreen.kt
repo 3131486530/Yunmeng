@@ -95,6 +95,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveFloatingDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuItem
@@ -813,7 +814,7 @@ private fun NodeEditorDialog(
     val chapterLabel = chapters.firstOrNull { it.id == chapterId }?.title
         ?: stringResource(R.string.graph_chapter_none)
 
-    ExpressiveAlertDialog(
+    ExpressiveFloatingDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = stringResource(R.string.graph_edit_node)) },
         text = {
