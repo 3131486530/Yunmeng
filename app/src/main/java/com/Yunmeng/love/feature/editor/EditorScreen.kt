@@ -119,6 +119,15 @@ import com.Yunmeng.love.core.editor.EditorInputSettings
 import com.Yunmeng.love.core.editor.EditorInputTransformation
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.font.FontFamily
+import com.Yunmeng.love.core.editor.EditorDialogueColor
+import com.Yunmeng.love.core.editor.EditorFontCatalog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -253,7 +262,7 @@ fun EditorScreen(
 
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
-    val dialogueColor = MaterialTheme.colorScheme.primary
+    val dialogueColor = editorStyle.dialogueHighlightColor.toColor(MaterialTheme.colorScheme.primary)
     val bodyColor = editorStyle.textColor.toColor(MaterialTheme.colorScheme.onSurface)
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
@@ -305,6 +314,7 @@ fun EditorScreen(
 
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = bodyColor,
+        fontFamily = editorFontFamily,
         fontSize = editorStyle.fontSizeSp.sp,
         lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
         letterSpacing = editorStyle.letterSpacingEm.em,
@@ -312,6 +322,29 @@ fun EditorScreen(
     )
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
+    val appContext = LocalContext.current
+    var fontLibraryVersion by remember { mutableStateOf(0) }
+    val importedFonts = remember(appContext, fontLibraryVersion) {
+        EditorFontCatalog.importedFonts(appContext)
+    }
+    val editorFontFamily = remember(appContext, editorStyle.fontId, fontLibraryVersion) {
+        EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
+    }
+    val importFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    EditorFontCatalog.importFont(appContext, uri)
+                }
+                if (imported != null) {
+                    fontLibraryVersion++
+                    editorPreferences.setFontId(EditorFontCatalog.idOf(imported))
+                }
+            }
+        }
+    }
     val inputSettings by editorPreferences.inputSettings
         .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
     val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
@@ -725,6 +758,10 @@ fun EditorScreen(
             onToggleDialogueHighlight = { enabled ->
                 scope.launch { editorPreferences.setDialogueHighlight(enabled) }
             },
+            onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
+            importedFonts = importedFonts,
+            onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
+            onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
             onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
             onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
             onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
@@ -954,6 +991,10 @@ private fun EditorStyleDialog(
     onStepBottomPadding: (Int) -> Unit,
     onStepTextColor: () -> Unit,
     onToggleDialogueHighlight: (Boolean) -> Unit,
+    onStepDialogueHighlightColor: () -> Unit,
+    importedFonts: List<File>,
+    onSelectFont: (String) -> Unit,
+    onImportFont: () -> Unit,
     onToggleChapterHeader: (Boolean) -> Unit,
     onStepChapterHeaderColor: () -> Unit,
     onToggleSentenceLead: (Boolean) -> Unit,
@@ -983,6 +1024,12 @@ private fun EditorStyleDialog(
                     text = stringResource(R.string.editor_style_section_body),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                )
+                EditorFontSelector(
+                    fontId = style.fontId,
+                    importedFonts = importedFonts,
+                    onSelectFont = onSelectFont,
+                    onImportFont = onImportFont,
                 )
                 StyleStepperRow(
                     label = stringResource(R.string.editor_style_font_size, style.fontSizeSp),
@@ -1079,6 +1126,17 @@ private fun EditorStyleDialog(
                     ),
                     checked = style.dialogueHighlightEnabled,
                     onCheckedChange = { enabled -> onToggleDialogueHighlight(enabled) },
+                )
+
+                StyleStepperRow(
+                    label = stringResource(
+                        R.string.editor_style_dialogue_color,
+                        stringResource(style.dialogueHighlightColor.labelRes()),
+                    ),
+                    canDecrease = style.dialogueHighlightEnabled,
+                    canIncrease = style.dialogueHighlightEnabled,
+                    onDecrease = { onStepDialogueHighlightColor() },
+                    onIncrease = { onStepDialogueHighlightColor() },
                 )
                 StyleSwitchRow(
                     label = stringResource(
@@ -1431,4 +1489,81 @@ private fun EditorScrollBar(
             )
         }
     }
+}
+
+/**
+ * 样式面板里的字体选择段：内置字体族 + 已导入字体，尾部提供导入入口。
+ */
+@Composable
+private fun EditorFontSelector(
+    fontId: String,
+    importedFonts: List<File>,
+    onSelectFont: (String) -> Unit,
+    onImportFont: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = stringResource(R.string.editor_style_font),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            EditorFontCatalog.builtInOptions.forEach { option ->
+                FilterChip(
+                    selected = fontId == option.id,
+                    onClick = { onSelectFont(option.id) },
+                    label = {
+                        Text(
+                            text = stringResource(option.labelRes),
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+            importedFonts.forEach { file ->
+                val id = EditorFontCatalog.idOf(file)
+                FilterChip(
+                    selected = fontId == id,
+                    onClick = { onSelectFont(id) },
+                    label = {
+                        Text(
+                            text = file.nameWithoutExtension,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+        }
+        TextButton(onClick = onImportFont) {
+            Text(text = stringResource(R.string.editor_style_font_import))
+        }
+    }
+}
+
+/** 对话高亮配色，全部取中低饱和度的可读色，夜间模式下也不刺眼。 */
+private fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this) {
+    EditorDialogueColor.Theme -> themeColor
+    EditorDialogueColor.Blue -> Color(0xFF1D6FB8)
+    EditorDialogueColor.Amber -> Color(0xFFB07D1A)
+    EditorDialogueColor.Green -> Color(0xFF2E7D4F)
+    EditorDialogueColor.Purple -> Color(0xFF6A4CA8)
+    EditorDialogueColor.Rose -> Color(0xFFB3456A)
+    EditorDialogueColor.Teal -> Color(0xFF1C7E7A)
+    EditorDialogueColor.Gray -> Color(0xFF6B6B6B)
+}
+
+private fun EditorDialogueColor.labelRes(): Int = when (this) {
+    EditorDialogueColor.Theme -> R.string.editor_dialogue_color_theme
+    EditorDialogueColor.Blue -> R.string.editor_dialogue_color_blue
+    EditorDialogueColor.Amber -> R.string.editor_dialogue_color_amber
+    EditorDialogueColor.Green -> R.string.editor_dialogue_color_green
+    EditorDialogueColor.Purple -> R.string.editor_dialogue_color_purple
+    EditorDialogueColor.Rose -> R.string.editor_dialogue_color_rose
+    EditorDialogueColor.Teal -> R.string.editor_dialogue_color_teal
+    EditorDialogueColor.Gray -> R.string.editor_dialogue_color_gray
 }

@@ -62,6 +62,23 @@ enum class EditorTextColor {
 }
 
 /**
+ * 对话高亮配色：引号内文字可单独着色，Theme 表示跟随主题主色。
+ */
+enum class EditorDialogueColor {
+    Theme,
+    Blue,
+    Amber,
+    Green,
+    Purple,
+    Rose,
+    Teal,
+    Gray,
+    ;
+
+    fun next(): EditorDialogueColor = entries[(ordinal + 1) % entries.size]
+}
+
+/**
  * 写作台编辑正文的排版偏好，与阅读页各自独立。
  * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
  */
@@ -85,6 +102,8 @@ data class EditorStyle(
     val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
     val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
     val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
+    val dialogueHighlightColor: EditorDialogueColor = DEFAULT_DIALOGUE_HIGHLIGHT_COLOR,
+    val fontId: String = DEFAULT_FONT_ID,
 ) {
     /** 行间线条的透明度，按整数百分比换算。 */
     val lineRuleAlpha: Float get() = lineRulePercent / 100f
@@ -165,6 +184,12 @@ data class EditorStyle(
 
         /** 线条配色缺省跟随正文，保持与文字同一视觉层级。 */
         val DEFAULT_LINE_RULE_COLOR = EditorLineRuleColor.Body
+
+        /** 对话高亮缺省跟随主题主色，用户可在样式面板逐档换色。 */
+        val DEFAULT_DIALOGUE_HIGHLIGHT_COLOR = EditorDialogueColor.Theme
+
+        /** 正文字体缺省用系统字体，导入字体以 file: 前缀记录。 */
+        const val DEFAULT_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID
     }
 }
 
@@ -181,6 +206,12 @@ private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_paddin
 private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
 private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
+
+/** 对话高亮配色档位。 */
+private val KEY_DIALOGUE_HIGHLIGHT_COLOR = stringPreferencesKey("editor_dialogue_highlight_color")
+
+/** 正文字体：内置字体族 id 或 file:导入文件名。 */
+private val KEY_FONT_ID = stringPreferencesKey("editor_font_id")
 
 /** 输入内核：换行自动延续缩进。 */
 private val KEY_INPUT_SMART_INDENT = booleanPreferencesKey("editor_input_smart_indent_enabled")
@@ -237,6 +268,8 @@ class EditorPreferences(private val context: Context) {
                 .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING),
             textColor = parseTextColor(prefs[KEY_TEXT_COLOR]),
             dialogueHighlightEnabled = prefs[KEY_DIALOGUE_HIGHLIGHT]
+            dialogueHighlightColor = parseDialogueColor(prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR]),
+            fontId = prefs[KEY_FONT_ID] ?: EditorStyle.DEFAULT_FONT_ID,
                 ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
             chapterHeaderVisible = prefs[KEY_CHAPTER_HEADER] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE,
@@ -334,6 +367,19 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun stepDialogueHighlightColor() {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR] = parseDialogueColor(prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR]).next().name
+        }
+    }
+
+    /** 切换正文字体；字体文件被删除时由显示层回落默认字体。 */
+    suspend fun setFontId(fontId: String) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_FONT_ID] = fontId
+        }
+    }
+
     suspend fun setFocusMode(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FOCUS_MODE] = enabled
@@ -424,7 +470,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_HORIZONTAL_PADDING] = EditorStyle.DEFAULT_HORIZONTAL_PADDING
             prefs[KEY_BOTTOM_PADDING] = EditorStyle.DEFAULT_BOTTOM_PADDING
             prefs[KEY_TEXT_COLOR] = EditorStyle.DEFAULT_TEXT_COLOR.name
-            prefs[KEY_DIALOGUE_HIGHLIGHT] = EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED
+            prefs[KEY_DIALOGUE_HIGHLIGHT] = EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED; prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR] = EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_COLOR.name; prefs[KEY_FONT_ID] = EditorStyle.DEFAULT_FONT_ID
             prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
             prefs[KEY_CHAPTER_HEADER] = EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE
             prefs[KEY_CHAPTER_HEADER_COLOR] = EditorStyle.DEFAULT_CHAPTER_HEADER_COLOR.name
@@ -443,6 +489,9 @@ class EditorPreferences(private val context: Context) {
 
     private fun parseTextAlign(raw: String?): EditorTextAlign =
         EditorTextAlign.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_ALIGN
+
+    private fun parseDialogueColor(raw: String?): EditorDialogueColor =
+        EditorDialogueColor.entries.firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_COLOR
 
     private fun parseTextColor(raw: String?): EditorTextColor =
         EditorTextColor.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_TEXT_COLOR

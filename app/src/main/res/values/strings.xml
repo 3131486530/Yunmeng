@@ -472,4 +472,19 @@
     <string name="editor_title_undo">撤销标题修改</string>
     <string name="editor_title_redo">重做标题修改</string>
     <string name="editor_title_commit">保存标题</string>
+    <string name="editor_style_font">字体</string>
+    <string name="editor_style_font_system">默认</string>
+    <string name="editor_style_font_sans">黑体</string>
+    <string name="editor_style_font_serif">宋体</string>
+    <string name="editor_style_font_mono">等宽</string>
+    <string name="editor_style_font_import">导入字体文件</string>
+    <string name="editor_style_dialogue_color">对话高亮色 %1$s</string>
+    <string name="editor_dialogue_color_theme">主题色</string>
+    <string name="editor_dialogue_color_blue">蓝</string>
+    <string name="editor_dialogue_color_amber">琥珀</string>
+    <string name="editor_dialogue_color_green">绿</string>
+    <string name="editor_dialogue_color_purple">紫</string>
+    <string name="editor_dialogue_color_rose">玫红</string>
+    <string name="editor_dialogue_color_teal">青</string>
+    <string name="editor_dialogue_color_gray">灰</string>
 </resources>
