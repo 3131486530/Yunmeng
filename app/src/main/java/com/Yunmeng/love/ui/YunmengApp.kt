@@ -469,6 +469,11 @@ fun YunmengApp() {
                         novelId = entry.arguments?.getLong("novelId") ?: 0L,
                         chapterId = entry.arguments?.getLong("chapterId") ?: 0L,
                         onBack = { navController.popBackStack() },
+                        onReadChapter = {
+                            val readingNovelId = entry.arguments?.getLong("novelId") ?: 0L
+                            val readingChapterId = entry.arguments?.getLong("chapterId") ?: 0L
+                            navController.navigate(Routes.reader(readingNovelId, readingChapterId))
+                        },
                     )
                 }
             }
