@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                     ) { darkTheme },
                 )
             }
-            YunmengTheme(darkTheme = darkTheme, dynamicColor = appearance.dynamicColor) {
+            YunmengTheme(darkTheme = darkTheme, palette = appearance.palette) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
