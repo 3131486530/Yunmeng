@@ -2,8 +2,8 @@ package com.Yunmeng.love.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,21 +27,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 
 /**
- * Material3 Expressive 菜单项圆角：组内首项取上圆角、末项取下圆角、中间项取中段形状，
- * 单项菜单取独立圆角，使同一组的项拼成一块连续面板。
+ * 菜单项形状：组内项一律为直角矩形，圆角只由所属分组容器裁切，
+ * 这样点击涟漪可铺满整行整块，底部与左右圆角处不会留下未覆盖的白边。
+ * 保留 index / count 参数以兼容各调用点。
  */
 @Composable
-fun ExpressiveMenuItemShape(index: Int, count: Int): Shape = when {
-    count <= 1 -> MenuDefaults.standaloneItemShape
-    index <= 0 -> MenuDefaults.leadingItemShape
-    index >= count - 1 -> MenuDefaults.trailingItemShape
-    else -> MenuDefaults.middleItemShape
-}
+fun ExpressiveMenuItemShape(index: Int, count: Int): Shape = RectangleShape
 
 /** Expressive 菜单组之间的标准间距。 */
 @Composable
@@ -51,7 +47,7 @@ fun ExpressiveMenuGroupGap() {
 }
 
 /**
- * Expressive 菜单面板：宽度铺满屏幕（左右各留 12dp），
+ * Expressive 菜单面板：宽度铺满屏幕（左右各留 12dp），上下不再留空白填充，
  * 使组与组内的菜单项都撑满整块区域，点击反馈覆盖所在块的全部范围而不是只有文字附近。
  */
 @Composable
@@ -66,31 +62,38 @@ fun ExpressiveMenuPopup(
     DropdownMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier
-            .widthIn(min = MenuPanelMinWidth.dp, max = maxPanelWidth.dp)
-            .padding(vertical = 8.dp),
+        modifier = modifier.widthIn(min = MenuPanelMinWidth.dp, max = maxPanelWidth.dp),
         content = content,
     )
 }
 
-/** 菜单分组容器：组内零内缩，菜单项与组同宽，点击反馈铺满整个块。 */
+/**
+ * 菜单分组容器：组自身负责圆角与容器色，并裁切组内内容。
+ * 组内菜单项是直角矩形、与组同宽，因此点击涟漪会铺满整块，
+ * 底边与左右角都由组容器统一裁出，不会出现一小片未被覆盖的区域。
+ */
 @Composable
 fun ExpressiveMenuGroup(
     shapes: MenuGroupShapes,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DropdownMenuGroup(
-        shapes = shapes,
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(0.dp),
-        content = content,
-    )
+        shape = shapes.shape,
+        color = MenuDefaults.groupStandardContainerColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = MenuDefaults.TonalElevation,
+        shadowElevation = MenuDefaults.ShadowElevation,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 /**
  * Expressive 菜单项：整行撑满所在块，点击（涟漪与指示）覆盖整行全部区域，
  * 左右无额外内缩；文本区固定占满中间，勾选/开关等状态通过尾部槽位展示，避免文字位移。
+ * 项自身固定为直角矩形，圆角由 [ExpressiveMenuGroup] 裁切，保证涟漪铺满整块到底边与两角。
  */
 @Composable
 fun ExpressiveMenuItem(
@@ -108,7 +111,7 @@ fun ExpressiveMenuItem(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         enabled = enabled,
-        shape = shape,
+        shape = RectangleShape,
         color = containerColor,
         contentColor = contentColor,
     ) {
@@ -171,7 +174,7 @@ fun ExpressiveMenuSelectableItem(
     )
 }
 
-/** 功能开关菜单项：独占一个分组块，尾部用 Switch 表示开关状态，点击整行即可切换。 */
+/** 功能开关菜单项：与同组功能项并排放在一个块内（不单独成块），尾部用 Switch 表示状态，点击整行即可切换。 */
 @Composable
 fun ExpressiveMenuSwitchItem(
     checked: Boolean,

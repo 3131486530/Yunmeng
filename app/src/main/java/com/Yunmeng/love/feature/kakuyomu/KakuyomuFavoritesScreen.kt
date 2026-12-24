@@ -198,10 +198,10 @@ fun KakuyomuFavoritesScreen(
                                     contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
                                 )
                             }
-                            // Expressive 菜单：排序、只看更新、清除各自成组。
+                            // Expressive 菜单：排序与「只看更新」放在同一块内，清除单独一块。
                             val sortItemCount = KakuyomuFavoritesSort.entries.size
                             ExpressiveMenuPopup(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
+                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
                                     KakuyomuFavoritesSort.entries.forEachIndexed { index, sort ->
                                         ExpressiveMenuSelectableItem(
                                             selected = state.sort == sort,
@@ -213,9 +213,6 @@ fun KakuyomuFavoritesScreen(
                                             shapes = MenuDefaults.itemShape(index, sortItemCount),
                                         )
                                     }
-                                }
-                                ExpressiveMenuGroupGap()
-                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {
                                     ExpressiveMenuSwitchItem(
                                         checked = state.onlyUpdated,
                                         onCheckedChange = {
@@ -223,11 +220,11 @@ fun KakuyomuFavoritesScreen(
                                             viewModel.toggleOnlyUpdated()
                                         },
                                         text = { Text(stringResource(R.string.kakuyomu_favorites_only_updated)) },
-                                        shape = ExpressiveMenuItemShape(0, 1),
+                                        shape = ExpressiveMenuItemShape(sortItemCount, sortItemCount + 1),
                                     )
                                 }
                                 ExpressiveMenuGroupGap()
-                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, 3)) {
+                                ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, 2)) {
                                     ExpressiveMenuItem(
                                         onClick = {
                                             menuExpanded = false

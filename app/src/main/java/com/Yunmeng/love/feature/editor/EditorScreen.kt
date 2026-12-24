@@ -432,8 +432,9 @@ fun EditorScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                        // Expressive 菜单：每个功能开关独立成块，重命名 / 各开关 / 行操作 / 创作辅助各自一组。
-                        val menuGroupCount = 7
+                        // Expressive 菜单：重命名 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
+                        // 功能开关与同组项目放在同一块内，不再单独成块。
+                        val menuGroupCount = 4
                         ExpressiveMenuPopup(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
@@ -460,51 +461,38 @@ fun EditorScreen(
                                 ExpressiveMenuSwitchItem(
                                     checked = editorStyle.focusModeEnabled,
                                     onCheckedChange = { enabled ->
-                                        showMoreMenu = false
                                         scope.launch { editorPreferences.setFocusMode(enabled) }
                                     },
                                     text = { Text(stringResource(R.string.editor_focus_mode)) },
-                                    shape = ExpressiveMenuItemShape(0, 1),
+                                    shape = ExpressiveMenuItemShape(0, 4),
+                                )
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.symbolBarVisible,
+                                    onCheckedChange = { visible ->
+                                        scope.launch { editorPreferences.setSymbolBarVisible(visible) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_symbol_bar)) },
+                                    shape = ExpressiveMenuItemShape(1, 4),
+                                )
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.smartIndentEnabled,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch { editorPreferences.setSmartIndent(enabled) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
+                                    shape = ExpressiveMenuItemShape(2, 4),
+                                )
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.bracketEnterExitEnabled,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch { editorPreferences.setBracketEnterExit(enabled) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_bracket_exit)) },
+                                    shape = ExpressiveMenuItemShape(3, 4),
                                 )
                             }
                             ExpressiveMenuGroupGap()
                             ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, menuGroupCount)) {
-                                ExpressiveMenuSwitchItem(
-                                    checked = inputSettings.symbolBarVisible,
-                                    onCheckedChange = { visible ->
-                                        showMoreMenu = false
-                                        scope.launch { editorPreferences.setSymbolBarVisible(visible) }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_symbol_bar)) },
-                                    shape = ExpressiveMenuItemShape(0, 1),
-                                )
-                            }
-                            ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(3, menuGroupCount)) {
-                                ExpressiveMenuSwitchItem(
-                                    checked = inputSettings.smartIndentEnabled,
-                                    onCheckedChange = { enabled ->
-                                        showMoreMenu = false
-                                        scope.launch { editorPreferences.setSmartIndent(enabled) }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
-                                    shape = ExpressiveMenuItemShape(0, 1),
-                                )
-                            }
-                            ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(4, menuGroupCount)) {
-                                ExpressiveMenuSwitchItem(
-                                    checked = inputSettings.bracketEnterExitEnabled,
-                                    onCheckedChange = { enabled ->
-                                        showMoreMenu = false
-                                        scope.launch { editorPreferences.setBracketEnterExit(enabled) }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_bracket_exit)) },
-                                    shape = ExpressiveMenuItemShape(0, 1),
-                                )
-                            }
-                            ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(5, menuGroupCount)) {
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
@@ -547,7 +535,7 @@ fun EditorScreen(
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(6, menuGroupCount)) {
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(3, menuGroupCount)) {
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
