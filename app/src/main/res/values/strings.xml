@@ -607,6 +607,7 @@
     <string name="settings_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
     <string name="kakuyomu_filter_tooltip">筛选</string>
     <string name="kakuyomu_filter_genre">题材</string>
+    <string name="kakuyomu_filter_category">分类</string>
     <string name="kakuyomu_filter_period">统计周期</string>
     <string name="kakuyomu_filter_length">作品篇幅</string>
     <string name="kakuyomu_filter_order">排序</string>

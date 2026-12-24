@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -149,7 +150,7 @@ fun KakuyomuPublicationsScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             KakuyomuCompactTopBar(
-                title = stringResource(R.string.kakuyomu_publication_list_title),
+                title = state.genre.label,
                 onBack = onBack,
                 actions = {
                     IconButton(
@@ -223,7 +224,7 @@ fun KakuyomuPublicationsScreen(
     }
 }
 
-/** 题材与介质并成一行：两行 chip 会把固定区撑高，封面墙就没地方滚了。 */
+/** 题材与介质合成一个分类列表：题材项在前，介质项接在后面，不再分两个分组。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GenreKindBar(
@@ -235,15 +236,15 @@ private fun GenreKindBar(
     var expanded by rememberSaveable { mutableStateOf(false) }
     ExpressiveFilterIconButton(
         onClick = { expanded = true },
-        contentDescription = stringResource(R.string.kakuyomu_filter_genre),
+        contentDescription = stringResource(R.string.kakuyomu_filter_category),
         active = kind != null,
+        imageVector = Icons.Filled.Category,
     )
     ExpressiveFilterSheet(
         visible = expanded,
-        title = stringResource(R.string.kakuyomu_filter_genre),
+        title = stringResource(R.string.kakuyomu_filter_category),
         onDismissRequest = { expanded = false },
     ) {
-        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_genre))
         KakuyomuPublicationGenre.entries.forEach { item ->
             ExpressiveSheetChoiceRow(
                 label = item.label,
@@ -251,7 +252,6 @@ private fun GenreKindBar(
                 onClick = { onGenre(item) },
             )
         }
-        ExpressiveSectionTitle(stringResource(R.string.kakuyomu_filter_kind))
         ExpressiveSheetChoiceRow(
             label = stringResource(R.string.kakuyomu_publication_list_kind_all),
             selected = kind == null,
