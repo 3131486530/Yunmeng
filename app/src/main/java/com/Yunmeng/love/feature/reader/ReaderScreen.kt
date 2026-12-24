@@ -1,6 +1,20 @@
 package com.Yunmeng.love.feature.reader
 
 import androidx.activity.compose.BackHandler
+import android.widget.Toast
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import com.Yunmeng.love.core.tts.ReaderSpeechController
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -244,6 +258,64 @@ fun ReadingScreen(
     val canGoPrevious = currentIndex > 0
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
+    val context = LocalContext.current
+    val pageText = pages.getOrNull(pageIndex)?.textOf(chapterText).orEmpty()
+
+    val speech = remember { ReaderSpeechController(context) }
+    DisposableEffect(Unit) { onDispose { speech.release() } }
+    val speechState by speech.state.collectAsStateWithLifecycle()
+    LaunchedEffect(speechState.error) {
+        val message = speechState.error ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+    val highlightedPage: AnnotatedString = remember(
+        pageText,
+        speechState.speaking,
+        speechState.sentenceIndex,
+        speechState.spokenText,
+        palette.content,
+    ) {
+        val range = speechState.sentences.getOrNull(speechState.sentenceIndex)
+        if (speechState.speaking && speechState.spokenText == pageText && range != null && range.last < pageText.length) {
+            buildAnnotatedString {
+                append(pageText)
+                addStyle(SpanStyle(background = palette.content.copy(alpha = 0.14f)), range.first, range.last + 1)
+            }
+        } else {
+            AnnotatedString(pageText)
+        }
+    }
+
+    val translateScope = rememberCoroutineScope()
+    var translateOpen by remember { mutableStateOf(false) }
+    var translating by remember { mutableStateOf(false) }
+    var translatedText by remember { mutableStateOf("") }
+    var translateError by remember { mutableStateOf<String?>(null) }
+    var translateTarget by remember { mutableStateOf("") }
+
+    fun runTranslate() {
+        if (translating) return
+        translateOpen = true
+        translateError = null
+        translatedText = ""
+        if (pageText.isBlank()) {
+            translating = false
+            translateError = "当前页没有可翻译的文字"
+            return
+        }
+        translating = true
+        translateScope.launch {
+            val settings = application.container.translatePreferences.settings.first()
+            translateTarget = settings.targetLanguage
+            val result = application.container.translateClient.translate(settings, pageText)
+            translating = false
+            result.fold(
+                onSuccess = { translatedText = it },
+                onFailure = { error -> translateError = error.message ?: "翻译失败" },
+            )
+        }
+    }
+
     fun saveCurrentPage() {
         val page = pages.getOrNull(pageIndex) ?: return
         viewModel.saveProgressNow(page.paragraphIndex)
@@ -274,6 +346,8 @@ fun ReadingScreen(
     }
 
     BackHandler { leaveReader() }
+
+    LaunchedEffect(pageIndex, currentChapter?.id) { speech.stop() }
 
     LaunchedEffect(pageIndex, pages) {
         val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
@@ -309,6 +383,28 @@ fun ReadingScreen(
                     containerColor = palette.background,
                     contentColor = palette.content,
                     actions = {
+                        IconButton(
+                            onClick = {
+                                if (speechState.speaking) {
+                                    speech.stop()
+                                } else {
+                                    speech.speak(pageText)
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (speechState.speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                contentDescription = stringResource(
+                                    if (speechState.speaking) R.string.reader_speak_stop else R.string.reader_speak,
+                                ),
+                            )
+                        }
+                        IconButton(onClick = { runTranslate() }) {
+                            Icon(
+                                imageVector = Icons.Filled.Translate,
+                                contentDescription = stringResource(R.string.reader_translate),
+                            )
+                        }
                         IconButton(onClick = { showToc = true }) {
                             Icon(imageVector = Icons.Filled.Menu, contentDescription = stringResource(R.string.reader_toc))
                         }
@@ -416,9 +512,8 @@ fun ReadingScreen(
                                 color = palette.secondary,
                             )
                         } else {
-                            val pageText = paginated.getOrNull(pageIndex)?.textOf(chapterText).orEmpty()
                             Text(
-                                text = pageText,
+                                text = highlightedPage,
                                 style = bodyStyle,
                                 color = palette.content,
                                 modifier = Modifier
@@ -499,6 +594,53 @@ fun ReadingScreen(
                 onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
                 onThemeChange = { theme -> viewModel.setTheme(theme) },
             )
+        }
+    }
+
+    if (translateOpen) {
+        ModalBottomSheet(onDismissRequest = { translateOpen = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = if (translateTarget.isBlank()) {
+                        stringResource(R.string.reader_translate)
+                    } else {
+                        stringResource(R.string.reader_translate_title, translateTarget)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                when {
+                    translating -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = stringResource(R.string.reader_translate_running),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 10.dp),
+                        )
+                    }
+                    translateError != null -> Text(
+                        text = translateError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    else -> Text(
+                        text = translatedText,
+                        style = bodyStyle,
+                        color = palette.content,
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 }

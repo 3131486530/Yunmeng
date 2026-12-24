@@ -15,6 +15,8 @@ import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.sync.SyncEngine
 import com.Yunmeng.love.core.sync.SyncPreferences
 import com.Yunmeng.love.core.sync.WebDavClient
+import com.Yunmeng.love.core.translate.TranslateClient
+import com.Yunmeng.love.core.translate.TranslatePreferences
 
 /**
  * 手动依赖容器。以最小依赖链承载 Room/KSP 生成链路，
@@ -67,4 +69,10 @@ class AppContainer(context: Context) {
             webDav = WebDavClient(),
         )
     }
+
+    /** 翻译配置：OpenAI 兼容接口地址、模型名与 API Key，仅存本地。 */
+    val translatePreferences: TranslatePreferences by lazy { TranslatePreferences(appContext) }
+
+    /** 翻译客户端，正文翻译全部走用户自备的大模型接口。 */
+    val translateClient: TranslateClient by lazy { TranslateClient() }
 }

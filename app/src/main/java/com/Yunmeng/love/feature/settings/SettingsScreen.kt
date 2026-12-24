@@ -89,6 +89,19 @@ fun SettingsScreen(
     val syncStatus by syncViewModel.status.collectAsStateWithLifecycle()
     val lastSyncAt by syncViewModel.lastSyncAt.collectAsStateWithLifecycle()
 
+    val translateViewModel: TranslateSettingsViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                TranslateSettingsViewModel(
+                    preferences = application.container.translatePreferences,
+                    client = application.container.translateClient,
+                )
+            }
+        },
+    )
+    val translateDraft by translateViewModel.draft.collectAsStateWithLifecycle()
+    val translateStatus by translateViewModel.status.collectAsStateWithLifecycle()
+
     var crashRecords by remember { mutableStateOf<List<CrashArchive.Record>>(emptyList()) }
     var showCrashDialog by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -442,6 +455,91 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_section_translate),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_translate_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = translateDraft.endpoint,
+                                onValueChange = translateViewModel::setEndpoint,
+                                label = { Text(text = stringResource(R.string.settings_translate_endpoint)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = translateDraft.model,
+                                onValueChange = translateViewModel::setModel,
+                                label = { Text(text = stringResource(R.string.settings_translate_model)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = translateDraft.apiKey,
+                                onValueChange = translateViewModel::setApiKey,
+                                label = { Text(text = stringResource(R.string.settings_translate_key)) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = translateDraft.targetLanguage,
+                                onValueChange = translateViewModel::setTargetLanguage,
+                                label = { Text(text = stringResource(R.string.settings_translate_target)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val translateBusy = translateStatus is TranslateStatus.Running
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Button(
+                                    onClick = translateViewModel::saveAndTest,
+                                    enabled = !translateBusy,
+                                ) {
+                                    Text(text = stringResource(R.string.settings_translate_test))
+                                }
+                                if (translateBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .padding(start = 12.dp)
+                                            .size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                            val translateStatusText = when (val state = translateStatus) {
+                                is TranslateStatus.Idle -> null
+                                is TranslateStatus.Running -> stringResource(R.string.settings_translate_running)
+                                is TranslateStatus.Done -> state.message
+                                is TranslateStatus.Failed -> state.message
+                            }
+                            if (translateStatusText != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = translateStatusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (translateStatus is TranslateStatus.Failed) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
                         }
                     }
                     Text(
