@@ -226,6 +226,9 @@ fun ReadingScreen(
 
     var showToc by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // 顶栏为浮层，默认隐藏；点击屏幕中间切换显示。正文始终按满高排版并预留顶栏高度的空白，
+    // 因此顶栏显隐不改变可用高度，不会触发重新分页，也不遮挡正文。
+    var chromeVisible by rememberSaveable { mutableStateOf(false) }
 
     val palette = remember(style.theme) { paletteOf(style.theme) }
     val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
@@ -363,65 +366,21 @@ fun ReadingScreen(
         viewModel.saveProgress(page.paragraphIndex)
     }
 
+    val headerNovelTitle = novel?.title.orEmpty()
+    val headerChapterTitle = currentChapter?.title.orEmpty()
+    val headerUntitled = stringResource(R.string.novel_untitled)
+    val headerReaderTitle = when {
+        headerChapterTitle.isNotBlank() -> headerChapterTitle
+        headerNovelTitle.isNotBlank() -> headerNovelTitle
+        else -> headerUntitled
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier,
         containerColor = palette.background,
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize()) {
-            val headerNovelTitle = novel?.title.orEmpty()
-            val headerChapterTitle = currentChapter?.title.orEmpty()
-            val headerUntitled = stringResource(R.string.novel_untitled)
-            val headerReaderTitle = when {
-                headerChapterTitle.isNotBlank() -> headerChapterTitle
-                headerNovelTitle.isNotBlank() -> headerNovelTitle
-                else -> headerUntitled
-            }
-            KakuyomuCompactTopBar(
-                title = headerReaderTitle,
-                onBack = { leaveReader() },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (speechState.speaking) {
-                                speech.stop()
-                            } else {
-                                speech.speak(pageText)
-                            }
-                        },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (speechState.speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
-                            contentDescription = stringResource(
-                                if (speechState.speaking) R.string.reader_speak_stop else R.string.reader_speak,
-                            ),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = { runTranslate() }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Translate,
-                            contentDescription = stringResource(R.string.reader_translate),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = { showToc = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.reader_toc),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = stringResource(R.string.reader_settings),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                },
-            )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -431,12 +390,14 @@ fun ReadingScreen(
             ) {
                 val horizontalPadding = 22.dp
                 val verticalPadding = 16.dp
+                // 顶栏高度作为恒定的顶部留白，正文不会随顶栏显隐改变高度或被遮挡。
+                val topBarInset = READER_TOP_BAR_HEIGHT
                 val footerHeight = 26.dp
                 val textWidthPx = with(density) {
                     (maxWidth - horizontalPadding * 2).roundToPx().coerceAtLeast(0)
                 }
                 val textHeightPx = with(density) {
-                    (maxHeight - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
+                    (maxHeight - topBarInset - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
                 }
 
                 val paginated = remember(chapterText, bodyStyle, textWidthPx, textHeightPx) {
@@ -476,7 +437,12 @@ fun ReadingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                        .padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = verticalPadding + topBarInset,
+                            bottom = verticalPadding,
+                        ),
                 ) {
                     Box(
                         modifier = Modifier
@@ -488,7 +454,7 @@ fun ReadingScreen(
                                     when {
                                         offset.x < width / 3f -> goPage(-1)
                                         offset.x > width * 2f / 3f -> goPage(1)
-                                        else -> Unit
+                                        else -> chromeVisible = !chromeVisible
                                     }
                                 }
                             }
@@ -548,6 +514,24 @@ fun ReadingScreen(
                             )
                         }
                     }
+                }
+                if (chromeVisible) {
+                    ReaderTopBar(
+                        title = headerReaderTitle,
+                        speaking = speechState.speaking,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        onBack = { leaveReader() },
+                        onSpeak = {
+                            if (speechState.speaking) {
+                                speech.stop()
+                            } else {
+                                speech.speak(pageText)
+                            }
+                        },
+                        onTranslate = { runTranslate() },
+                        onToc = { showToc = true },
+                        onSettings = { showSettings = true },
+                    )
                 }
             }
         }
@@ -649,6 +633,9 @@ fun ReadingScreen(
 private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
 private const val READER_SWIPE_THRESHOLD_DP = 48
 
+/** 轻小说统一顶栏标题行的固定高度，作为正文顶部恒定留白，避免顶栏显隐引起重新分页。 */
+private val READER_TOP_BAR_HEIGHT = 38.dp
+
 @Composable
 private fun TocRow(
     chapter: ChapterEntity,
@@ -744,6 +731,61 @@ private fun ReaderSettingsPanel(
             }
         }
     }
+}
+
+/**
+ * 阅读页浮层顶栏：覆盖在正文上方的固定留白区域，不参与正文布局计量，
+ * 因此显示或隐藏都不会改变正文可用高度、不会触发重新分页。
+ */
+@Composable
+private fun ReaderTopBar(
+    title: String,
+    speaking: Boolean,
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onSpeak: () -> Unit,
+    onTranslate: () -> Unit,
+    onToc: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    KakuyomuCompactTopBar(
+        title = title,
+        // 顶栏自身消费空白区域的点击，避免穿透到正文触发翻页或再次切换显隐。
+        modifier = modifier.pointerInput(Unit) { detectTapGestures { } },
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = if (speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                    contentDescription = stringResource(
+                        if (speaking) R.string.reader_speak_stop else R.string.reader_speak,
+                    ),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onTranslate, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Translate,
+                    contentDescription = stringResource(R.string.reader_translate),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onToc, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = stringResource(R.string.reader_toc),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.reader_settings),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+    )
 }
 
 @Composable
