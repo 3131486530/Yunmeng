@@ -97,6 +97,14 @@
     <string name="settings_install_permission">请允许安装未知来源应用后重试</string>
     <string name="settings_download_failed">下载失败：%1$s</string>
     <string name="settings_install_launched">已调起系统安装器</string>
+    <string name="settings_section_appearance">外观</string>
+    <string name="settings_theme">主题</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_theme_dark">深色</string>
+    <string name="settings_dynamic_color">动态取色</string>
+    <string name="settings_dynamic_color_hint">读取系统壁纸配色生成整套主题色，关闭时使用应用自带的暖色配色。</string>
+    <string name="settings_dynamic_color_unsupported">动态取色需要 Android 12 及以上系统，当前设备暂不支持。</string>
     <string name="settings_section_diagnostics">诊断</string>
     <string name="settings_crash_log">崩溃记录</string>
     <string name="settings_crash_log_empty">暂无崩溃记录</string>

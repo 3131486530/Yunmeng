@@ -11,16 +11,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -114,6 +118,29 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         crashRecords = CrashArchive.records(context)
+    }
+
+    ExpressiveMenuSheet(
+        expanded = showThemeSheet,
+        onDismissRequest = { showThemeSheet = false },
+        title = stringResource(R.string.settings_theme),
+    ) {
+        ThemeMode.entries.forEach { mode ->
+            ExpressiveSheetChoiceRow(
+                label = stringResource(
+                    when (mode) {
+                        ThemeMode.System -> R.string.settings_theme_system
+                        ThemeMode.Light -> R.string.settings_theme_light
+                        ThemeMode.Dark -> R.string.settings_theme_dark
+                    },
+                ),
+                selected = appearance.mode == mode,
+                onClick = {
+                    appearanceViewModel.setMode(mode)
+                    showThemeSheet = false
+                },
+            )
+        }
     }
 
     if (showCrashDialog) {
@@ -228,6 +255,84 @@ fun SettingsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    Text(
+                        text = stringResource(R.string.settings_section_appearance),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showThemeSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_theme),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = stringResource(
+                                            when (appearance.mode) {
+                                                ThemeMode.System -> R.string.settings_theme_system
+                                                ThemeMode.Light -> R.string.settings_theme_light
+                                                ThemeMode.Dark -> R.string.settings_theme_dark
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (supportsDynamicColor) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                ) {
+                                    ExpressiveSwitchRow(
+                                        label = stringResource(R.string.settings_dynamic_color),
+                                        checked = appearance.dynamicColor,
+                                        onCheckedChange = appearanceViewModel::setDynamicColorEnabled,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_dynamic_color_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            start = 4.dp,
+                                            end = 4.dp,
+                                            bottom = 8.dp,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.settings_dynamic_color_unsupported),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        bottom = 8.dp,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = stringResource(R.string.settings_section_about),
                         style = MaterialTheme.typography.titleMedium,

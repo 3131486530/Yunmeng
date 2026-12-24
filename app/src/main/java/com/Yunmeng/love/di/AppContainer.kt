@@ -15,6 +15,7 @@ import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.sync.SyncEngine
 import com.Yunmeng.love.core.sync.SyncPreferences
 import com.Yunmeng.love.core.sync.WebDavClient
+import com.Yunmeng.love.core.theme.ThemePreferences
 import com.Yunmeng.love.core.translate.TranslateClient
 import com.Yunmeng.love.core.translate.TranslatePreferences
 
