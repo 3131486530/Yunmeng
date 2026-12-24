@@ -200,7 +200,7 @@ data class EditorStyle(
         const val DEFAULT_CHAPTER_HEADER_FONT_SIZE = 20
         const val MIN_CHAPTER_HEADER_FONT_SIZE = 14
         const val MAX_CHAPTER_HEADER_FONT_SIZE = 32
-        const val DEFAULT_LINE_RULE_STYLE = EditorLineRuleStyle.Solid
+        val DEFAULT_LINE_RULE_STYLE = EditorLineRuleStyle.Solid
     }
 }
 
