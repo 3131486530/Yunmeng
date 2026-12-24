@@ -46,13 +46,14 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.naming.NameGenerator
 import com.Yunmeng.love.core.naming.NameStyle
+import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import kotlinx.coroutines.launch
 
 
 
 
 /**
- * 随机取名面板。
+ * 随机取名面板：底部面板形态（与全站弹窗规范一致）。
  *
  * 完全离线：词库在本地，生成结果落库去重，支持收藏与一键复制，
  * 复制走系统剪贴板，不申请任何额外权限。
@@ -81,20 +82,9 @@ fun NameGenDialog(onDismiss: () -> Unit) {
             batch = names
         }
     }
-
-    BasicAlertDialog(
+    ExpressiveModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
-        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,7 +222,6 @@ fun NameGenDialog(onDismiss: () -> Unit) {
             }
         }
     }
-}
 
 private const val BATCH_SIZE = 12
 private const val MAX_SAVED_ROWS = 60

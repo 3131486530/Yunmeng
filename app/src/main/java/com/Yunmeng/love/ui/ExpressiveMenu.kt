@@ -66,6 +66,7 @@ fun ExpressiveMenuGroupGap() {
  * Expressive 菜单面板：宽度铺满屏幕（左右各留 12dp），上下不再留空白填充，
  * 使组与组内的菜单项都撑满整块区域，点击反馈覆盖所在块的全部范围而不是只有文字附近。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ExpressiveMenuPopup(
     expanded: Boolean,
@@ -73,14 +74,13 @@ fun ExpressiveMenuPopup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val maxPanelWidth = (screenWidthDp - MenuPanelHorizontalMargin * 2).coerceAtLeast(MenuPanelMinWidth)
-    DropdownMenuPopup(
-        expanded = expanded,
+    if (!expanded) return
+    ExpressiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.widthIn(min = MenuPanelMinWidth.dp, max = maxPanelWidth.dp),
-        content = content,
-    )
+        modifier = modifier,
+    ) {
+        ExpressiveSheetStack(content = content)
+    }
 }
 
 /**
@@ -293,6 +293,7 @@ fun ExpressiveMenuPanelHeader(
  * 居中悬浮面板：触发控件位于屏幕边缘（如顶部工具栏）时使用。
  * 仍然是浮层——独立窗口、圆角阴影、点击外部关闭，既不从底部滑出，也不是 AlertDialog。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ExpressiveFloatingPanel(
     visible: Boolean,
@@ -301,28 +302,11 @@ fun ExpressiveFloatingPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!visible) return
-    val configuration = LocalConfiguration.current
-    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
-    val maxHeightDp = maxOf(
-        (configuration.screenHeightDp * MenuPanelHeightFraction).toInt(),
-        MenuPanelMinHeightDp.toInt(),
-    )
-    Popup(
-        alignment = Alignment.Center,
+    ExpressiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true),
+        modifier = modifier,
     ) {
-        Surface(
-            modifier = modifier
-                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
-                .heightIn(max = maxHeightDp.dp),
-            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = MenuDefaults.ShadowElevation,
-        ) {
-            Column(content = content)
-        }
+        ExpressiveSheetStack(content = content)
     }
 }
 
@@ -338,7 +322,7 @@ private const val MenuPanelMinHeightDp = 260f
  * 与「更多」「长按条目」同属浮层形态：独立窗口、圆角阴影、点击外部或取消收起，
  * 不再使用系统对话框的居中模态框。键盘弹出时贴顶展开，保证输入框不被遮挡。
  */
-@OptIn(ExperimentalLayoutApi::class)
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ExpressiveFloatingDialog(
     onDismissRequest: () -> Unit,
@@ -348,63 +332,14 @@ fun ExpressiveFloatingDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    val configuration = LocalConfiguration.current
-    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
-    val maxHeightDp = maxOf(
-        (configuration.screenHeightDp * MenuPanelHeightFraction).toInt(),
-        MenuPanelMinHeightDp.toInt(),
-    )
-    val imeVisible = WindowInsets.isImeVisible
-    Popup(
-        alignment = if (imeVisible) Alignment.TopCenter else Alignment.Center,
+    ExpressiveBottomSheetDialog(
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true),
-    ) {
-        Surface(
-            modifier = modifier
-                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
-                .heightIn(max = maxHeightDp.dp)
-                .then(if (imeVisible) Modifier.statusBarsPadding() else Modifier),
-            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = MenuDefaults.ShadowElevation,
-        ) {
-            Column {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = (maxHeightDp - 96).coerceAtLeast(160).dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 4.dp),
-                ) {
-                    if (title != null) {
-                        ProvideTextStyle(
-                            value = MaterialTheme.typography.headlineSmall.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        ) { title() }
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    if (text != null) {
-                        ProvideTextStyle(
-                            value = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        ) { text() }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                ) {
-                    dismissButton?.invoke()
-                    confirmButton()
-                }
-            }
-        }
-    }
+        confirmButton = confirmButton,
+        modifier = modifier,
+        dismissButton = dismissButton,
+        title = title,
+        text = text,
+    )
 }
 
 /**
@@ -439,22 +374,11 @@ fun ExpressiveTopMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
-    val configuration = LocalConfiguration.current
-    val maxWidthDp = (configuration.screenWidthDp - MenuPanelHorizontalMargin * 2).coerceAtLeast(MenuPanelMinWidth)
-    Popup(
-        alignment = Alignment.TopCenter,
+    ExpressiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true),
+        modifier = modifier,
     ) {
-        Column(
-            modifier = modifier
-                .padding(top = expressiveTopPopoverOffset(), start = MenuPanelHorizontalMargin.dp, end = MenuPanelHorizontalMargin.dp)
-                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
-                .heightIn(max = expressiveTopPopoverMaxHeight())
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
-            content = content,
-        )
+        ExpressiveSheetStack(content = content)
     }
 }
 
@@ -470,25 +394,11 @@ fun ExpressiveTopPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!visible) return
-    val configuration = LocalConfiguration.current
-    val maxWidthDp = minOf((configuration.screenWidthDp - 32).coerceAtLeast(MenuPanelMinWidth), 420)
-    Popup(
-        alignment = Alignment.TopCenter,
+    ExpressiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true),
+        modifier = modifier,
     ) {
-        Surface(
-            modifier = modifier
-                .padding(top = expressiveTopPopoverOffset())
-                .widthIn(min = MenuPanelMinWidth.dp, max = maxWidthDp.dp)
-                .heightIn(max = expressiveTopPopoverMaxHeight()),
-            shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = MenuDefaults.ShadowElevation,
-        ) {
-            Column(content = content)
-        }
+        ExpressiveSheetStack(content = content)
     }
 }
 

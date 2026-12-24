@@ -22,10 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
 /**
- * Material3 Expressive 弹窗：统一 28dp 大圆角、surfaceContainerHigh 容器色、
- * 标题与正文分层的 Expressive 排版，操作按钮在底部右对齐。全站 AlertDialog 统一走这里，
- * 避免各处样式漂移。
+ * 全站确认弹窗统一形态：底部面板。
+ * 保持原有参数签名以兼容调用点，实际渲染由 [ExpressiveBottomSheetDialog] 承担——
+ * 标题在上、正文可滚动、操作按钮在面板底部右对齐。
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun ExpressiveAlertDialog(
     onDismissRequest: () -> Unit,
@@ -42,55 +43,14 @@ fun ExpressiveAlertDialog(
     textContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     properties: DialogProperties = DialogProperties(),
 ) {
-    BasicAlertDialog(
+    ExpressiveBottomSheetDialog(
         onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
         modifier = modifier,
-        properties = properties,
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 560.dp),
-            shape = shape,
-            color = containerColor,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
-            ) {
-                icon?.let { iconContent ->
-                    CompositionLocalProvider(LocalContentColor provides iconContentColor) {
-                        Column(modifier = Modifier.padding(bottom = 16.dp)) { iconContent() }
-                    }
-                }
-                title?.let { titleContent ->
-                    CompositionLocalProvider(LocalContentColor provides titleContentColor) {
-                        ProvideTextStyle(value = MaterialTheme.typography.headlineSmall) {
-                            titleContent()
-                        }
-                    }
-                }
-                text?.let { textContent ->
-                    CompositionLocalProvider(LocalContentColor provides textContentColor) {
-                        ProvideTextStyle(value = MaterialTheme.typography.bodyMedium) {
-                            Column(modifier = Modifier.padding(top = 16.dp)) { textContent() }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    dismissButton?.invoke()
-                    confirmButton()
-                }
-            }
-        }
-    }
+        dismissButton = dismissButton,
+        icon = icon,
+        title = title,
+        text = text,
+        containerColor = containerColor,
+    )
 }

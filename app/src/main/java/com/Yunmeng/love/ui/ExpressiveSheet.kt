@@ -26,6 +26,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.runtime.CompositionLocalProvider
 
 /**
  * 底部面板默认状态：只开放 Hidden 与 Expanded 两档，
@@ -118,5 +125,91 @@ fun ExpressiveFilterSheet(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
         )
+    }
+}
+
+/**
+ * 底部面板内的内容栈：整块限高可滚动，块与块之间使用标准组间距。
+ * 菜单、顶栏面板等浮层转为底部面板后共用这一层布局。
+ */
+@Composable
+fun ExpressiveSheetStack(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.7f).dp
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+        content = content,
+    )
+}
+
+/**
+ * 动作型底部面板：图标 + 标题 + 可滚动正文 + 底部右对齐按钮。
+ * 全站确认、输入、列表类弹窗统一走这里；输入内容由 imePadding 避让键盘。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpressiveBottomSheetDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+) {
+    val maxBodyHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
+    ExpressiveModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier.imePadding(),
+        containerColor = containerColor,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+        ) {
+            icon?.let { iconContent ->
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.secondary) {
+                    Box(modifier = Modifier.padding(bottom = 16.dp)) { iconContent() }
+                }
+            }
+            title?.let { titleContent ->
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    ProvideTextStyle(value = MaterialTheme.typography.headlineSmall) {
+                        titleContent()
+                    }
+                }
+            }
+            text?.let { textContent ->
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                    ProvideTextStyle(value = MaterialTheme.typography.bodyMedium) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = maxBodyHeight)
+                                .verticalScroll(rememberScrollState()),
+                        ) { textContent() }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+        }
     }
 }
