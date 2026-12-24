@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -75,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -141,16 +144,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-
-
-
-
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun EditorScreen(
     novelId: Long,
     chapterId: Long,
     onBack: () -> Unit,
+    onReadChapter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -176,6 +176,7 @@ fun EditorScreen(
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val findMatches by viewModel.matches.collectAsStateWithLifecycle()
     val activeMatchIndex by viewModel.activeMatchIndex.collectAsStateWithLifecycle()
+    val caseSensitive by viewModel.caseSensitive.collectAsStateWithLifecycle()
 
     val editorPreferences = remember(application) { EditorPreferences(application) }
     val paragraphPreferences = remember(application) { ParagraphFormatPreferences(application) }
@@ -196,7 +197,6 @@ fun EditorScreen(
     val emptyLineMessage = stringResource(R.string.editor_line_empty)
     val lineMoveEdgeMessage = stringResource(R.string.editor_line_move_edge)
 
-    var showRename by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
     var showNameGen by remember { mutableStateOf(false) }
@@ -211,9 +211,6 @@ fun EditorScreen(
         SaveState.Pending -> stringResource(R.string.editor_status_pending)
         SaveState.Saving -> stringResource(R.string.editor_status_saving)
         SaveState.Saved -> stringResource(R.string.editor_status_saved)
-    }
-    val metaText = remember(wordCountLabel, statusText) {
-        listOf(wordCountLabel, statusText).filter { it.isNotBlank() }.joinToString(" · ")
     }
     val editorTitleLabel = stringResource(R.string.editor_title)
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
@@ -336,6 +333,13 @@ fun EditorScreen(
         EditorFontCatalog.importedFonts(appContext)
     }
 
+    val chapterHeaderFontFamily = remember(
+        appContext,
+        editorStyle.chapterHeaderFontId,
+        fontLibraryVersion,
+    ) {
+        EditorFontCatalog.familyOf(appContext, editorStyle.chapterHeaderFontId)
+    }
     val editorFontFamily = remember(appContext, editorStyle.fontId, fontLibraryVersion) {
         EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
     }
@@ -377,8 +381,8 @@ fun EditorScreen(
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize()) {
             KakuyomuCompactTopBar(
-                title = chapterTitleLabel,
-                subtitle = metaText,
+                title = stringResource(R.string.editor_word_count, wordCount),
+                subtitle = null,
                 onBack = leaveEditor,
                 actions = {
                     IconButton(onClick = viewModel::undo, enabled = canUndo) {
@@ -414,64 +418,19 @@ fun EditorScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = { showFind = !showFind }) {
+                    IconButton(onClick = { showStyle = true }) {
                         Icon(
-                            imageVector = Icons.Filled.FindReplace,
-                            contentDescription = stringResource(R.string.editor_find_replace),
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = stringResource(R.string.editor_style_short),
                             modifier = Modifier.size(20.dp),
                         )
                     }
                     Box {
-                        IconButton(onClick = { showStyle = true }) {
+                        IconButton(onClick = onReadChapter) {
                             Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = stringResource(R.string.editor_style_short),
-                                modifier = Modifier.size(20.dp),
+                                imageVector = Icons.Filled.MenuBook,
+                                contentDescription = stringResource(R.string.editor_read_chapter),
                             )
-                        }
-                        // 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
-                        if (showStyle) {
-                            ExpressiveMenuSheet(
-                                expanded = showStyle,
-                                onDismissRequest = { showStyle = false },
-                            ) {
-                                    EditorStylePanel(
-                                style = editorStyle,
-                                paragraphSettings = paragraphSettings,
-                                onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
-                                onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
-                                onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
-                                onToggleParagraphGap = { enabled ->
-                                scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
-                                },
-                                onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
-                                onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
-                                onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
-                                onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
-                                onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
-                                onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
-                                onToggleDialogueHighlight = { enabled ->
-                                scope.launch { editorPreferences.setDialogueHighlight(enabled) }
-                                },
-                                onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
-                                importedFonts = importedFonts,
-                                onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
-                                onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
-                                onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
-                                onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
-                                onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
-                                onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
-                                onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
-                                onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
-                                onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
-                                onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
-                                onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
-                                onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
-                                onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
-                                onReset = { scope.launch { editorPreferences.reset() } },
-                                onDismiss = { showStyle = false },
-                            )
-                            }
                         }
                     }
                     Box {
@@ -493,13 +452,13 @@ fun EditorScreen(
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
-                                        showRename = true
+                                        showFind = true
                                     },
-                                    text = { Text(stringResource(R.string.editor_rename)) },
+                                    text = { Text(stringResource(R.string.editor_find_replace)) },
                                     shape = ExpressiveMenuItemShape(0, 1),
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Edit,
+                                            imageVector = Icons.Filled.Search,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -599,35 +558,50 @@ fun EditorScreen(
                     }
                 },
             )
-            if (showFind) {
-                FindReplacePanel(
-                    matches = findMatches,
-                    activeIndex = activeMatchIndex,
-                    onQueryChange = viewModel::setFindQuery,
-                    onCaseSensitiveChange = viewModel::setCaseSensitive,
-                    onPrevious = { viewModel.moveToPreviousMatch() },
-                    onNext = { viewModel.moveToNextMatch() },
-                    onReplaceCurrent = { replacement ->
-                        if (viewModel.replaceCurrent(replacement)) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(replacedOneMessage)
-                            }
+        FindReplaceSheet(
+            show = showFind,
+            matches = findMatches,
+            activeIndex = activeMatchIndex,
+            caseSensitive = caseSensitive,
+            onQueryChange = { viewModel.setFindQuery(it) },
+            onCaseSensitiveChange = { viewModel.setCaseSensitive(it) },
+            onPrevious = { viewModel.moveToPreviousMatch() },
+            onNext = { viewModel.moveToNextMatch() },
+            onReplaceCurrent = { viewModel.replaceCurrent(it) },
+            onReplaceAll = { viewModel.replaceAll(it) },
+            onClose = { showFind = false },
+        )
+
+        if (showStyle) {
+            EditorStyleSheet(
+                style = editorStyle,
+                paragraphSettings = paragraphSettings,
+                importedFonts = importedFonts,
+                preferences = editorPreferences,
+                paragraphPreferences = paragraphPreferences,
+                scope = scope,
+                onImportFonts = {
+                    importFontLauncher.launch(
+                        arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                    )
+                },
+                onDeleteFont = { file ->
+                    scope.launch {
+                        val id = EditorFontCatalog.idOf(file)
+                        withContext(Dispatchers.IO) { EditorFontCatalog.deleteFont(appContext, id) }
+                        if (editorStyle.fontId == id) {
+                            editorPreferences.setFontId(EditorFontCatalog.SYSTEM_FONT_ID)
                         }
-                    },
-                    onReplaceAll = { replacement ->
-                        val count = viewModel.replaceAll(replacement)
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (count > 0) replaceDoneTemplate.format(count) else noMatchMessage,
-                            )
+                        if (editorStyle.chapterHeaderFontId == id) {
+                            editorPreferences.setChapterHeaderFontId(EditorFontCatalog.SYSTEM_FONT_ID)
                         }
-                    },
-                    onClose = {
-                        viewModel.setFindQuery("")
-                        showFind = false
-                    },
-                )
-            }
+                        fontLibraryVersion++
+                    }
+                },
+                onDismiss = { showStyle = false },
+            )
+        }
+
             if (editorStyle.chapterHeaderVisible) {
                 if (titleEditing) {
                     // 标题走自己的一套 TextFieldState 与撤销栈，与正文撤销互不影响
@@ -639,47 +613,30 @@ fun EditorScreen(
                             .padding(
                                 start = bodyHorizontalPadding,
                                 end = bodyHorizontalPadding,
-                                top = 2.dp,
+                                top = 8.dp,
+                                bottom = 2.dp,
                             ),
                     ) {
                         BasicTextField(
                             state = viewModel.titleState,
                             modifier = Modifier
                                 .weight(1f)
-                                .focusRequester(titleFocusRequester),
+                                .focusRequester(titleFocusRequester)
+                                .onFocusChanged { state ->
+                                    if (!state.isFocused && titleEditing) {
+                                        viewModel.commitTitle()
+                                        titleEditing = false
+                                    }
+                                },
                             textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = chapterHeaderFontFamily,
+                                fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             lineLimits = TextFieldLineLimits.SingleLine,
                         )
-                        IconButton(onClick = { viewModel.titleUndo() }, enabled = titleCanUndo) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = stringResource(R.string.editor_title_undo),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(onClick = { viewModel.titleRedo() }, enabled = titleCanRedo) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = stringResource(R.string.editor_title_redo),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.commitTitle()
-                                titleEditing = false
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = stringResource(R.string.editor_title_commit),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                     LaunchedEffect(titleEditing) {
                         if (titleEditing) titleFocusRequester.requestFocus()
@@ -687,7 +644,10 @@ fun EditorScreen(
                 } else {
                     Text(
                         text = chapterTitleLabel,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = chapterHeaderFontFamily,
+                            fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
+                        ),
                         fontWeight = FontWeight.SemiBold,
                         color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
                         maxLines = 1,
@@ -717,7 +677,7 @@ fun EditorScreen(
                         .padding(
                             start = bodyHorizontalPadding,
                             end = bodyHorizontalPadding,
-                            top = 16.dp,
+                            top = 4.dp,
                             bottom = 16.dp + bodyBottomPadding,
                         ),
                     textStyle = bodyStyle,
@@ -738,6 +698,7 @@ fun EditorScreen(
                             mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         alpha = editorStyle.lineRuleAlpha,
+                        style = editorStyle.lineRuleStyle,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
@@ -787,17 +748,6 @@ fun EditorScreen(
     if (showNameGen) {
         NameGenDialog(onDismiss = { showNameGen = false })
     }
-    if (showRename) {
-        RenameChapterDialog(
-            initialTitle = chapterTitleLabel,
-            onDismiss = { showRename = false },
-            onConfirm = { title ->
-                viewModel.renameChapter(title)
-                showRename = false
-            },
-        )
-    }
-
 
 }
 
@@ -808,7 +758,7 @@ fun EditorScreen(
  * 成对符号的光标落在两个符号之间，因此这一栏的每次插入同样可被正文撤销栈撤销。
  */
 @Composable
-private fun EditorSymbolBar(
+internal fun EditorSymbolBar(
     onSymbol: (EditorSymbol) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -841,519 +791,8 @@ private fun EditorSymbolBar(
     }
 }
 
-@Composable
-private fun FindReplacePanel(
-    matches: FindMatches,
-    activeIndex: Int,
-    onQueryChange: (String) -> Unit,
-    onCaseSensitiveChange: (Boolean) -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onReplaceCurrent: (String) -> Unit,
-    onReplaceAll: (String) -> Unit,
-    onClose: () -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    var replacement by remember { mutableStateOf("") }
-    var caseSensitive by remember { mutableStateOf(false) }
-
-    LaunchedEffect(query) { onQueryChange(query) }
-    LaunchedEffect(caseSensitive) { onCaseSensitiveChange(caseSensitive) }
-
-    Surface(tonalElevation = 3.dp) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.editor_find_hint)) },
-                )
-                val counterText = when {
-                    query.isEmpty() -> ""
-                    matches.count == 0 -> stringResource(R.string.editor_find_none)
-                    else -> "${activeIndex + 1}/${matches.count}"
-                }
-                if (counterText.isNotEmpty()) {
-                    Text(
-                        text = counterText,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                    )
-                }
-                IconButton(onClick = onPrevious, enabled = matches.count > 0) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = stringResource(R.string.editor_find_previous),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onNext, enabled = matches.count > 0) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.editor_find_next),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.editor_find_close),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = replacement,
-                    onValueChange = { replacement = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.editor_replace_hint)) },
-                )
-                IconButton(
-                    onClick = { caseSensitive = !caseSensitive },
-                    enabled = true,
-                ) {
-                    Text(
-                        text = "Aa",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (caseSensitive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (caseSensitive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                TextButton(
-                    onClick = { onReplaceCurrent(replacement) },
-                    enabled = matches.count > 0,
-                ) {
-                    Text(stringResource(R.string.editor_replace_one))
-                }
-                TextButton(
-                    onClick = { onReplaceAll(replacement) },
-                    enabled = matches.count > 0,
-                ) {
-                    Text(stringResource(R.string.editor_replace_all))
-                }
-            }
-            if (matches.truncated) {
-                Text(
-                    text = stringResource(R.string.editor_find_truncated, FindReplaceEngine.MAX_MATCHES),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RenameChapterDialog(
-    initialTitle: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    ExpressiveAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.editor_rename_title)) },
-        text = {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.editor_rename_label)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(title) },
-                enabled = title.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.editor_rename_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.editor_rename_cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun EditorStylePanel(
-    style: EditorStyle,
-    paragraphSettings: ParagraphFormatSettings,
-    onStepFontSize: (Int) -> Unit,
-    onStepLineHeight: (Float) -> Unit,
-    onStepIndent: (Int) -> Unit,
-    onToggleParagraphGap: (Boolean) -> Unit,
-    onStepParagraphGap: (Int) -> Unit,
-    onStepLetterSpacing: (Float) -> Unit,
-    onStepTextAlign: () -> Unit,
-    onStepHorizontalPadding: (Int) -> Unit,
-    onStepBottomPadding: (Int) -> Unit,
-    onStepTextColor: () -> Unit,
-    onToggleDialogueHighlight: (Boolean) -> Unit,
-    onStepDialogueHighlightColor: () -> Unit,
-    importedFonts: List<File>,
-    onSelectFont: (String) -> Unit,
-    onImportFont: () -> Unit,
-    onToggleChapterHeader: (Boolean) -> Unit,
-    onStepChapterHeaderColor: () -> Unit,
-    onToggleSentenceLead: (Boolean) -> Unit,
-    onStepSentenceLeadScale: (Float) -> Unit,
-    onToggleLineRule: (Boolean) -> Unit,
-    onStepLineRulePercent: (Int) -> Unit,
-    onStepLineRuleColor: () -> Unit,
-    onToggleBreakMark: (Char) -> Unit,
-    onAddCustomMarks: (String) -> Unit,
-    onToggleFormatIndent: (Boolean) -> Unit,
-    onToggleFormatBlankLine: (Boolean) -> Unit,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var customMarks by remember { mutableStateOf("") }
-    ExpressiveMenuPanelScrollColumn {
-        ExpressiveMenuPanelHeader(
-            title = stringResource(R.string.editor_style_title),
-            onClose = onDismiss,
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-                Text(
-                    text = stringResource(R.string.editor_style_section_body),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                EditorFontSelector(
-                    fontId = style.fontId,
-                    importedFonts = importedFonts,
-                    onSelectFont = onSelectFont,
-                    onImportFont = onImportFont,
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_font_size, style.fontSizeSp),
-                    canDecrease = style.fontSizeSp > EditorStyle.MIN_FONT_SIZE,
-                    canIncrease = style.fontSizeSp < EditorStyle.MAX_FONT_SIZE,
-                    onDecrease = { onStepFontSize(-1) },
-                    onIncrease = { onStepFontSize(1) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_line_height, style.lineHeightMultiplier),
-                    canDecrease = style.lineHeightMultiplier > EditorStyle.MIN_LINE_HEIGHT + 0.001f,
-                    canIncrease = style.lineHeightMultiplier < EditorStyle.MAX_LINE_HEIGHT - 0.001f,
-                    onDecrease = { onStepLineHeight(-EditorStyle.LINE_HEIGHT_STEP) },
-                    onIncrease = { onStepLineHeight(EditorStyle.LINE_HEIGHT_STEP) },
-                )
-                StyleStepperRow(
-                    label = stringResource(
-                        R.string.editor_style_indent,
-                        stringResource(R.string.editor_style_indent_value, style.firstLineIndentChars),
-                    ),
-                    canDecrease = style.firstLineIndentChars > EditorStyle.MIN_INDENT_CHARS,
-                    canIncrease = style.firstLineIndentChars < EditorStyle.MAX_INDENT_CHARS,
-                    onDecrease = { onStepIndent(-1) },
-                    onIncrease = { onStepIndent(1) },
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_paragraph_gap,
-                        if (style.paragraphGapEnabled) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = style.paragraphGapEnabled,
-                    onCheckedChange = { enabled -> onToggleParagraphGap(enabled) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_paragraph_gap_value, style.paragraphGapSp),
-                    canDecrease = style.paragraphGapEnabled &&
-                        style.paragraphGapSp > EditorStyle.MIN_PARAGRAPH_GAP_SP,
-                    canIncrease = style.paragraphGapEnabled &&
-                        style.paragraphGapSp < EditorStyle.MAX_PARAGRAPH_GAP_SP,
-                    onDecrease = { onStepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP) },
-                    onIncrease = { onStepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP) },
-                )
-
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_letter_spacing, style.letterSpacingPercent),
-                    canDecrease = style.letterSpacingEm > EditorStyle.MIN_LETTER_SPACING + 0.001f,
-                    canIncrease = style.letterSpacingEm < EditorStyle.MAX_LETTER_SPACING - 0.001f,
-                    onDecrease = { onStepLetterSpacing(-EditorStyle.LETTER_SPACING_STEP) },
-                    onIncrease = { onStepLetterSpacing(EditorStyle.LETTER_SPACING_STEP) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_align, stringResource(style.textAlign.labelRes())),
-                    canDecrease = true,
-                    canIncrease = true,
-                    onDecrease = onStepTextAlign,
-                    onIncrease = onStepTextAlign,
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_horizontal_padding, style.horizontalPaddingDp),
-                    canDecrease = style.horizontalPaddingDp > EditorStyle.MIN_HORIZONTAL_PADDING,
-                    canIncrease = style.horizontalPaddingDp < EditorStyle.MAX_HORIZONTAL_PADDING,
-                    onDecrease = { onStepHorizontalPadding(-EditorStyle.HORIZONTAL_PADDING_STEP) },
-                    onIncrease = { onStepHorizontalPadding(EditorStyle.HORIZONTAL_PADDING_STEP) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_bottom_padding, style.bottomPaddingDp),
-                    canDecrease = style.bottomPaddingDp > EditorStyle.MIN_BOTTOM_PADDING,
-                    canIncrease = style.bottomPaddingDp < EditorStyle.MAX_BOTTOM_PADDING,
-                    onDecrease = { onStepBottomPadding(-EditorStyle.BOTTOM_PADDING_STEP) },
-                    onIncrease = { onStepBottomPadding(EditorStyle.BOTTOM_PADDING_STEP) },
-                )
-                StyleStepperRow(
-                    label = stringResource(
-                        R.string.editor_style_text_color,
-                        stringResource(style.textColor.labelRes()),
-                    ),
-                    canDecrease = true,
-                    canIncrease = true,
-                    onDecrease = onStepTextColor,
-                    onIncrease = onStepTextColor,
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_dialogue_highlight,
-                        if (style.dialogueHighlightEnabled) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = style.dialogueHighlightEnabled,
-                    onCheckedChange = { enabled -> onToggleDialogueHighlight(enabled) },
-                )
-
-                StyleStepperRow(
-                    label = stringResource(
-                        R.string.editor_style_dialogue_color,
-                        stringResource(style.dialogueHighlightColor.labelRes()),
-                    ),
-                    canDecrease = style.dialogueHighlightEnabled,
-                    canIncrease = style.dialogueHighlightEnabled,
-                    onDecrease = { onStepDialogueHighlightColor() },
-                    onIncrease = { onStepDialogueHighlightColor() },
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_chapter_header,
-                        if (style.chapterHeaderVisible) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = style.chapterHeaderVisible,
-                    onCheckedChange = { visible -> onToggleChapterHeader(visible) },
-                )
-                StyleStepperRow(
-                    label = stringResource(
-                        R.string.editor_style_chapter_header_color,
-                        stringResource(style.chapterHeaderColor.labelRes()),
-                    ),
-                    canDecrease = true,
-                    canIncrease = true,
-                    onDecrease = onStepChapterHeaderColor,
-                    onIncrease = onStepChapterHeaderColor,
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_sentence_lead,
-                        if (style.sentenceLeadEnabled) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = style.sentenceLeadEnabled,
-                    onCheckedChange = { enabled -> onToggleSentenceLead(enabled) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_sentence_lead_scale, style.sentenceLeadPercent),
-                    canDecrease = style.sentenceLeadEnabled &&
-                        style.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE + 0.001f,
-                    canIncrease = style.sentenceLeadEnabled &&
-                        style.sentenceLeadScale < EditorStyle.MAX_SENTENCE_LEAD_SCALE - 0.001f,
-                    onDecrease = { onStepSentenceLeadScale(-EditorStyle.SENTENCE_LEAD_STEP) },
-                    onIncrease = { onStepSentenceLeadScale(EditorStyle.SENTENCE_LEAD_STEP) },
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_line_rule,
-                        if (style.lineRuleEnabled) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = style.lineRuleEnabled,
-                    onCheckedChange = { enabled -> onToggleLineRule(enabled) },
-                )
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_line_rule_alpha, style.lineRulePercent),
-                    canDecrease = style.lineRuleEnabled &&
-                        style.lineRulePercent > EditorStyle.MIN_LINE_RULE_PERCENT,
-                    canIncrease = style.lineRuleEnabled &&
-                        style.lineRulePercent < EditorStyle.MAX_LINE_RULE_PERCENT,
-                    onDecrease = { onStepLineRulePercent(-EditorStyle.LINE_RULE_STEP) },
-                    onIncrease = { onStepLineRulePercent(EditorStyle.LINE_RULE_STEP) },
-                )
-                StyleStepperRow(
-                    label = stringResource(
-                        R.string.editor_style_line_rule_color,
-                        stringResource(style.lineRuleColor.labelRes()),
-                    ),
-                    canDecrease = style.lineRuleEnabled,
-                    canIncrease = style.lineRuleEnabled,
-                    onDecrease = onStepLineRuleColor,
-                    onIncrease = onStepLineRuleColor,
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.editor_style_section_paragraph),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_format_indent,
-                        if (paragraphSettings.indent) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = paragraphSettings.indent,
-                    onCheckedChange = { enabled -> onToggleFormatIndent(enabled) },
-                )
-                StyleSwitchRow(
-                    label = stringResource(
-                        R.string.editor_style_format_blank_line,
-                        if (paragraphSettings.blankLine) {
-                            stringResource(R.string.editor_style_on)
-                        } else {
-                            stringResource(R.string.editor_style_off)
-                        },
-                    ),
-                    checked = paragraphSettings.blankLine,
-                    onCheckedChange = { enabled -> onToggleFormatBlankLine(enabled) },
-                )
-                Text(
-                    text = stringResource(R.string.editor_style_break_marks),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    ParagraphFormatSettings.BUILTIN_OPTIONS.forEach { mark ->
-                        val selected = paragraphSettings.breakMarks.contains(mark)
-                        AssistChip(
-                            onClick = { onToggleBreakMark(mark) },
-                            label = { Text(mark.toString()) },
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = customMarks,
-                        onValueChange = { customMarks = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.editor_style_break_marks_custom)) },
-                    )
-                    TextButton(
-                        onClick = {
-                            onAddCustomMarks(customMarks)
-                            customMarks = ""
-                        },
-                    ) {
-                        Text(stringResource(R.string.editor_style_break_marks_add))
-                    }
-                }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onReset) {
-                Text(stringResource(R.string.editor_style_reset))
-            }
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.editor_style_close))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StyleSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    ExpressiveSwitchRow(
-        label = label,
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-    )
-}
-
-@Composable
-private fun StyleStepperRow(
-    label: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-) {
-    ExpressiveStepperRow(
-        label = label,
-        onDecrease = onDecrease,
-        onIncrease = onIncrease,
-        showValue = false,
-        canDecrease = canDecrease,
-        canIncrease = canIncrease,
-    )
-}
-
 /** 对齐偏好转成显示层的对齐方式。 */
-private fun EditorTextAlign.toTextAlign(): TextAlign = when (this) {
+internal fun EditorTextAlign.toTextAlign(): TextAlign = when (this) {
     EditorTextAlign.Start -> TextAlign.Start
     EditorTextAlign.Center -> TextAlign.Center
     EditorTextAlign.End -> TextAlign.End
@@ -1361,7 +800,7 @@ private fun EditorTextAlign.toTextAlign(): TextAlign = when (this) {
 }
 
 /** 对齐偏好对应的文案资源。 */
-private fun EditorTextAlign.labelRes(): Int = when (this) {
+internal fun EditorTextAlign.labelRes(): Int = when (this) {
     EditorTextAlign.Start -> R.string.editor_style_align_start
     EditorTextAlign.Center -> R.string.editor_style_align_center
     EditorTextAlign.End -> R.string.editor_style_align_end
@@ -1369,7 +808,7 @@ private fun EditorTextAlign.labelRes(): Int = when (this) {
 }
 
 /** 字色偏好转成实际写进正文样式的颜色，跟随主题时直接使用主题前景色。 */
-private fun EditorTextColor.toColor(themeColor: Color): Color = when (this) {
+internal fun EditorTextColor.toColor(themeColor: Color): Color = when (this) {
     EditorTextColor.Theme -> themeColor
     EditorTextColor.Ink -> Color(0xFF1A1A1A)
     EditorTextColor.Sepia -> Color(0xFF5B4636)
@@ -1378,7 +817,7 @@ private fun EditorTextColor.toColor(themeColor: Color): Color = when (this) {
 }
 
 /** 字色偏好对应的文案资源。 */
-private fun EditorTextColor.labelRes(): Int = when (this) {
+internal fun EditorTextColor.labelRes(): Int = when (this) {
     EditorTextColor.Theme -> R.string.editor_style_text_color_theme
     EditorTextColor.Ink -> R.string.editor_style_text_color_ink
     EditorTextColor.Sepia -> R.string.editor_style_text_color_sepia
@@ -1387,7 +826,7 @@ private fun EditorTextColor.labelRes(): Int = when (this) {
 }
 
 /** 行间线条配色对应的实际颜色。 */
-private fun EditorLineRuleColor.toColor(
+internal fun EditorLineRuleColor.toColor(
     bodyColor: Color,
     accentColor: Color,
     mutedColor: Color,
@@ -1398,7 +837,7 @@ private fun EditorLineRuleColor.toColor(
 }
 
 /** 行间线条配色对应的文案资源。 */
-private fun EditorLineRuleColor.labelRes(): Int = when (this) {
+internal fun EditorLineRuleColor.labelRes(): Int = when (this) {
     EditorLineRuleColor.Body -> R.string.editor_style_line_rule_color_body
     EditorLineRuleColor.Accent -> R.string.editor_style_line_rule_color_accent
     EditorLineRuleColor.Muted -> R.string.editor_style_line_rule_color_muted
@@ -1423,52 +862,6 @@ private const val LINE_RULE_STROKE_DP = 1f
  * scrollState.value 得到当前可视位置；首行缩进与段间空行已由 OutputTransformation 体现在
  * 同一份排版结果里，因此线条不会与之错位。
  */
-@Composable
-private fun EditorLineRules(
-    layoutState: State<TextLayoutResult?>,
-    scrollState: ScrollState,
-    color: Color,
-    alpha: Float,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier.clipToBounds()) {
-        val layout = layoutState.value ?: return@Canvas
-        if (layout.lineCount <= 0) return@Canvas
-        val strokeWidth = LINE_RULE_STROKE_DP.dp.toPx()
-        val ruleColor = color.copy(alpha = alpha)
-        val scrollTop = scrollState.value.toFloat()
-        val visibleBottom = scrollTop + size.height
-        // 二分定位首条可见行，避免长章每帧从头遍历。
-        var startLine = 0
-        var low = 0
-        var high = layout.lineCount - 1
-        while (low <= high) {
-            val mid = (low + high) / 2
-            if (layout.getLineBottom(mid) <= scrollTop) {
-                low = mid + 1
-            } else {
-                startLine = mid
-                high = mid - 1
-            }
-        }
-        var line = startLine
-        while (line < layout.lineCount) {
-            val lineBottom = layout.getLineBottom(line)
-            if (lineBottom > visibleBottom) break
-            val y = lineBottom - scrollTop - strokeWidth / 2f
-            if (y >= 0f && y <= size.height) {
-                drawLine(
-                    color = ruleColor,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = strokeWidth,
-                )
-            }
-            line++
-        }
-    }
-}
-
 /**
  * 常驻滚动条：不依赖滚动时才出现的手势提示，长章节里始终给出当前位置。
  *
@@ -1476,7 +869,7 @@ private fun EditorLineRules(
  * 只读 scrollState，不参与拖拽，避免和正文自身的滚动嵌套冲突。
  */
 @Composable
-private fun EditorScrollBar(
+internal fun EditorScrollBar(
     scrollState: ScrollState,
     color: Color,
     modifier: Modifier = Modifier,
@@ -1506,59 +899,8 @@ private fun EditorScrollBar(
 /**
  * 样式面板里的字体选择段：内置字体族 + 已导入字体，尾部提供导入入口。
  */
-@Composable
-private fun EditorFontSelector(
-    fontId: String,
-    importedFonts: List<File>,
-    onSelectFont: (String) -> Unit,
-    onImportFont: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = stringResource(R.string.editor_style_font),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            EditorFontCatalog.builtInOptions.forEach { option ->
-                FilterChip(
-                    selected = fontId == option.id,
-                    onClick = { onSelectFont(option.id) },
-                    label = {
-                        Text(
-                            text = stringResource(option.labelRes),
-                            maxLines = 1,
-                        )
-                    },
-                )
-            }
-            importedFonts.forEach { file ->
-                val id = EditorFontCatalog.idOf(file)
-                FilterChip(
-                    selected = fontId == id,
-                    onClick = { onSelectFont(id) },
-                    label = {
-                        Text(
-                            text = file.nameWithoutExtension,
-                            maxLines = 1,
-                        )
-                    },
-                )
-            }
-        }
-        TextButton(onClick = onImportFont) {
-            Text(text = stringResource(R.string.editor_style_font_import))
-        }
-    }
-}
-
 /** 对话高亮配色，全部取中低饱和度的可读色，夜间模式下也不刺眼。 */
-private fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this) {
+internal fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this) {
     EditorDialogueColor.Theme -> themeColor
     EditorDialogueColor.Blue -> Color(0xFF1D6FB8)
     EditorDialogueColor.Amber -> Color(0xFFB07D1A)
@@ -1569,7 +911,7 @@ private fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this) 
     EditorDialogueColor.Gray -> Color(0xFF6B6B6B)
 }
 
-private fun EditorDialogueColor.labelRes(): Int = when (this) {
+internal fun EditorDialogueColor.labelRes(): Int = when (this) {
     EditorDialogueColor.Theme -> R.string.editor_dialogue_color_theme
     EditorDialogueColor.Blue -> R.string.editor_dialogue_color_blue
     EditorDialogueColor.Amber -> R.string.editor_dialogue_color_amber
