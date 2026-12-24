@@ -128,6 +128,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuPopup
+import com.Yunmeng.love.ui.ExpressiveStepperRow
+import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import java.io.File
 import kotlin.math.roundToInt
@@ -1025,14 +1027,14 @@ private fun EditorStyleDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = stringResource(R.string.editor_style_section_body),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 EditorFontSelector(
                     fontId = style.fontId,
@@ -1225,8 +1227,8 @@ private fun EditorStyleDialog(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.editor_style_section_paragraph),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 StyleSwitchRow(
                     label = stringResource(
@@ -1310,18 +1312,11 @@ private fun StyleSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    ExpressiveSwitchRow(
+        label = label,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+    )
 }
 
 @Composable
@@ -1332,21 +1327,14 @@ private fun StyleStepperRow(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onDecrease, enabled = canDecrease) {
-                Text(stringResource(R.string.editor_style_decrease))
-            }
-            TextButton(onClick = onIncrease, enabled = canIncrease) {
-                Text(stringResource(R.string.editor_style_increase))
-            }
-        }
-    }
+    ExpressiveStepperRow(
+        label = label,
+        onDecrease = onDecrease,
+        onIncrease = onIncrease,
+        showValue = false,
+        canDecrease = canDecrease,
+        canIncrease = canIncrease,
+    )
 }
 
 /** 对齐偏好转成显示层的对齐方式。 */
@@ -1513,8 +1501,8 @@ private fun EditorFontSelector(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = stringResource(R.string.editor_style_font),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
         )
         Row(
             modifier = Modifier

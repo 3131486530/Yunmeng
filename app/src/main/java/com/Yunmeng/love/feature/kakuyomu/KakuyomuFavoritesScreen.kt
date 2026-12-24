@@ -87,6 +87,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
+import com.Yunmeng.love.ui.ExpressiveSheetHeader
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -336,13 +337,9 @@ fun KakuyomuFavoritesScreen(
     actionTarget?.let { favorite ->
         ExpressiveModalBottomSheet(onDismissRequest = { actionTarget = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                Text(
-                    text = displayTitleOf(favorite),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                ExpressiveSheetHeader(
+                    title = displayTitleOf(favorite),
+                    onClose = { actionTarget = null },
                 )
                 SheetAction(
                     icon = Icons.Filled.Star,

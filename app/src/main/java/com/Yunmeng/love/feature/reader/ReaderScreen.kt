@@ -88,6 +88,9 @@ import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
+import com.Yunmeng.love.ui.ExpressiveSheetHeader
+import com.Yunmeng.love.ui.ExpressiveStepperRow
+import com.Yunmeng.love.ui.ExpressiveTocRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -535,16 +538,20 @@ fun ReadingScreen(
 
     if (showToc) {
         ExpressiveModalBottomSheet(onDismissRequest = { showToc = false }) {
-            Text(
-                text = stringResource(R.string.reader_toc),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            ExpressiveSheetHeader(
+                title = stringResource(R.string.reader_toc),
+                onClose = { showToc = false },
+                startPadding = 20.dp,
+                endPadding = 12.dp,
+                topPadding = 4.dp,
+                bottomPadding = 4.dp,
             )
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                    .heightIn(max = 480.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 itemsIndexed(chapters) { index, chapter ->
                     TocRow(
@@ -582,13 +589,16 @@ fun ReadingScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
-                Text(
-                    text = if (translateTarget.isBlank()) {
+                ExpressiveSheetHeader(
+                    title = if (translateTarget.isBlank()) {
                         stringResource(R.string.reader_translate)
                     } else {
                         stringResource(R.string.reader_translate_title, translateTarget)
                     },
-                    style = MaterialTheme.typography.titleMedium,
+                    startPadding = 0.dp,
+                    endPadding = 0.dp,
+                    topPadding = 0.dp,
+                    bottomPadding = 4.dp,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 when {
@@ -636,23 +646,16 @@ private fun TocRow(
     onClick: () -> Unit,
 ) {
     val untitled = stringResource(R.string.novel_untitled)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.reader_toc_entry, index + 1, chapter.title.ifBlank { untitled }),
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(R.string.editor_word_count, chapter.wordCount),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    ExpressiveTocRow(
+        title = stringResource(
+            R.string.reader_toc_entry,
+            index + 1,
+            chapter.title.ifBlank { untitled },
+        ),
+        subtitle = stringResource(R.string.editor_word_count, chapter.wordCount),
+        selected = selected,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -669,7 +672,13 @@ private fun ReaderSettingsPanel(
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(text = stringResource(R.string.reader_settings), style = MaterialTheme.typography.titleMedium)
+        ExpressiveSheetHeader(
+            title = stringResource(R.string.reader_settings),
+            startPadding = 0.dp,
+            endPadding = 0.dp,
+            topPadding = 0.dp,
+            bottomPadding = 0.dp,
+        )
 
         StepperRow(
             label = stringResource(R.string.reader_font_size),
@@ -766,19 +775,10 @@ private fun StepperRow(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(text = label, style = MaterialTheme.typography.labelLarge)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedButton(onClick = onDecrease) { Text(text = "-") }
-            Text(text = value, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = onIncrease) { Text(text = "+") }
-        }
-    }
+    ExpressiveStepperRow(
+        label = label,
+        onDecrease = onDecrease,
+        onIncrease = onIncrease,
+        value = value,
+    )
 }
