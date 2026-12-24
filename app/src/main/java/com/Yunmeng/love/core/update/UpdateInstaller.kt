@@ -67,6 +67,22 @@ class UpdateInstaller(
         }
     }
 
+    /** 已下载完成的同名安装包；空文件视为无效，需要重新下载。 */
+    fun cachedApk(fileName: String): File? =
+        File(apkDir, fileName).takeIf { it.isFile && it.length() > 0L }
+
+    /** 清理安装包目录里除 keep 以外的历史安装包，返回清理数量。 */
+    fun clearStaleApks(keep: File? = null): Int {
+        val files = apkDir.listFiles() ?: return 0
+        var removed = 0
+        files.forEach { file ->
+            if (file.isFile && file.name != keep?.name && file.delete()) {
+                removed++
+            }
+        }
+        return removed
+    }
+
     fun canInstallPackages(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.packageManager.canRequestPackageInstalls()
