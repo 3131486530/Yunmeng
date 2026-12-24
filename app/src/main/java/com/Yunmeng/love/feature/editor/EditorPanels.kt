@@ -478,7 +478,7 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_align),
-                value = stringResource(style.textAlign.labelRes),
+                value = stringResource(style.textAlign.labelRes()),
                 onDecrease = { scope.launch { preferences.stepTextAlign() } },
                 onIncrease = { scope.launch { preferences.stepTextAlign() } },
             )
@@ -496,7 +496,7 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_text_color),
-                value = stringResource(style.textColor.labelRes),
+                value = stringResource(style.textColor.labelRes()),
                 onDecrease = { scope.launch { preferences.stepTextColor() } },
                 onIncrease = { scope.launch { preferences.stepTextColor() } },
             )
@@ -619,7 +619,7 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_chapter_title_color),
-                value = stringResource(style.chapterHeaderColor.labelRes),
+                value = stringResource(style.chapterHeaderColor.labelRes()),
                 onDecrease = { scope.launch { preferences.stepChapterHeaderColor() } },
                 onIncrease = { scope.launch { preferences.stepChapterHeaderColor() } },
             )
@@ -632,7 +632,7 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_dialogue_color),
-                value = stringResource(style.dialogueHighlightColor.labelRes),
+                value = stringResource(style.dialogueHighlightColor.labelRes()),
                 onDecrease = { scope.launch { preferences.stepDialogueHighlightColor() } },
                 onIncrease = { scope.launch { preferences.stepDialogueHighlightColor() } },
             )
@@ -661,7 +661,7 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_line_rule_color),
-                value = stringResource(style.lineRuleColor.labelRes),
+                value = stringResource(style.lineRuleColor.labelRes()),
                 onDecrease = { scope.launch { preferences.stepLineRuleColor() } },
                 onIncrease = { scope.launch { preferences.stepLineRuleColor() } },
             )
