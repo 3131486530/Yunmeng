@@ -11,6 +11,8 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
+import com.Yunmeng.love.core.editor.EditorSymbol
+import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
@@ -58,6 +60,20 @@ class EditorViewModel(
     /** 正文编辑状态，界面直接把它交给 BasicTextField。 */
     val textState: TextFieldState = TextFieldState()
 
+    /**
+     * 章节标题状态，独立于正文持有。
+     *
+     * 标题与正文各自一个 TextFieldState，撤销栈物理隔离：
+     * 正文撤销永远不会回滚标题，标题撤销也不会打断正文写作。
+     */
+    val titleState: TextFieldState = TextFieldState()
+
+    val titleCanUndo: StateFlow<Boolean> = snapshotFlow { titleState.undoState.canUndo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val titleCanRedo: StateFlow<Boolean> = snapshotFlow { titleState.undoState.canRedo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private val _chapter = MutableStateFlow<ChapterEntity?>(null)
     val chapter: StateFlow<ChapterEntity?> = _chapter.asStateFlow()
 
@@ -101,6 +117,11 @@ class EditorViewModel(
                 }
                 // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
                 textState.undoState.clearHistory()
+                titleState.edit {
+                    replace(0, length, chapter.title)
+                    selection = TextRange(chapter.title.length)
+                }
+                titleState.undoState.clearHistory()
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle
@@ -152,6 +173,60 @@ class EditorViewModel(
         _chapter.value = updated
         viewModelScope.launch {
             writeMutex.withLock { chapterDao.update(updated) }
+        }
+    }
+
+    // ---- 章节标题独立编辑 ----
+
+    /** 标题撤销，只作用于标题自己的撤销栈。 */
+    fun titleUndo() {
+        titleState.undoState.undo()
+    }
+
+    /** 标题重做，只作用于标题自己的撤销栈。 */
+    fun titleRedo() {
+        titleState.undoState.redo()
+    }
+
+    /** 把标题输入内容写回章节；空标题回退为原值，避免章节失去名字。 */
+    fun commitTitle() {
+        val title = titleState.text.toString().trim()
+        val currentTitle = _chapter.value?.title.orEmpty()
+        if (title.isEmpty()) {
+            titleState.edit {
+                replace(0, length, currentTitle)
+                selection = TextRange(currentTitle.length)
+            }
+            titleState.undoState.clearHistory()
+            return
+        }
+        titleState.edit {
+            replace(0, length, title)
+            selection = TextRange(length)
+        }
+        renameChapter(title)
+    }
+
+    // ---- 插入符号栏 ----
+
+    /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
+    fun insertSymbol(symbol: EditorSymbol) {
+        val source = textState.text
+        val selection = textState.selection
+        val start = minOf(selection.start, selection.end).coerceIn(0, source.length)
+        val end = maxOf(selection.start, selection.end).coerceIn(0, source.length)
+        val insertion = EditorSymbols.insertionFor(
+            symbol = symbol,
+            source = source,
+            selectionStart = start,
+            selectionEnd = end,
+        )
+        textState.edit {
+            replace(start, end, insertion.text)
+            selection = TextRange(
+                insertion.selectionStart.coerceIn(0, length),
+                insertion.selectionEnd.coerceIn(0, length),
+            )
         }
     }
 

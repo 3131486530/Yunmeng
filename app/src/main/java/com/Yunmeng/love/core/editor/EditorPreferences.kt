@@ -181,6 +181,18 @@ private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_paddin
 private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
 private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
+
+/** 输入内核：换行自动延续缩进。 */
+private val KEY_INPUT_SMART_INDENT = booleanPreferencesKey("editor_input_smart_indent_enabled")
+
+/** 输入内核：成对符号之间回车直接跳出。 */
+private val KEY_INPUT_BRACKET_EXIT = booleanPreferencesKey("editor_input_bracket_enter_exit_enabled")
+
+/** 输入内核：自动段落缩进所用的缩进单位下标。 */
+private val KEY_INPUT_INDENT_UNIT = intPreferencesKey("editor_input_indent_unit_index")
+
+/** 正文下方插入符号栏是否常驻。 */
+private val KEY_SYMBOL_BAR = booleanPreferencesKey("editor_symbol_bar_visible")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_visible")
 private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
@@ -191,6 +203,19 @@ private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent"
 private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
 
 class EditorPreferences(private val context: Context) {
+
+    /** 输入内核偏好：智能缩进、成对符号回车跳出、符号栏显隐。 */
+    val inputSettings: Flow<EditorInputSettings> = context.editorDataStore.data.map { prefs ->
+        EditorInputSettings(
+            smartIndentEnabled = prefs[KEY_INPUT_SMART_INDENT]
+                ?: EditorInputSettings.DEFAULT_SMART_INDENT_ENABLED,
+            indentUnit = indentUnitOf(prefs[KEY_INPUT_INDENT_UNIT]),
+            bracketEnterExitEnabled = prefs[KEY_INPUT_BRACKET_EXIT]
+                ?: EditorInputSettings.DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
+            symbolBarVisible = prefs[KEY_SYMBOL_BAR]
+                ?: EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE,
+        )
+    }
 
     val style: Flow<EditorStyle> = context.editorDataStore.data.map { prefs ->
         EditorStyle(
@@ -360,6 +385,33 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    // ---- 输入内核 ----
+
+    /** 开关换行智能缩进。 */
+    suspend fun setSmartIndent(enabled: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_INPUT_SMART_INDENT] = enabled }
+    }
+
+    /** 开关成对符号回车跳出。 */
+    suspend fun setBracketEnterExit(enabled: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_INPUT_BRACKET_EXIT] = enabled }
+    }
+
+    /** 按候选顺序循环切换自动缩进单位。 */
+    suspend fun stepIndentUnit() {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_INPUT_INDENT_UNIT]
+                ?: EditorInputSettings.INDENT_UNITS.indexOf(EditorInputSettings.DEFAULT_INDENT_UNIT)
+            val next = (current + 1) % EditorInputSettings.INDENT_UNITS.size
+            prefs[KEY_INPUT_INDENT_UNIT] = next
+        }
+    }
+
+    /** 显示或隐藏正文下方的插入符号栏。 */
+    suspend fun setSymbolBarVisible(visible: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_SYMBOL_BAR] = visible }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -381,6 +433,11 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
             prefs[KEY_LINE_RULE_PERCENT] = EditorStyle.DEFAULT_LINE_RULE_PERCENT
             prefs[KEY_LINE_RULE_COLOR] = EditorStyle.DEFAULT_LINE_RULE_COLOR.name
+            prefs[KEY_INPUT_SMART_INDENT] = EditorInputSettings.DEFAULT_SMART_INDENT_ENABLED
+            prefs[KEY_INPUT_BRACKET_EXIT] = EditorInputSettings.DEFAULT_BRACKET_ENTER_EXIT_ENABLED
+            prefs[KEY_INPUT_INDENT_UNIT] =
+                EditorInputSettings.INDENT_UNITS.indexOf(EditorInputSettings.DEFAULT_INDENT_UNIT)
+            prefs[KEY_SYMBOL_BAR] = EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE
         }
     }
 
@@ -392,4 +449,12 @@ class EditorPreferences(private val context: Context) {
 
     private fun parseLineRuleColor(raw: String?): EditorLineRuleColor =
         EditorLineRuleColor.values().firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_LINE_RULE_COLOR
+
+    /** 按下标取缩进单位，越界回落到默认值。 */
+    private fun indentUnitOf(raw: Int?): String {
+        val units = EditorInputSettings.INDENT_UNITS
+        val index = raw ?: units.indexOf(EditorInputSettings.DEFAULT_INDENT_UNIT)
+        if (index !in units.indices) return EditorInputSettings.DEFAULT_INDENT_UNIT
+        return units[index]
+    }
 }

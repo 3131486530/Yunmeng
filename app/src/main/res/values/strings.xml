@@ -466,4 +466,10 @@
     <string name="editor_line_move_down">当前行下移</string>
     <string name="editor_line_empty">当前行没有内容</string>
     <string name="editor_line_move_edge">已经到头了</string>
+    <string name="editor_symbol_bar">插入符号栏</string>
+    <string name="editor_smart_indent">换行智能缩进</string>
+    <string name="editor_bracket_exit">双符号回车跳出</string>
+    <string name="editor_title_undo">撤销标题修改</string>
+    <string name="editor_title_redo">重做标题修改</string>
+    <string name="editor_title_commit">保存标题</string>
 </resources>

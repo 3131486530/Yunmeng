@@ -1,0 +1,54 @@
+package com.Yunmeng.love.core.editor
+
+/**
+ * 输入内核偏好：智能缩进、成对符号回车跳出、插入符号栏显隐。
+ *
+ * 这些规则全部在 Compose 的 InputTransformation 阶段生效，
+ * 直接改写 TextFieldBuffer 与选区，不经过字符串重建，
+ * 因此撤销粒度、光标位置与输入法行为仍由框架原生逻辑托管。
+ */
+data class EditorInputSettings(
+    /** 换行后自动延续段落缩进。 */
+    val smartIndentEnabled: Boolean = DEFAULT_SMART_INDENT_ENABLED,
+    /** 上一行没有缩进时，新段落默认补上的缩进单位。 */
+    val indentUnit: String = DEFAULT_INDENT_UNIT,
+    /** 在成对符号之间换行时，直接跳出到闭合符号之后另起一行。 */
+    val bracketEnterExitEnabled: Boolean = DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
+    /** 正文下方是否常驻插入符号栏。 */
+    val symbolBarVisible: Boolean = DEFAULT_SYMBOL_BAR_VISIBLE,
+) {
+    /** 当前缩进单位是否为空，为空表示关闭自动首行缩进。 */
+    val hasIndentUnit: Boolean get() = indentUnit.isNotEmpty()
+
+    companion object {
+        const val DEFAULT_SMART_INDENT_ENABLED = true
+        const val DEFAULT_BRACKET_ENTER_EXIT_ENABLED = true
+        const val DEFAULT_SYMBOL_BAR_VISIBLE = false
+
+        /** 中文写作的首行缩进习惯是两个全角空格。 */
+        const val DEFAULT_INDENT_UNIT = "\u3000\u3000"
+
+        /** 缩进单位候选，界面上按顺序循环切换。 */
+        val INDENT_UNITS: List<String> = listOf("", "\u3000", "\u3000\u3000", "  ", "    ", "\t")
+
+        /** 参与缩进计算的空白字符，含全角空格。 */
+        val INDENT_CHARS: Set<Char> = setOf(' ', '\t', '\u3000', '\u00a0')
+
+        /** 成对符号映射，键为开符号，值为闭符号。 */
+        val BRACKET_PAIRS: Map<Char, Char> = mapOf(
+            '（' to '）',
+            '「' to '」',
+            '『' to '』',
+            '“' to '”',
+            '‘' to '’',
+            '【' to '】',
+            '《' to '》',
+            '〈' to '〉',
+            '〔' to '〕',
+            '［' to '］',
+            '(' to ')',
+            '[' to ']',
+            '{' to '}',
+        )
+    }
+}

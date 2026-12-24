@@ -110,6 +110,18 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import com.Yunmeng.love.core.editor.EditorInputSettings
+import com.Yunmeng.love.core.editor.EditorInputTransformation
+import com.Yunmeng.love.core.editor.EditorSymbol
+import com.Yunmeng.love.core.editor.EditorSymbols
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -165,6 +177,8 @@ fun EditorScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
+    var titleEditing by remember { mutableStateOf(false) }
+    val titleFocusRequester = remember { FocusRequester() }
 
     val wordCount = remember(draft) { TextMetrics.countWords(draft) }
     val wordCountLabel = stringResource(R.string.editor_word_count, wordCount)
@@ -301,6 +315,11 @@ fun EditorScreen(
     )
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
+    val inputSettings by editorPreferences.inputSettings
+        .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
+    val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
+    val titleCanUndo by viewModel.titleCanUndo.collectAsStateWithLifecycle()
+    val titleCanRedo by viewModel.titleCanRedo.collectAsStateWithLifecycle()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -409,6 +428,52 @@ fun EditorScreen(
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_symbol_bar)) },
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = inputSettings.symbolBarVisible,
+                                        onCheckedChange = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch {
+                                        editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_smart_indent)) },
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = inputSettings.smartIndentEnabled,
+                                        onCheckedChange = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch {
+                                        editorPreferences.setSmartIndent(!inputSettings.smartIndentEnabled)
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_bracket_exit)) },
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = inputSettings.bracketEnterExitEnabled,
+                                        onCheckedChange = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch {
+                                        editorPreferences.setBracketEnterExit(!inputSettings.bracketEnterExitEnabled)
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.editor_line_select)) },
                                 onClick = {
                                     showMoreMenu = false
@@ -478,23 +543,88 @@ fun EditorScreen(
                 )
             }
             if (editorStyle.chapterHeaderVisible) {
-                Text(
-                    text = chapterTitleLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .fillMaxWidth()
-                        .padding(
-                            start = bodyHorizontalPadding,
-                            end = bodyHorizontalPadding,
-                            top = 8.dp,
-                            bottom = 2.dp,
-                        ),
+                if (titleEditing) {
+                    // 标题走自己的一套 TextFieldState 与撤销栈，与正文撤销互不影响
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .fillMaxWidth()
+                            .padding(
+                                start = bodyHorizontalPadding,
+                                end = bodyHorizontalPadding,
+                                top = 2.dp,
+                            ),
+                    ) {
+                        BasicTextField(
+                            state = viewModel.titleState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(titleFocusRequester),
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    viewModel.commitTitle()
+                                    titleEditing = false
+                                },
+                            ),
+                        )
+                        IconButton(onClick = { viewModel.titleUndo() }, enabled = titleCanUndo) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = stringResource(R.string.editor_title_undo),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = { viewModel.titleRedo() }, enabled = titleCanRedo) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = stringResource(R.string.editor_title_redo),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.commitTitle()
+                                titleEditing = false
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = stringResource(R.string.editor_title_commit),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    LaunchedEffect(titleEditing) {
+                        if (titleEditing) titleFocusRequester.requestFocus()
+                    }
+                } else {
+                    Text(
+                        text = chapterTitleLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .fillMaxWidth()
+                            .clickable { titleEditing = true }
+                            .padding(
+                                start = bodyHorizontalPadding,
+                                end = bodyHorizontalPadding,
+                                top = 8.dp,
+                                bottom = 2.dp,
+                            ),
                     )
+                }
             }
             // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
             val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -515,6 +645,7 @@ fun EditorScreen(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
+                    inputTransformation = inputTransformation,
                     onTextLayout = { getResult -> lineLayoutState.value = getResult() },
                     scrollState = scrollState,
                 )
@@ -538,6 +669,16 @@ fun EditorScreen(
                                 top = 16.dp,
                                 bottom = 16.dp + bodyBottomPadding,
                             ),
+                    )
+                }
+                if (inputSettings.symbolBarVisible) {
+                    // 浮在正文之上、跟随键盘上移，不改变正文的排版与滚动结构
+                    EditorSymbolBar(
+                        onSymbol = { symbol -> viewModel.insertSymbol(symbol) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(innerPadding)
+                            .fillMaxWidth(),
                     )
                 }
                 EditorScrollBar(
@@ -610,6 +751,46 @@ fun EditorScreen(
         )
     }
 
+}
+
+/**
+ * 正文下方的插入符号栏。
+ *
+ * 符号本身不参与正文排版，点击后通过 ViewModel 以一次编辑写入 TextFieldState，
+ * 成对符号的光标落在两个符号之间，因此这一栏的每次插入同样可被正文撤销栈撤销。
+ */
+@Composable
+private fun EditorSymbolBar(
+    onSymbol: (EditorSymbol) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            EditorSymbols.all.forEach { symbol ->
+                Text(
+                    text = symbol.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSymbol(symbol) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable
