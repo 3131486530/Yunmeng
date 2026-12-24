@@ -58,6 +58,7 @@ import com.Yunmeng.love.core.editor.EditorFontOption
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorLineRuleStyle
 import com.Yunmeng.love.core.editor.EditorPreferences
+import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorTextAlign
 import com.Yunmeng.love.core.editor.EditorTextColor
@@ -689,4 +690,57 @@ private fun EditorLineRuleStyle.cycle(delta: Int): EditorLineRuleStyle {
     val values = EditorLineRuleStyle.entries
     val current = values.indexOf(this)
     return values[((current + delta) % values.size + values.size) % values.size]
+}
+
+/**
+ * 快捷功能栏配置面板。
+ *
+ * 只做增减，不做自定义排序：功能集合对应的是作品与编辑器里已有的能力，
+ * 顺序按枚举固定，用户决定"显示哪些"，避免出现两套顺序规则。
+ */
+@Composable
+internal fun EditorQuickActionsSheet(
+    expanded: Boolean,
+    selected: List<EditorQuickAction>,
+    onToggle: (EditorQuickAction, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val selectedKeys = selected.map { it.key }.toSet()
+    ExpressiveMenuSheet(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.editor_quick_configure),
+    ) {
+        PanelSectionTitle(stringResource(R.string.editor_quick_configure_hint))
+        EditorQuickAction.entries.forEach { action ->
+            val checked = action.key in selectedKeys
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(action, !checked) }
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+            ) {
+                Icon(
+                    imageVector = action.icon(),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(action.labelRes()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = checked, onCheckedChange = { onToggle(action, it) })
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.editor_quick_configure_footer),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

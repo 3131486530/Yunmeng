@@ -246,6 +246,7 @@ private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_
 private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
 private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
 private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
+private val KEY_QUICK_ACTIONS = stringPreferencesKey("editor_quick_actions")
 
 class EditorPreferences(private val context: Context) {
 
@@ -260,6 +261,11 @@ class EditorPreferences(private val context: Context) {
             symbolBarVisible = prefs[KEY_SYMBOL_BAR]
                 ?: EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE,
         )
+    }
+
+    /** 快捷功能栏摆放的功能，按固定顺序展示，用户可自由增减。 */
+    val quickActions: Flow<List<EditorQuickAction>> = context.editorDataStore.data.map { prefs ->
+        EditorQuickAction.parse(prefs[KEY_QUICK_ACTIONS])
     }
 
     val style: Flow<EditorStyle> = context.editorDataStore.data.map { prefs ->
@@ -493,6 +499,19 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs -> prefs[KEY_SYMBOL_BAR] = visible }
     }
 
+    /** 增加或移除快捷功能栏里的一项，立即持久化。 */
+    suspend fun setQuickActionEnabled(action: EditorQuickAction, enabled: Boolean) {
+        context.editorDataStore.edit { prefs ->
+            val current = EditorQuickAction.parse(prefs[KEY_QUICK_ACTIONS])
+            val next = if (enabled) {
+                (current + action).distinctBy { it.key }.sortedBy { it.ordinal }
+            } else {
+                current.filterNot { it == action }
+            }
+            prefs[KEY_QUICK_ACTIONS] = EditorQuickAction.encode(next)
+        }
+    }
+
     suspend fun reset() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FONT_SIZE] = EditorStyle.DEFAULT_FONT_SIZE
@@ -522,6 +541,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_INPUT_INDENT_UNIT] =
                 EditorInputSettings.INDENT_UNITS.indexOf(EditorInputSettings.DEFAULT_INDENT_UNIT)
             prefs[KEY_SYMBOL_BAR] = EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE
+            prefs.remove(KEY_QUICK_ACTIONS)
         }
     }
 

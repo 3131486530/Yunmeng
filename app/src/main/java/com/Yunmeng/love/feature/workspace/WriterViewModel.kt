@@ -6,6 +6,7 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.text.ChapterTitleRule
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -35,16 +36,7 @@ class WriterViewModel(
         )
 
     /** 新建章节默认标题：第 N 章 + 一个全角空格占位。 */
-    private fun nextChapterTitle(): String {
-        val pattern = Regex("第\\s*(\\d+)\\s*章")
-        val maxIndex = chapters.value
-            .mapNotNull { chapter ->
-                pattern.find(chapter.title)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            }
-            .maxOrNull()
-        val next = (maxIndex ?: 0) + 1
-        return "第" + next + "章\u3000"
-    }
+    private fun nextChapterTitle(): String = ChapterTitleRule.nextTitle(chapters.value.map { it.title })
 
     fun addChapter(title: String, onCreated: (Long) -> Unit = {}) {
         val trimmed = title.trim()

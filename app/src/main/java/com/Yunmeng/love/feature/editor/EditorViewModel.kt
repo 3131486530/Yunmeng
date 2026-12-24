@@ -19,6 +19,7 @@ import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
 import com.Yunmeng.love.core.stats.WritingDay
+import com.Yunmeng.love.core.text.ChapterTitleRule
 import com.Yunmeng.love.core.text.TextMetrics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -180,6 +181,30 @@ class EditorViewModel(
 
     fun redo() {
         textState.undoState.redo()
+    }
+
+    /**
+     * 快捷功能栏里的「新建章节」。
+     *
+     * 命名规则与创作台一致（第 N 章 + 全角空格），新章节排在作品末尾；
+     * 建好后回调章节 id，由导航层落到新章节。
+     */
+    fun createChapter(onCreated: (Long) -> Unit) {
+        viewModelScope.launch {
+            val titles = chapterDao.listByNovel(novelId).map { it.title }
+            val now = System.currentTimeMillis()
+            val createdId = chapterDao.upsert(
+                ChapterEntity(
+                    novelId = novelId,
+                    title = ChapterTitleRule.nextTitle(titles),
+                    content = "",
+                    position = chapterDao.maxPosition(novelId) + 1,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+            onCreated(createdId)
+        }
     }
 
     fun renameChapter(rawTitle: String) {

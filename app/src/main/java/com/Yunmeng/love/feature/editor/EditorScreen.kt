@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,14 +33,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -51,8 +58,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
@@ -61,6 +70,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -81,16 +93,20 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -110,6 +126,7 @@ import com.Yunmeng.love.core.editor.EditorInputSettings
 import com.Yunmeng.love.core.editor.EditorInputTransformation
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorPreferences
+import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
@@ -135,6 +152,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
+import android.content.ClipData
+import android.content.ClipboardManager
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -151,6 +170,9 @@ fun EditorScreen(
     chapterId: Long,
     onBack: () -> Unit,
     onReadChapter: () -> Unit,
+    onOpenOutline: () -> Unit = {},
+    onOpenGraph: () -> Unit = {},
+    onOpenChapter: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -201,8 +223,7 @@ fun EditorScreen(
     var showStyle by remember { mutableStateOf(false) }
     var showNameGen by remember { mutableStateOf(false) }
     var showFind by remember { mutableStateOf(false) }
-    var titleEditing by remember { mutableStateOf(false) }
-    val titleFocusRequester = remember { FocusRequester() }
+    var showQuickConfig by remember { mutableStateOf(false) }
 
     val wordCount = remember(draft) { TextMetrics.countWords(draft) }
     val wordCountLabel = stringResource(R.string.editor_word_count, wordCount)
@@ -343,6 +364,12 @@ fun EditorScreen(
     val editorFontFamily = remember(appContext, editorStyle.fontId, fontLibraryVersion) {
         EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
     }
+    // 光标高度跟随文字实际绘制高度：去掉字体自带的上下留白，行高按字号与行高倍数居中，
+    // 光标因此不会比文字高出一大截，正文顶部与底部的内边距也由布局决定而不是字体框。
+    val cursorLineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None,
+    )
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = bodyColor,
         fontFamily = editorFontFamily,
@@ -350,6 +377,17 @@ fun EditorScreen(
         lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
         letterSpacing = editorStyle.letterSpacingEm.em,
         textAlign = editorStyle.textAlign.toTextAlign(),
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = cursorLineHeightStyle,
+    )
+    // 标题与正文共用同一套光标度量，改字号时光标高度一起跟着变
+    val titleTextStyle = MaterialTheme.typography.titleMedium.copy(
+        fontFamily = chapterHeaderFontFamily,
+        fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = cursorLineHeightStyle,
     )
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
@@ -370,7 +408,36 @@ fun EditorScreen(
     }
     val inputSettings by editorPreferences.inputSettings
         .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
+    val quickActions by editorPreferences.quickActions
+        .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
     val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
+    val copyDoneMessage = stringResource(R.string.editor_copy_all_done)
+    val copyEmptyMessage = stringResource(R.string.editor_copy_all_empty)
+    // 快捷功能栏每一项都直接复用编辑器与作品层级已有的能力，不新开页面、不复制逻辑
+    val handleQuickAction: (EditorQuickAction) -> Unit = { action ->
+        when (action) {
+            EditorQuickAction.NameGen -> showNameGen = true
+            EditorQuickAction.Reader -> onReadChapter()
+            EditorQuickAction.Outline -> onOpenOutline()
+            EditorQuickAction.Graph -> onOpenGraph()
+            EditorQuickAction.NewChapter -> viewModel.createChapter(onCreated = onOpenChapter)
+            EditorQuickAction.CopyAll -> {
+                val fullText = viewModel.textState.text.toString()
+                if (fullText.isBlank()) {
+                    scope.launch { snackbarHostState.showSnackbar(copyEmptyMessage) }
+                } else {
+                    appContext.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText(chapterTitleLabel, fullText))
+                    scope.launch { snackbarHostState.showSnackbar(copyDoneMessage) }
+                }
+            }
+            EditorQuickAction.Find -> showFind = true
+            EditorQuickAction.Style -> showStyle = true
+            EditorQuickAction.SymbolBar -> scope.launch {
+                editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
+            }
+        }
+    }
     val titleCanUndo by viewModel.titleCanUndo.collectAsStateWithLifecycle()
     val titleCanRedo by viewModel.titleCanRedo.collectAsStateWithLifecycle()
 
@@ -385,21 +452,21 @@ fun EditorScreen(
                 subtitle = null,
                 onBack = leaveEditor,
                 actions = {
-                    IconButton(onClick = viewModel::undo, enabled = canUndo) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Undo,
-                            contentDescription = stringResource(R.string.editor_undo),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = viewModel::redo, enabled = canRedo) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Redo,
-                            contentDescription = stringResource(R.string.editor_redo),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(
+                    EditorIconButton(
+                        icon = Icons.AutoMirrored.Filled.Undo,
+                        label = stringResource(R.string.editor_undo),
+                        enabled = canUndo,
+                        onClick = viewModel::undo,
+                    )
+                    EditorIconButton(
+                        icon = Icons.AutoMirrored.Filled.Redo,
+                        label = stringResource(R.string.editor_redo),
+                        enabled = canRedo,
+                        onClick = viewModel::redo,
+                    )
+                    EditorIconButton(
+                        icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
+                        label = stringResource(R.string.editor_format_paragraph),
                         onClick = {
                             val outcome = viewModel.formatParagraphs(paragraphSettings)
                             scope.launch {
@@ -411,36 +478,23 @@ fun EditorScreen(
                                 snackbarHostState.showSnackbar(message)
                             }
                         },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.FormatAlignLeft,
-                            contentDescription = stringResource(R.string.editor_format_paragraph),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = { showStyle = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = stringResource(R.string.editor_style_short),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    )
+                    EditorIconButton(
+                        icon = Icons.Filled.Tune,
+                        label = stringResource(R.string.editor_style_short),
+                        onClick = { showStyle = true },
+                    )
+                    EditorIconButton(
+                        icon = Icons.Filled.MenuBook,
+                        label = stringResource(R.string.editor_read_chapter),
+                        onClick = onReadChapter,
+                    )
                     Box {
-                        IconButton(onClick = onReadChapter) {
-                            Icon(
-                                imageVector = Icons.Filled.MenuBook,
-                                contentDescription = stringResource(R.string.editor_read_chapter),
-                            )
-                        }
-                    }
-                    Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.editor_more),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        EditorIconButton(
+                            icon = Icons.Filled.MoreVert,
+                            label = stringResource(R.string.editor_more),
+                            onClick = { showMoreMenu = true },
+                        )
                         // Expressive 菜单：重命名 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
                         // 功能开关与同组项目放在同一块内，不再单独成块。
                         val menuGroupCount = 4
@@ -603,67 +657,24 @@ fun EditorScreen(
         }
 
             if (editorStyle.chapterHeaderVisible) {
-                if (titleEditing) {
-                    // 标题走自己的一套 TextFieldState 与撤销栈，与正文撤销互不影响
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .fillMaxWidth()
-                            .padding(
-                                start = bodyHorizontalPadding,
-                                end = bodyHorizontalPadding,
-                                top = 8.dp,
-                                bottom = 2.dp,
-                            ),
-                    ) {
-                        BasicTextField(
-                            state = viewModel.titleState,
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(titleFocusRequester)
-                                .onFocusChanged { state ->
-                                    if (!state.isFocused && titleEditing) {
-                                        viewModel.commitTitle()
-                                        titleEditing = false
-                                    }
-                                },
-                            textStyle = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = chapterHeaderFontFamily,
-                                fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            lineLimits = TextFieldLineLimits.SingleLine,
+                // 标题常驻可编辑：点进去就能改，输入停顿后由 ViewModel 防抖自动保存，
+                // 失焦再补一次提交，不再需要先点一下才能进入编辑态。
+                BasicTextField(
+                    state = viewModel.titleState,
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        .fillMaxWidth()
+                        .padding(
+                            start = bodyHorizontalPadding,
+                            end = bodyHorizontalPadding,
+                            top = 8.dp,
+                            bottom = 2.dp,
                         )
-                    }
-                    LaunchedEffect(titleEditing) {
-                        if (titleEditing) titleFocusRequester.requestFocus()
-                    }
-                } else {
-                    Text(
-                        text = chapterTitleLabel,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = chapterHeaderFontFamily,
-                            fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .fillMaxWidth()
-                            .clickable { titleEditing = true }
-                            .padding(
-                                start = bodyHorizontalPadding,
-                                end = bodyHorizontalPadding,
-                                top = 8.dp,
-                                bottom = 2.dp,
-                            ),
-                    )
-                }
+                        .onFocusChanged { focus -> if (!focus.isFocused) viewModel.commitTitle() },
+                    textStyle = titleTextStyle,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
             }
             // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
             val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -711,10 +722,16 @@ fun EditorScreen(
                             ),
                     )
                 }
-                if (inputSettings.symbolBarVisible) {
-                    // 浮在正文之上、跟随键盘上移，不改变正文的排版与滚动结构
-                    EditorSymbolBar(
+                if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
+                    // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
+                    // 左侧插入符号栏，右侧固定占屏宽三分之一的自定义快捷功能栏
+                    EditorBottomToolBar(
+                        symbolBarVisible = inputSettings.symbolBarVisible,
+                        symbols = EditorSymbols.all,
                         onSymbol = { symbol -> viewModel.insertSymbol(symbol) },
+                        quickActions = quickActions,
+                        onQuickAction = handleQuickAction,
+                        onConfigure = { showQuickConfig = true },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(innerPadding)
@@ -749,46 +766,179 @@ fun EditorScreen(
         NameGenDialog(onDismiss = { showNameGen = false })
     }
 
+    EditorQuickActionsSheet(
+        expanded = showQuickConfig,
+        selected = quickActions,
+        onToggle = { action, enabled ->
+            scope.launch { editorPreferences.setQuickActionEnabled(action, enabled) }
+        },
+        onDismiss = { showQuickConfig = false },
+    )
+
+}
+
+/** 底部工具栏行高，与顶部紧凑固定头保持一致。 */
+private val BOTTOM_TOOL_BAR_HEIGHT = 38.dp
+
+/** 快捷功能栏占屏宽的比例：要求固定为三分之一。 */
+private const val QUICK_BAR_WIDTH_FRACTION = 1f / 3f
+
+/** 长按提示的统一外壳：长按弹说明，短按行为交给内容自己处理。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EditorTooltip(text: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = rememberTooltipState(),
+    ) {
+        content()
+    }
+}
+
+/** 带长按提示的图标按钮：全站图标统一走这里，短按执行、长按显示图标名。 */
+@Composable
+internal fun EditorIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    iconSize: Dp = 20.dp,
+    buttonSize: Dp? = null,
+    tint: Color = LocalContentColor.current,
+) {
+    EditorTooltip(label) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = if (buttonSize != null) Modifier.size(buttonSize) else Modifier,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(iconSize),
+                tint = tint,
+            )
+        }
+    }
 }
 
 /**
- * 正文下方的插入符号栏。
+ * 编辑器底部常驻工具栏。
  *
- * 符号本身不参与正文排版，点击后通过 ViewModel 以一次编辑写入 TextFieldState，
- * 成对符号的光标落在两个符号之间，因此这一栏的每次插入同样可被正文撤销栈撤销。
+ * 样式与顶部工具栏一致：贴边、surface 同色、8dp 阴影、38dp 行高，
+ * 左侧是插入符号栏，右侧固定三分之一屏宽的是自定义快捷功能栏。
+ * 符号与图标都支持长按提示，避免只有图形没有文字说明。
  */
 @Composable
-internal fun EditorSymbolBar(
+internal fun EditorBottomToolBar(
+    symbolBarVisible: Boolean,
+    symbols: List<EditorSymbol>,
     onSymbol: (EditorSymbol) -> Unit,
+    quickActions: List<EditorQuickAction>,
+    onQuickAction: (EditorQuickAction) -> Unit,
+    onConfigure: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier,
-        tonalElevation = 3.dp,
-        shadowElevation = 3.dp,
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 8.dp,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            EditorSymbols.all.forEach { symbol ->
-                Text(
-                    text = symbol.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val quickBarWidth = maxWidth * QUICK_BAR_WIDTH_FRACTION
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().height(BOTTOM_TOOL_BAR_HEIGHT),
+            ) {
+                if (symbolBarVisible) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp),
+                    ) {
+                        symbols.forEach { symbol ->
+                            EditorSymbolKey(symbol = symbol, onSymbol = onSymbol)
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onSymbol(symbol) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
+                        .width(quickBarWidth)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(end = 2.dp),
+                ) {
+                    quickActions.forEach { action ->
+                        EditorIconButton(
+                            icon = action.icon(),
+                            label = stringResource(action.labelRes()),
+                            iconSize = 18.dp,
+                            buttonSize = 34.dp,
+                            onClick = { onQuickAction(action) },
+                        )
+                    }
+                    EditorIconButton(
+                        icon = Icons.Filled.Tune,
+                        label = stringResource(R.string.editor_quick_configure),
+                        iconSize = 18.dp,
+                        buttonSize = 34.dp,
+                        onClick = onConfigure,
+                    )
+                }
             }
         }
     }
+}
+
+/** 符号键：短按插入，长按提示这一栏会插入什么符号。 */
+@Composable
+private fun EditorSymbolKey(symbol: EditorSymbol, onSymbol: (EditorSymbol) -> Unit) {
+    EditorTooltip(text = stringResource(R.string.editor_symbol_insert, symbol.label)) {
+        Text(
+            text = symbol.label,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onSymbol(symbol) }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** 快捷功能对应的图标。 */
+internal fun EditorQuickAction.icon(): ImageVector = when (this) {
+    EditorQuickAction.NameGen -> Icons.Filled.AutoFixHigh
+    EditorQuickAction.Reader -> Icons.Filled.MenuBook
+    EditorQuickAction.Outline -> Icons.AutoMirrored.Filled.List
+    EditorQuickAction.Graph -> Icons.Filled.Hub
+    EditorQuickAction.NewChapter -> Icons.Filled.Add
+    EditorQuickAction.CopyAll -> Icons.Filled.ContentCopy
+    EditorQuickAction.Find -> Icons.Filled.Search
+    EditorQuickAction.Style -> Icons.Filled.Tune
+    EditorQuickAction.SymbolBar -> Icons.Filled.TextFields
+}
+
+/** 快捷功能对应的文案资源，同时作为长按提示的图标名。 */
+internal fun EditorQuickAction.labelRes(): Int = when (this) {
+    EditorQuickAction.NameGen -> R.string.editor_more_name_gen
+    EditorQuickAction.Reader -> R.string.editor_quick_reader
+    EditorQuickAction.Outline -> R.string.editor_quick_outline
+    EditorQuickAction.Graph -> R.string.editor_quick_graph
+    EditorQuickAction.NewChapter -> R.string.editor_quick_new_chapter
+    EditorQuickAction.CopyAll -> R.string.editor_quick_copy_all
+    EditorQuickAction.Find -> R.string.editor_find_replace
+    EditorQuickAction.Style -> R.string.editor_quick_style
+    EditorQuickAction.SymbolBar -> R.string.editor_symbol_bar
 }
 
 /** 对齐偏好转成显示层的对齐方式。 */

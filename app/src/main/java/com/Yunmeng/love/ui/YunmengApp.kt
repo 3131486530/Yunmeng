@@ -474,6 +474,22 @@ fun YunmengApp() {
                             val readingChapterId = entry.arguments?.getLong("chapterId") ?: 0L
                             navController.navigate(Routes.reader(readingNovelId, readingChapterId))
                         },
+                        onOpenOutline = {
+                            val outlineNovelId = entry.arguments?.getLong("novelId") ?: 0L
+                            navController.navigate(Routes.outline(outlineNovelId))
+                        },
+                        onOpenGraph = {
+                            val graphNovelId = entry.arguments?.getLong("novelId") ?: 0L
+                            navController.navigate(Routes.graph(graphNovelId))
+                        },
+                        onOpenChapter = { newChapterId ->
+                            // 编辑器里新建章节后直接落到新章节，返回键回到写作台而不是停留在旧章节
+                            val editingNovelId = entry.arguments?.getLong("novelId") ?: 0L
+                            val oldChapterId = entry.arguments?.getLong("chapterId") ?: 0L
+                            navController.navigate(Routes.editor(editingNovelId, newChapterId)) {
+                                popUpTo(Routes.editor(editingNovelId, oldChapterId)) { inclusive = true }
+                            }
+                        },
                     )
                 }
             }

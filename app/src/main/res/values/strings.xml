@@ -672,4 +672,16 @@
     <string name="settings_theme_palette_sunset">晚霞</string>
     <string name="settings_theme_palette_ink">墨色</string>
     <string name="settings_theme_palette_sakura">樱粉</string>
+    <string name="editor_quick_reader">阅读模式</string>
+    <string name="editor_quick_outline">大纲</string>
+    <string name="editor_quick_graph">白板</string>
+    <string name="editor_quick_new_chapter">新建章节</string>
+    <string name="editor_quick_copy_all">复制全文</string>
+    <string name="editor_copy_all_done">已复制全文</string>
+    <string name="editor_copy_all_empty">正文还是空的</string>
+    <string name="editor_quick_style">排版样式</string>
+    <string name="editor_quick_configure">快捷功能栏</string>
+    <string name="editor_quick_configure_hint">选择要显示的功能</string>
+    <string name="editor_quick_configure_footer">快捷功能栏固定显示在符号栏右侧，占屏幕宽度三分之一。</string>
+    <string name="editor_symbol_insert">插入「%1$s」</string>
 </resources>

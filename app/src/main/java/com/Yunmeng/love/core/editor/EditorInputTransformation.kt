@@ -38,22 +38,21 @@ class EditorInputTransformation(
     }
 
     /**
-     * 光标夹在成对符号之间时按换行，不再插入空行，而是把闭合符号留在下一行。
-     * 例如「（|）」变成「（」换行「空行」换行「）」，光标停在空行。
+     * 光标夹在成对符号之间时按回车即「跳出」：把输入法刚插入的换行撤掉，
+     * 光标落到闭合符号右侧，可以直接接着往下写，括号里不会留下空行。
+     * 例如「（|）」变成「（）|」。
      */
     private fun TextFieldBuffer.exitBracketOnEnter(current: CharSequence, insertStart: Int, caret: Int): Boolean {
-        // 输入法已经写入换行，这里以缓冲区真实内容为准：光标前一字符是换行，
-        // 再前一个字符是成对符号的开符号，且光标处正是它的闭符号，才算「双符号之间回车」。
-        if (caret <= 1 || caret > length) return false
-        if (charAt(caret - 1) != NEWLINE_CHAR) return false
-        val openChar = charAt(caret - 2)
+        // 输入法已经把换行写进缓冲区，这里以缓冲区真实内容判定：
+        // 换行前一个字符是开符号，换行位置的下一个字符正好是它的闭符号。
+        if (insertStart < 1 || caret >= length) return false
+        if (charAt(insertStart) != NEWLINE_CHAR) return false
+        val openChar = charAt(insertStart - 1)
         val expected = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
-        if (caret >= length) return false
         if (charAt(caret) != expected) return false
-        // 已经在空行里再次回车时不再重复处理，避免连续插入空行
-        if (caret >= 3 && charAt(caret - 3) == NEWLINE_CHAR) return false
-        replace(caret, caret, NEWLINE)
-        selection = TextRange(caret + 1)
+        // 撤掉这次换行，闭符号前移到 insertStart，光标随即停在闭符号右边
+        delete(insertStart, caret)
+        selection = TextRange(caret)
         return true
     }
 
