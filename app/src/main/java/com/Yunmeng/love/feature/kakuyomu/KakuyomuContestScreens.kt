@@ -988,6 +988,7 @@ private fun EmptyRow(title: String, hint: String) {
 }
 
 /** 顶栏年份筛选：点击后在顶部工具栏下方展开年份弹窗。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContestYearFilter(
     years: List<Int>,
@@ -1027,6 +1028,7 @@ private fun ContestYearFilter(
 }
 
 /** 顶栏排序与部门筛选：点击后在顶部工具栏下方展开弹窗。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContestWorksFilter(
     order: KakuyomuContestOrder,
