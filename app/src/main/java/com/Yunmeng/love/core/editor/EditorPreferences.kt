@@ -82,6 +82,9 @@ enum class EditorDialogueColor {
  * 写作台编辑正文的排版偏好，与阅读页各自独立。
  * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
  */
+/** 正文行间线条样式。 */
+enum class EditorLineRuleStyle { Solid, Dashed, Dotted, Double, Wave }
+
 data class EditorStyle(
     val fontSizeSp: Int = DEFAULT_FONT_SIZE,
     val lineHeightMultiplier: Float = DEFAULT_LINE_HEIGHT,
@@ -104,6 +107,9 @@ data class EditorStyle(
     val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
     val dialogueHighlightColor: EditorDialogueColor = DEFAULT_DIALOGUE_HIGHLIGHT_COLOR,
     val fontId: String = DEFAULT_FONT_ID,
+    val chapterHeaderFontId: String = DEFAULT_CHAPTER_HEADER_FONT_ID,
+    val chapterHeaderFontSizeSp: Int = DEFAULT_CHAPTER_HEADER_FONT_SIZE,
+    val lineRuleStyle: EditorLineRuleStyle = DEFAULT_LINE_RULE_STYLE,
 ) {
     /** 行间线条的透明度，按整数百分比换算。 */
     val lineRuleAlpha: Float get() = lineRulePercent / 100f
@@ -190,6 +196,11 @@ data class EditorStyle(
 
         /** 正文字体缺省用系统字体，导入字体以 file: 前缀记录。 */
         const val DEFAULT_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID
+        const val DEFAULT_CHAPTER_HEADER_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID
+        const val DEFAULT_CHAPTER_HEADER_FONT_SIZE = 20
+        const val MIN_CHAPTER_HEADER_FONT_SIZE = 14
+        const val MAX_CHAPTER_HEADER_FONT_SIZE = 32
+        const val DEFAULT_LINE_RULE_STYLE = EditorLineRuleStyle.Solid
     }
 }
 
@@ -212,6 +223,9 @@ private val KEY_DIALOGUE_HIGHLIGHT_COLOR = stringPreferencesKey("editor_dialogue
 
 /** 正文字体：内置字体族 id 或 file:导入文件名。 */
 private val KEY_FONT_ID = stringPreferencesKey("editor_font_id")
+private val KEY_CHAPTER_HEADER_FONT_ID = stringPreferencesKey("editor_chapter_header_font_id")
+private val KEY_CHAPTER_HEADER_FONT_SIZE = intPreferencesKey("editor_chapter_header_font_size_sp")
+private val KEY_LINE_RULE_STYLE = stringPreferencesKey("editor_line_rule_style")
 
 /** 输入内核：换行自动延续缩进。 */
 private val KEY_INPUT_SMART_INDENT = booleanPreferencesKey("editor_input_smart_indent_enabled")
@@ -271,6 +285,9 @@ class EditorPreferences(private val context: Context) {
                 ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             dialogueHighlightColor = parseDialogueColor(prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR]),
             fontId = prefs[KEY_FONT_ID] ?: EditorStyle.DEFAULT_FONT_ID,
+            chapterHeaderFontId = prefs[KEY_CHAPTER_HEADER_FONT_ID] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_ID,
+            chapterHeaderFontSizeSp = prefs[KEY_CHAPTER_HEADER_FONT_SIZE] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_SIZE,
+            lineRuleStyle = parseLineRuleStyle(prefs[KEY_LINE_RULE_STYLE]),
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
             chapterHeaderVisible = prefs[KEY_CHAPTER_HEADER] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE,
             chapterHeaderColor = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]),
@@ -380,6 +397,24 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setChapterHeaderFontId(fontId: String) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_CHAPTER_HEADER_FONT_ID] = fontId }
+    }
+
+    suspend fun stepChapterHeaderFontSize(delta: Int) {
+        context.editorDataStore.edit { prefs ->
+            val current = prefs[KEY_CHAPTER_HEADER_FONT_SIZE] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_SIZE
+            prefs[KEY_CHAPTER_HEADER_FONT_SIZE] = (current + delta).coerceIn(
+                EditorStyle.MIN_CHAPTER_HEADER_FONT_SIZE,
+                EditorStyle.MAX_CHAPTER_HEADER_FONT_SIZE,
+            )
+        }
+    }
+
+    suspend fun setLineRuleStyle(style: EditorLineRuleStyle) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_LINE_RULE_STYLE] = style.name }
+    }
+
     suspend fun setFocusMode(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_FOCUS_MODE] = enabled
@@ -474,6 +509,9 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_FOCUS_MODE] = EditorStyle.DEFAULT_FOCUS_MODE_ENABLED
             prefs[KEY_CHAPTER_HEADER] = EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE
             prefs[KEY_CHAPTER_HEADER_COLOR] = EditorStyle.DEFAULT_CHAPTER_HEADER_COLOR.name
+            prefs[KEY_CHAPTER_HEADER_FONT_ID] = EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_ID
+            prefs[KEY_CHAPTER_HEADER_FONT_SIZE] = EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_SIZE
+            prefs[KEY_LINE_RULE_STYLE] = EditorStyle.DEFAULT_LINE_RULE_STYLE.name
             prefs[KEY_SENTENCE_LEAD] = EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED
             prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
             prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
@@ -507,3 +545,6 @@ class EditorPreferences(private val context: Context) {
         return units[index]
     }
 }
+
+private fun parseLineRuleStyle(raw: String?): EditorLineRuleStyle =
+    EditorLineRuleStyle.entries.firstOrNull { it.name == raw } ?: EditorStyle.DEFAULT_LINE_RULE_STYLE
