@@ -1,5 +1,7 @@
 package com.Yunmeng.love.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuGroupShapes
@@ -23,6 +27,7 @@ import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -200,5 +206,80 @@ fun ExpressiveMenuSwitchItem(
     )
 }
 
+/** 悬浮面板的最大高度：屏幕高度的 68%，最小 260dp，保证面板不会铺满整屏。 */
+@Composable
+fun expressiveMenuPanelMaxHeight(): Dp {
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    return (screenHeightDp * MenuPanelHeightFraction).coerceAtLeast(MenuPanelMinHeightDp).dp
+}
+
+/**
+ * 悬浮面板外壳：与「更多」按钮、长按条目弹出的菜单是同一种浮层（DropdownMenuPopup + 圆角容器），
+ * 面板锚定在触发它的按钮或条目上，不再从屏幕底部滑出。
+ * 内容较多时由调用方决定滚动方式：纯列表用 LazyColumn，普通内容用 [ExpressiveMenuPanelScrollColumn]。
+ */
+@Composable
+fun ExpressiveMenuPanel(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ExpressiveMenuPopup(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+    ) {
+        ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1), content = content)
+    }
+}
+
+/** 面板内可滚动内容区：高度受限，内容超出时在面板内部滚动。 */
+@Composable
+fun ExpressiveMenuPanelScrollColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = expressiveMenuPanelMaxHeight())
+            .verticalScroll(rememberScrollState()),
+        content = content,
+    )
+}
+
+/** 面板标题行：面板顶部的小标题与关闭入口。 */
+@Composable
+fun ExpressiveMenuPanelHeader(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        IconButton(onClick = onClose) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
 private const val MenuPanelHorizontalMargin = 12
 private const val MenuPanelMinWidth = 240
+private const val MenuPanelHeightFraction = 0.68f
+private const val MenuPanelMinHeightDp = 260f

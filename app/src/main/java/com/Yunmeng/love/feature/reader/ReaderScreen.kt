@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,10 +88,12 @@ import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
-import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
-import com.Yunmeng.love.ui.ExpressiveSheetHeader
+import com.Yunmeng.love.ui.ExpressiveMenuPanel
+import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
+import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveTocRow
+import com.Yunmeng.love.ui.expressiveMenuPanelMaxHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -518,6 +521,44 @@ fun ReadingScreen(
                     ReaderTopBar(
                         title = headerReaderTitle,
                         speaking = speechState.speaking,
+                        tocExpanded = showToc,
+                        settingsExpanded = showSettings,
+                        translateExpanded = translateOpen,
+                        tocPanel = {
+                            ReaderTocPanel(
+                                chapters = chapters,
+                                currentChapterId = currentChapter?.id,
+                                onPick = { chapterId ->
+                                    showToc = false
+                                    pendingLastPage = false
+                                    viewModel.openChapter(chapterId)
+                                },
+                            )
+                        },
+                        settingsPanel = {
+                            ReaderSettingsPanel(
+                                style = style,
+                                onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
+                                onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
+                                onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
+                                onClose = { showSettings = false },
+                            )
+                        },
+                        translatePanel = {
+                            ReaderTranslatePanel(
+                                targetTitle = translateTarget,
+                                translating = translating,
+                                queuedSeconds = translateQueuedSeconds,
+                                error = translateError,
+                                translatedText = translatedText,
+                                bodyStyle = bodyStyle,
+                                contentColor = palette.content,
+                                onClose = { translateOpen = false },
+                            )
+                        },
+                        onTocDismiss = { showToc = false },
+                        onSettingsDismiss = { showSettings = false },
+                        onTranslateDismiss = { translateOpen = false },
                         modifier = Modifier.align(Alignment.TopCenter),
                         onBack = { leaveReader() },
                         onSpeak = {
@@ -536,100 +577,95 @@ fun ReadingScreen(
         }
     }
 
-    if (showToc) {
-        ExpressiveModalBottomSheet(onDismissRequest = { showToc = false }) {
-            ExpressiveSheetHeader(
+}
+
+/**
+ * 目录悬浮面板：与「更多」按钮、长按条目弹出的是同一浮层形态，
+ * 面板锚定在顶栏目录按钮上展开，章节列表在面板内部滚动。
+ */
+@Composable
+private fun ReaderTocPanel(
+    chapters: List<ChapterEntity>,
+    currentChapterId: Long?,
+    onClose: () -> Unit,
+    onPick: (Long) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = expressiveMenuPanelMaxHeight()),
+        contentPadding = PaddingValues(bottom = 8.dp),
+    ) {
+        item {
+            ExpressiveMenuPanelHeader(
                 title = stringResource(R.string.reader_toc),
-                onClose = { showToc = false },
-                startPadding = 20.dp,
-                endPadding = 12.dp,
-                topPadding = 4.dp,
-                bottomPadding = 4.dp,
+                onClose = onClose,
             )
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                itemsIndexed(chapters) { index, chapter ->
-                    TocRow(
-                        chapter = chapter,
-                        index = index,
-                        selected = chapter.id == currentChapter?.id,
-                        onClick = {
-                            showToc = false
-                            pendingLastPage = false
-                            viewModel.openChapter(chapter.id)
+        }
+        itemsIndexed(chapters) { index, chapter ->
+            TocRow(
+                chapter = chapter,
+                index = index,
+                selected = chapter.id == currentChapterId,
+                onClick = { onPick(chapter.id) },
+            )
+        }
+    }
+}
+
+/** 翻译悬浮面板：译文与请求排队状态在锚定顶栏按钮的浮层内展示。 */
+@Composable
+private fun ReaderTranslatePanel(
+    targetTitle: String,
+    translating: Boolean,
+    queuedSeconds: Int,
+    error: String?,
+    translatedText: String,
+    bodyStyle: TextStyle,
+    contentColor: Color,
+    onClose: () -> Unit,
+) {
+    ExpressiveMenuPanelScrollColumn {
+        ExpressiveMenuPanelHeader(
+            title = if (targetTitle.isBlank()) {
+                stringResource(R.string.reader_translate)
+            } else {
+                stringResource(R.string.reader_translate_title, targetTitle)
+            },
+            onClose = onClose,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        ) {
+            when {
+                translating -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = if (queuedSeconds > 0) {
+                            stringResource(R.string.reader_translate_queued, queuedSeconds)
+                        } else {
+                            stringResource(R.string.reader_translate_running)
                         },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 10.dp),
                     )
                 }
-            }
-        }
-    }
-
-    if (showSettings) {
-        ExpressiveModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            ReaderSettingsPanel(
-                style = style,
-                onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
-                onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
-                onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
-            )
-        }
-    }
-
-    if (translateOpen) {
-        ExpressiveModalBottomSheet(onDismissRequest = { translateOpen = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                ExpressiveSheetHeader(
-                    title = if (translateTarget.isBlank()) {
-                        stringResource(R.string.reader_translate)
-                    } else {
-                        stringResource(R.string.reader_translate_title, translateTarget)
-                    },
-                    startPadding = 0.dp,
-                    endPadding = 0.dp,
-                    topPadding = 0.dp,
-                    bottomPadding = 4.dp,
+                error != null -> Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                when {
-                    translating -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = if (translateQueuedSeconds > 0) {
-                                stringResource(R.string.reader_translate_queued, translateQueuedSeconds)
-                            } else {
-                                stringResource(R.string.reader_translate_running)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 10.dp),
-                        )
-                    }
-                    translateError != null -> Text(
-                        text = translateError.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    else -> Text(
-                        text = translatedText,
-                        style = bodyStyle,
-                        color = palette.content,
-                    )
-                }
-                Spacer(modifier = Modifier.height(24.dp))
+                else -> Text(
+                    text = translatedText,
+                    style = bodyStyle,
+                    color = contentColor,
+                )
             }
         }
     }
@@ -658,58 +694,57 @@ private fun TocRow(
     )
 }
 
+/** 阅读设置悬浮面板：字号、行距与字体族，全部在锚定顶栏按钮的浮层内完成。 */
 @Composable
 private fun ReaderSettingsPanel(
     style: ReaderStyle,
     onFontSizeChange: (Int) -> Unit,
     onLineHeightChange: (Float) -> Unit,
     onSerifChange: (Boolean) -> Unit,
+    onClose: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        ExpressiveSheetHeader(
+    ExpressiveMenuPanelScrollColumn {
+        ExpressiveMenuPanelHeader(
             title = stringResource(R.string.reader_settings),
-            startPadding = 0.dp,
-            endPadding = 0.dp,
-            topPadding = 0.dp,
-            bottomPadding = 0.dp,
+            onClose = onClose,
         )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            StepperRow(
+                label = stringResource(R.string.reader_font_size),
+                value = stringResource(R.string.reader_font_size_value, style.fontSizeSp),
+                onDecrease = { onFontSizeChange(-1) },
+                onIncrease = { onFontSizeChange(1) },
+            )
 
-        StepperRow(
-            label = stringResource(R.string.reader_font_size),
-            value = stringResource(R.string.reader_font_size_value, style.fontSizeSp),
-            onDecrease = { onFontSizeChange(-1) },
-            onIncrease = { onFontSizeChange(1) },
-        )
+            StepperRow(
+                label = stringResource(R.string.reader_line_height),
+                value = stringResource(R.string.reader_line_height_value, style.lineHeightMultiplier),
+                onDecrease = { onLineHeightChange(-ReaderStyle.LINE_HEIGHT_STEP) },
+                onIncrease = { onLineHeightChange(ReaderStyle.LINE_HEIGHT_STEP) },
+            )
 
-        StepperRow(
-            label = stringResource(R.string.reader_line_height),
-            value = stringResource(R.string.reader_line_height_value, style.lineHeightMultiplier),
-            onDecrease = { onLineHeightChange(-ReaderStyle.LINE_HEIGHT_STEP) },
-            onIncrease = { onLineHeightChange(ReaderStyle.LINE_HEIGHT_STEP) },
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !style.serifEnabled,
-                    onClick = { onSerifChange(false) },
-                    label = { Text(text = stringResource(R.string.reader_font_sans)) },
-                )
-                FilterChip(
-                    selected = style.serifEnabled,
-                    onClick = { onSerifChange(true) },
-                    label = { Text(text = stringResource(R.string.reader_font_serif)) },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text = stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !style.serifEnabled,
+                        onClick = { onSerifChange(false) },
+                        label = { Text(text = stringResource(R.string.reader_font_sans)) },
+                    )
+                    FilterChip(
+                        selected = style.serifEnabled,
+                        onClick = { onSerifChange(true) },
+                        label = { Text(text = stringResource(R.string.reader_font_serif)) },
+                    )
+                }
             }
         }
-
     }
 }
 
@@ -721,6 +756,15 @@ private fun ReaderSettingsPanel(
 private fun ReaderTopBar(
     title: String,
     speaking: Boolean,
+    tocExpanded: Boolean,
+    settingsExpanded: Boolean,
+    translateExpanded: Boolean,
+    tocPanel: @Composable ColumnScope.() -> Unit,
+    settingsPanel: @Composable ColumnScope.() -> Unit,
+    translatePanel: @Composable ColumnScope.() -> Unit,
+    onTocDismiss: () -> Unit,
+    onSettingsDismiss: () -> Unit,
+    onTranslateDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onSpeak: () -> Unit,
@@ -743,25 +787,47 @@ private fun ReaderTopBar(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = onTranslate, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Translate,
-                    contentDescription = stringResource(R.string.reader_translate),
-                    modifier = Modifier.size(20.dp),
+            Box {
+                IconButton(onClick = onTranslate, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Translate,
+                        contentDescription = stringResource(R.string.reader_translate),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                // 与「更多」「长按条目」一致：面板锚定在按钮上悬浮展开，不再从底部滑出。
+                ExpressiveMenuPanel(
+                    expanded = translateExpanded,
+                    onDismissRequest = onTranslateDismiss,
+                    content = translatePanel,
                 )
             }
-            IconButton(onClick = onToc, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Menu,
-                    contentDescription = stringResource(R.string.reader_toc),
-                    modifier = Modifier.size(20.dp),
+            Box {
+                IconButton(onClick = onToc, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = stringResource(R.string.reader_toc),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                ExpressiveMenuPanel(
+                    expanded = tocExpanded,
+                    onDismissRequest = onTocDismiss,
+                    content = tocPanel,
                 )
             }
-            IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(R.string.reader_settings),
-                    modifier = Modifier.size(20.dp),
+            Box {
+                IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = stringResource(R.string.reader_settings),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                ExpressiveMenuPanel(
+                    expanded = settingsExpanded,
+                    onDismissRequest = onSettingsDismiss,
+                    content = settingsPanel,
                 )
             }
         },

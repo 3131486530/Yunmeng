@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -28,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -123,6 +121,8 @@ import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
+import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
+import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
@@ -420,10 +420,50 @@ fun EditorScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    TextButton(onClick = { showStyle = true }) {
-                        Text(
-                            text = stringResource(R.string.editor_style_short),
-                            style = MaterialTheme.typography.titleSmall,
+                    Box {
+                        TextButton(onClick = { showStyle = true }) {
+                            Text(
+                                text = stringResource(R.string.editor_style_short),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        // 排版面板与「更多」菜单、长按条目弹出的是同一浮层形态：
+                        // 锚定排版按钮悬浮展开，不再使用居中弹窗。
+                        EditorStylePanel(
+                            style = editorStyle,
+                            paragraphSettings = paragraphSettings,
+                            onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
+                            onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
+                            onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
+                            onToggleParagraphGap = { enabled ->
+                            scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
+                            },
+                            onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
+                            onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
+                            onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
+                            onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
+                            onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
+                            onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
+                            onToggleDialogueHighlight = { enabled ->
+                            scope.launch { editorPreferences.setDialogueHighlight(enabled) }
+                            },
+                            onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
+                            importedFonts = importedFonts,
+                            onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
+                            onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
+                            onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
+                            onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
+                            onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
+                            onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
+                            onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
+                            onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
+                            onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
+                            onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
+                            onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
+                            onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
+                            onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
+                            onReset = { scope.launch { editorPreferences.reset() } },
+                            onDismiss = { showStyle = false },
                         )
                     }
                     Box {
@@ -750,44 +790,6 @@ fun EditorScreen(
         )
     }
 
-    if (showStyle) {
-        EditorStyleDialog(
-            style = editorStyle,
-            paragraphSettings = paragraphSettings,
-            onStepFontSize = { delta -> scope.launch { editorPreferences.stepFontSize(delta) } },
-            onStepLineHeight = { delta -> scope.launch { editorPreferences.stepLineHeight(delta) } },
-            onStepIndent = { delta -> scope.launch { editorPreferences.stepIndentChars(delta) } },
-            onToggleParagraphGap = { enabled ->
-                scope.launch { editorPreferences.setParagraphGapEnabled(enabled) }
-            },
-            onStepParagraphGap = { delta -> scope.launch { editorPreferences.stepParagraphGap(delta) } },
-            onStepLetterSpacing = { delta -> scope.launch { editorPreferences.stepLetterSpacing(delta) } },
-            onStepTextAlign = { scope.launch { editorPreferences.stepTextAlign() } },
-            onStepHorizontalPadding = { delta -> scope.launch { editorPreferences.stepHorizontalPadding(delta) } },
-            onStepBottomPadding = { delta -> scope.launch { editorPreferences.stepBottomPadding(delta) } },
-            onStepTextColor = { scope.launch { editorPreferences.stepTextColor() } },
-            onToggleDialogueHighlight = { enabled ->
-                scope.launch { editorPreferences.setDialogueHighlight(enabled) }
-            },
-            onStepDialogueHighlightColor = { scope.launch { editorPreferences.stepDialogueHighlightColor() } },
-            importedFonts = importedFonts,
-            onSelectFont = { fontId -> scope.launch { editorPreferences.setFontId(fontId) } },
-            onImportFont = { importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream")) },
-            onToggleChapterHeader = { visible -> scope.launch { editorPreferences.setChapterHeader(visible) } },
-            onStepChapterHeaderColor = { scope.launch { editorPreferences.stepChapterHeaderColor() } },
-            onToggleSentenceLead = { enabled -> scope.launch { editorPreferences.setSentenceLead(enabled) } },
-            onStepSentenceLeadScale = { delta -> scope.launch { editorPreferences.stepSentenceLeadScale(delta) } },
-            onToggleLineRule = { enabled -> scope.launch { editorPreferences.setLineRule(enabled) } },
-            onStepLineRulePercent = { delta -> scope.launch { editorPreferences.stepLineRulePercent(delta) } },
-            onStepLineRuleColor = { scope.launch { editorPreferences.stepLineRuleColor() } },
-            onToggleBreakMark = { mark -> scope.launch { paragraphPreferences.toggleBreakMark(mark) } },
-            onAddCustomMarks = { text -> scope.launch { paragraphPreferences.addCustomMarks(text) } },
-            onToggleFormatIndent = { enabled -> scope.launch { paragraphPreferences.setIndent(enabled) } },
-            onToggleFormatBlankLine = { enabled -> scope.launch { paragraphPreferences.setBlankLine(enabled) } },
-            onReset = { scope.launch { editorPreferences.reset() } },
-            onDismiss = { showStyle = false },
-        )
-    }
 
 }
 
@@ -988,7 +990,7 @@ private fun RenameChapterDialog(
 }
 
 @Composable
-private fun EditorStyleDialog(
+private fun EditorStylePanel(
     style: EditorStyle,
     paragraphSettings: ParagraphFormatSettings,
     onStepFontSize: (Int) -> Unit,
@@ -1021,16 +1023,18 @@ private fun EditorStyleDialog(
     onDismiss: () -> Unit,
 ) {
     var customMarks by remember { mutableStateOf("") }
-    ExpressiveAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.editor_style_title)) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+    ExpressiveMenuPanelScrollColumn {
+        ExpressiveMenuPanelHeader(
+            title = stringResource(R.string.editor_style_title),
+            onClose = onDismiss,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
                 Text(
                     text = stringResource(R.string.editor_style_section_body),
                     style = MaterialTheme.typography.titleSmall,
@@ -1291,19 +1295,22 @@ private fun EditorStyleDialog(
                         Text(stringResource(R.string.editor_style_break_marks_add))
                     }
                 }
-            }
-        },
-        confirmButton = {
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             TextButton(onClick = onReset) {
                 Text(stringResource(R.string.editor_style_reset))
             }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.editor_style_close))
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

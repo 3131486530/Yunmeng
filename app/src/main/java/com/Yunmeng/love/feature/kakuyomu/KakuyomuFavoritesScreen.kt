@@ -86,8 +86,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuPopup
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
-import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
-import com.Yunmeng.love.ui.ExpressiveSheetHeader
+import com.Yunmeng.love.ui.ExpressiveMenuPanel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -318,44 +317,66 @@ fun KakuyomuFavoritesScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 items(items = state.visible, key = { it.favorite.workId }) { entry ->
-                                    SwipeableFavoriteRow(
-                                        onClick = { onOpenWork(entry.favorite.workId) },
-                                        onLongClick = { actionTarget = entry.favorite },
-                                        onSwipeRemove = { viewModel.remove(entry.favorite) },
-                                    ) {
-                                        FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                                    Box {
+                                        SwipeableFavoriteRow(
+                                            onClick = { onOpenWork(entry.favorite.workId) },
+                                            onLongClick = { actionTarget = entry.favorite },
+                                            onSwipeRemove = { viewModel.remove(entry.favorite) },
+                                        ) {
+                                            FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
+                                        }
+                                        // 长按作品弹出的操作面板与书架「更多」菜单同属一个浮层形态，
+                                        // 锚定在被长按的那一行悬浮展开，不再从底部滑出。
+                                        ExpressiveMenuPanel(
+                                            expanded = actionTarget?.workId == entry.favorite.workId,
+                                            onDismissRequest = { actionTarget = null },
+                                        ) {
+                                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
+                                                ExpressiveMenuItem(
+                                                    onClick = {
+                                                        actionTarget = null
+                                                        onOpenWork(entry.favorite.workId)
+                                                    },
+                                                    text = {
+                                                        Text(stringResource(R.string.kakuyomu_favorites_open_work))
+                                                    },
+                                                    shape = ExpressiveMenuItemShape(0, 2),
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Star,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    },
+                                                )
+                                                ExpressiveMenuItem(
+                                                    onClick = {
+                                                        actionTarget = null
+                                                        viewModel.remove(entry.favorite)
+                                                    },
+                                                    text = {
+                                                        Text(
+                                                            text = stringResource(R.string.kakuyomu_unfavorite),
+                                                            color = MaterialTheme.colorScheme.error,
+                                                        )
+                                                    },
+                                                    shape = ExpressiveMenuItemShape(1, 2),
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Delete,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp),
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    actionTarget?.let { favorite ->
-        ExpressiveModalBottomSheet(onDismissRequest = { actionTarget = null }) {
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                ExpressiveSheetHeader(
-                    title = displayTitleOf(favorite),
-                    onClose = { actionTarget = null },
-                )
-                SheetAction(
-                    icon = Icons.Filled.Star,
-                    label = stringResource(R.string.kakuyomu_favorites_open_work),
-                    tint = MaterialTheme.colorScheme.primary,
-                ) {
-                    actionTarget = null
-                    onOpenWork(favorite.workId)
-                }
-                SheetAction(
-                    icon = Icons.Filled.Delete,
-                    label = stringResource(R.string.kakuyomu_unfavorite),
-                    tint = MaterialTheme.colorScheme.error,
-                ) {
-                    actionTarget = null
-                    viewModel.remove(favorite)
                 }
             }
         }
@@ -640,26 +661,6 @@ private fun FilteredEmptyState(onShowAll: () -> Unit) {
                 Text(stringResource(R.string.kakuyomu_favorites_show_all))
             }
         }
-    }
-}
-
-@Composable
-private fun SheetAction(
-    icon: ImageVector,
-    label: String,
-    tint: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint)
-        Spacer(Modifier.width(16.dp))
-        Text(text = label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
