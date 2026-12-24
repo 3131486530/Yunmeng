@@ -10,7 +10,6 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.reader.ReaderStyle
-import com.Yunmeng.love.core.reader.ReaderTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -168,9 +167,5 @@ class ReadingViewModel(
 
     fun setSerifEnabled(enabled: Boolean) {
         viewModelScope.launch { preferences.setSerifEnabled(enabled) }
-    }
-
-    fun setTheme(theme: ReaderTheme) {
-        viewModelScope.launch { preferences.setTheme(theme) }
     }
 }

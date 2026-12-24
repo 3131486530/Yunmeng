@@ -75,7 +75,6 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderStyle
-import com.Yunmeng.love.core.reader.ReaderTheme
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import kotlinx.coroutines.delay
@@ -189,10 +188,17 @@ private data class ReaderPalette(
     val secondary: Color,
 )
 
-private fun paletteOf(theme: ReaderTheme): ReaderPalette = when (theme) {
-    ReaderTheme.Paper -> ReaderPalette(Color(0xFFFDFBF6), Color(0xFF23211D), Color(0xFF8A8478))
-    ReaderTheme.Sepia -> ReaderPalette(Color(0xFFF3E9D2), Color(0xFF3A3125), Color(0xFF8B7F66))
-    ReaderTheme.Night -> ReaderPalette(Color(0xFF14161A), Color(0xFFC9CDD4), Color(0xFF7A808B))
+/** 阅读页配色直接取自应用主题，与编辑器保持完全一致的底色与文字色。 */
+@Composable
+private fun readerPalette(): ReaderPalette {
+    val scheme = MaterialTheme.colorScheme
+    return remember(scheme) {
+        ReaderPalette(
+            background = scheme.background,
+            content = scheme.onBackground,
+            secondary = scheme.onSurfaceVariant,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -230,7 +236,7 @@ fun ReadingScreen(
     // 因此顶栏显隐不改变可用高度，不会触发重新分页，也不遮挡正文。
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
 
-    val palette = remember(style.theme) { paletteOf(style.theme) }
+    val palette = readerPalette()
     val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
         TextStyle(
             fontSize = style.fontSizeSp.sp,
@@ -560,7 +566,6 @@ fun ReadingScreen(
                 onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
                 onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
                 onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
-                onThemeChange = { theme -> viewModel.setTheme(theme) },
             )
         }
     }
@@ -653,7 +658,6 @@ private fun ReaderSettingsPanel(
     onFontSizeChange: (Int) -> Unit,
     onLineHeightChange: (Float) -> Unit,
     onSerifChange: (Boolean) -> Unit,
-    onThemeChange: (ReaderTheme) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -694,26 +698,6 @@ private fun ReaderSettingsPanel(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stringResource(R.string.reader_theme), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = style.theme == ReaderTheme.Paper,
-                    onClick = { onThemeChange(ReaderTheme.Paper) },
-                    label = { Text(text = stringResource(R.string.reader_theme_paper)) },
-                )
-                FilterChip(
-                    selected = style.theme == ReaderTheme.Sepia,
-                    onClick = { onThemeChange(ReaderTheme.Sepia) },
-                    label = { Text(text = stringResource(R.string.reader_theme_sepia)) },
-                )
-                FilterChip(
-                    selected = style.theme == ReaderTheme.Night,
-                    onClick = { onThemeChange(ReaderTheme.Night) },
-                    label = { Text(text = stringResource(R.string.reader_theme_night)) },
-                )
-            }
-        }
     }
 }
 
