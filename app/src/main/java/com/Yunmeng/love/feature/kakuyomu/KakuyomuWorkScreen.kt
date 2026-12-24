@@ -47,9 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +80,7 @@ import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
+
 
 private const val INTRO_FOLD_THRESHOLD = 240
 private const val INTRO_FOLDED_LINES = 8

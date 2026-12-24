@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthorWork
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
+
 
 /**
  * 作者作品页：作者信息在头部，作品按站点给定的最后更新倒序排列，滚到底再取下一页。

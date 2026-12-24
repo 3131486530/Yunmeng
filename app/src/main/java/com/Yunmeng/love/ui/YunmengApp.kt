@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.CompactBottomBar
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
+
 
 /** 连续两次返回键的间隔阈值，超过则重新计时，与旧版一致。 */
 private const val BACK_EXIT_INTERVAL_MS = 2_000L

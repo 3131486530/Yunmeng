@@ -42,10 +42,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +71,7 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuContestDepartmentTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuGenreTextOf
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 import kotlinx.coroutines.launch
+
 
 /** 赛事海报是横图，按 16:9 裁切，列表里不占太多高度。 */
 private const val POSTER_ASPECT = 1.78f
