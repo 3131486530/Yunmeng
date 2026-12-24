@@ -316,7 +316,7 @@ fun ExpressiveFloatingPanel(
             shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = ExpressiveFloatingPanelShadow,
+            shadowElevation = MenuDefaults.ShadowElevation,
         ) {
             Column(content = content)
         }
@@ -324,7 +324,6 @@ fun ExpressiveFloatingPanel(
 }
 
 private val ExpressiveFloatingPanelCorner = 28.dp
-private val ExpressiveFloatingPanelShadow = 12.dp
 
 private const val MenuPanelHorizontalMargin = 12
 private const val MenuPanelMinWidth = 240
@@ -366,7 +365,7 @@ fun ExpressiveFloatingDialog(
             shape = RoundedCornerShape(ExpressiveFloatingPanelCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = MenuDefaults.TonalElevation,
-            shadowElevation = ExpressiveFloatingPanelShadow,
+            shadowElevation = MenuDefaults.ShadowElevation,
         ) {
             Column {
                 Column(
