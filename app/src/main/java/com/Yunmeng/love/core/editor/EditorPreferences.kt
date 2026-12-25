@@ -174,7 +174,7 @@ data class EditorStyle(
         val DEFAULT_TEXT_COLOR = EditorTextColor.Theme
 
         /** 对话高亮缺省关闭，避免偏好旧版习惯之外的读者被引号着色干扰。 */
-        const val DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED = false
+        const val DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED = true
 
         /** 章节标题缺省显示，长章节里能随时确认自己在写哪一章。 */
         const val DEFAULT_CHAPTER_HEADER_VISIBLE = true
@@ -183,7 +183,7 @@ data class EditorStyle(
         val DEFAULT_CHAPTER_HEADER_COLOR = EditorTextColor.Theme
 
         /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
-        const val DEFAULT_SENTENCE_LEAD_ENABLED = false
+        const val DEFAULT_SENTENCE_LEAD_ENABLED = true
         const val DEFAULT_SENTENCE_LEAD_SCALE = 1.3f
         const val MIN_SENTENCE_LEAD_SCALE = 0f
         const val MAX_SENTENCE_LEAD_SCALE = 1.3f

@@ -553,11 +553,7 @@ fun EditorStyleSheet(
             }
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_paragraph))
-            StyleSwitchRow(
-                label = stringResource(R.string.editor_style_row_auto_indent),
-                checked = paragraphSettings.indent,
-                onCheckedChange = { scope.launch { paragraphPreferences.setIndent(it) } },
-            )
+            // 段首缩进已由显示层固定渲染且删不掉，这里不再提供自动缩进开关。
             StyleSwitchRow(
                 label = stringResource(R.string.editor_style_row_auto_blank_line),
                 checked = paragraphSettings.blankLine,

@@ -9,10 +9,13 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import java.io.InputStream
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -33,7 +36,18 @@ class BookshelfViewModel(
     /** 封面写入结果：true 表示已换成新封面，false 表示这张图读不出来。 */
     val coverResult: SharedFlow<Boolean> = _coverResult.asSharedFlow()
 
+    private val _loaded = MutableStateFlow(false)
+
+    /**
+     * 书架是否已经读到过第一批数据。
+     *
+     * 启动时 Room 的首次查询是异步的，若直接拿空列表渲染空态，会先闪一屏「还没有创建小说」
+     * 再跳到真实书架；界面据此在读到数据前只留白，不展示空态引导。
+     */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     val novels: StateFlow<List<NovelEntity>> = novelDao.observeAll()
+        .onEach { _loaded.value = true }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),

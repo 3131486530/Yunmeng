@@ -40,7 +40,13 @@ class EditorDisplayTransformation(
     override fun TextFieldBuffer.transformOutput() {
         val source = asCharSequence()
         val sourceLength = source.length
-        if (sourceLength == 0) return
+        if (sourceLength == 0) {
+            // 空章节同样要看到段首缩进：正文一个字都没有时也把缩进渲染出来。
+            if (firstLineIndentChars > 0) {
+                replace(0, 0, INDENT_CHAR.toString().repeat(firstLineIndentChars))
+            }
+            return
+        }
 
         val gapPositions = if (paragraphGapEnabled && paragraphGap.isSpecified) {
             collectParagraphGaps(source)
@@ -307,25 +313,36 @@ class EditorDisplayTransformation(
         /**
          * 段落首行位置：正文起点与每个换行之后，且该行本身没有手打空白。
          *
+         * 空段落（连续换行形成的空行）与正文末尾的空段落同样算段落起点，
+         * 这样新建章节或回车换行后，还没输入任何字就已经看到缩进，不需要先打字才出现。
          * 手打过缩进的段落不再叠加，避免显示层缩进和正文空白叠成两份。
          */
         private fun indentPositions(source: CharSequence): List<Int> {
             val result = ArrayList<Int>()
             val n = source.length
             var index = 0
-            while (index < n) {
-                val atParagraphStart = index == 0 || source[index - 1] == '\n' || source[index - 1] == '\r'
-                if (!atParagraphStart) {
-                    index++
-                    continue
+            var atParagraphStart = true
+            while (index <= n) {
+                if (index == n) {
+                    if (atParagraphStart) result += index
+                    break
                 }
                 val char = source[index]
-                if (char == '\n' || char == '\r') {
+                if (char == '\r') {
                     index++
                     continue
                 }
-                if (char !in EditorInputSettings.INDENT_CHARS) result += index
-                while (index < n && source[index] != '\n' && source[index] != '\r') index++
+                if (char == '\n') {
+                    if (atParagraphStart) result += index
+                    atParagraphStart = true
+                    index++
+                    continue
+                }
+                if (atParagraphStart) {
+                    if (char !in EditorInputSettings.INDENT_CHARS) result += index
+                    atParagraphStart = false
+                }
+                index++
             }
             return result
         }

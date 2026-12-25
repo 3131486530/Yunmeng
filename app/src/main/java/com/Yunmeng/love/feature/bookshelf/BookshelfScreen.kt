@@ -153,6 +153,7 @@ fun BookshelfScreen(
         },
     )
     val novels by viewModel.novels.collectAsStateWithLifecycle()
+    val bookshelfLoaded by viewModel.loaded.collectAsStateWithLifecycle()
 
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var batchMode by rememberSaveable { mutableStateOf(false) }
@@ -219,7 +220,10 @@ fun BookshelfScreen(
             },
         )
 
-        if (novels.isEmpty()) {
+        if (!bookshelfLoaded) {
+            // 首次查询还没回来：留白等待，避免空态引导页一闪而过。
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (novels.isEmpty()) {
             EmptyBookshelf(
                 onCreateNovel = { showCreateDialog = true },
                 onImportNovel = { importLauncher.launch(arrayOf("text/plain", "text/markdown", "*/*")) },
