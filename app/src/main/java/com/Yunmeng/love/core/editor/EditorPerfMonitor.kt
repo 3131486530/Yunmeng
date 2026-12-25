@@ -30,8 +30,22 @@ object EditorPerfMonitor {
     /** 一帧超过这个时长就记一次掉帧，对应 60Hz 的单帧预算。 */
     private const val JANK_NANOS = 16_666_667L
 
+    /**
+     * 角标显示与帧统计共用同一个开关。
+     *
+     * 5.5.27 里帧统计挂在 BuildConfig.DEBUG 上，而 CI 出的是 release 包，
+     * 结果角标照常显示、帧监听压根没注册，读数永远是「帧 0 · 掉帧 0 · 最长 0.0ms」，
+     * 分不清是真不卡还是没采到。这里改成与角标同生死的常量开关。
+     */
+    const val FRAME_STATS_ENABLED = true
+
     @Volatile
     var lastTransformNanos: Long = 0L
+        private set
+
+    /** 进程内第一次显示变换的耗时：含类加载与 JIT 预热，用来区分冷启动与稳态。 */
+    @Volatile
+    var firstTransformNanos: Long = 0L
         private set
 
     @Volatile
@@ -60,7 +74,7 @@ object EditorPerfMonitor {
         } finally {
             val elapsed = System.nanoTime() - startedAt
             lastTransformNanos = elapsed
-            transformCount.incrementAndGet()
+            if (transformCount.incrementAndGet() == 1) firstTransformNanos = elapsed
             transformEndNanos = System.nanoTime()
         }
     }
@@ -72,8 +86,11 @@ object EditorPerfMonitor {
      * 所以这里量的是变换到排版完成之间的延迟，恰好等于一次按键要等多久才看到字。
      */
     fun recordLayoutSinceLastTransform() {
+        // 取一次就把标记消费掉：否则停在页面上不动时，任何一次 layout 回调都会把
+        // 「上次变换到现在」的等待时长算成排版耗时，读数能虚高到几百毫秒。
         val startedAt = transformEndNanos
         if (startedAt == 0L) return
+        transformEndNanos = 0L
         val elapsed = System.nanoTime() - startedAt
         if (elapsed < 0L || elapsed > MAX_LAYOUT_SAMPLE_NANOS) return
         recordLayout(elapsed)
@@ -96,7 +113,9 @@ object EditorPerfMonitor {
 
     fun reset() {
         lastTransformNanos = 0L
+        firstTransformNanos = 0L
         lastLayoutNanos = 0L
+        transformEndNanos = 0L
         transformCount.set(0)
         layoutCount.set(0)
         recomposeCount.set(0)
@@ -107,6 +126,7 @@ object EditorPerfMonitor {
 
     fun snapshot(): Snapshot = Snapshot(
         transformNanos = lastTransformNanos,
+        firstTransformNanos = firstTransformNanos,
         layoutNanos = lastLayoutNanos,
         transformCount = transformCount.get(),
         layoutCount = layoutCount.get(),
@@ -118,6 +138,7 @@ object EditorPerfMonitor {
 
     data class Snapshot(
         val transformNanos: Long,
+        val firstTransformNanos: Long,
         val layoutNanos: Long,
         val transformCount: Int,
         val layoutCount: Int,
@@ -127,6 +148,7 @@ object EditorPerfMonitor {
         val maxFrameNanos: Long,
     ) {
         val transformMillis: Float get() = transformNanos / 1_000_000f
+        val firstTransformMillis: Float get() = firstTransformNanos / 1_000_000f
         val layoutMillis: Float get() = layoutNanos / 1_000_000f
         val maxFrameMillis: Float get() = maxFrameNanos / 1_000_000f
     }

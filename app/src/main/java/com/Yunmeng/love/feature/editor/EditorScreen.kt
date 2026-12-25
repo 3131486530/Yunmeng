@@ -125,7 +125,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
@@ -1265,8 +1264,8 @@ private fun ColumnScope.EditorBodyArea(
                     .fillMaxWidth(),
             )
         }
-        // 帧耗时只在调试包里采，release 不注册监听；角标点一下可以收起。
-        EditorFrameStats(enabled = BuildConfig.DEBUG)
+        // 帧耗时与角标共用开关：角标能看见，帧就一定在采，避免出现「角标在、帧全是 0」的假读数。
+        EditorFrameStats(enabled = EditorPerfMonitor.FRAME_STATS_ENABLED)
         EditorPerfHud(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1293,7 +1292,9 @@ private const val HUD_REFRESH_MS = 500L
  *
  * 读数含义：
  * - 变换：显示变换把正文重新拼一遍的耗时（段首缩进、句首放大、高亮、专注模式淡化都在里面）；
- * - 排版：从变换结束到 onTextLayout 回调的延迟，等于一次按键多久看到字；
+ *   「首」是进程内第一次变换，含类加载与 JIT 预热，明显高于稳态属正常；
+ *   「近」是最近一次，「×N」是累计变换次数，N 只有个位数说明还在冷启动、没进入打字稳态；
+ * - 排版：从变换结束到 onTextLayout 回调的延迟，等于一次按键多久看到字，×N 为累计样本数；
  * - 重组：正文区这一块的重组次数，用来确认拆组件后顶栏与面板不再跟着敲字重建；
  * - 帧/掉帧/最长：窗口帧统计，直接反映手上感受到的卡顿频率。
  *
@@ -1317,9 +1318,12 @@ private fun EditorPerfHud(modifier: Modifier = Modifier) {
         modifier = modifier.clickable { expanded = false },
     ) {
         Text(
-            text = "变换 %.2fms · 排版 %.2fms · 重组 %d · 帧 %d · 掉帧 %d · 最长 %.1fms".format(
+            text = "变换 首%.0fms 近%.1fms×%d · 排版 %.1fms×%d · 重组%d · 帧%d 掉%d 长%.1fms".format(
+                snapshot.firstTransformMillis,
                 snapshot.transformMillis,
+                snapshot.transformCount,
                 snapshot.layoutMillis,
+                snapshot.layoutCount,
                 snapshot.recomposeCount,
                 snapshot.frameCount,
                 snapshot.jankCount,
