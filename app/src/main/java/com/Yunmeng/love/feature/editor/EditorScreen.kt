@@ -115,6 +115,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextForegroundStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -1167,6 +1168,8 @@ private fun ColumnScope.EditorBodyArea(
                 alignment = LineHeightStyle.Alignment.Center,
                 trim = LineHeightStyle.Trim.None,
             ),
+            // 前景样式不覆盖，颜色仍由正文与对话高亮决定；新签名下该参数无默认值需显式给。
+            textForegroundStyle = TextForegroundStyle.Unspecified,
         )
         else -> null
     }
