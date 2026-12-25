@@ -222,7 +222,7 @@ fun YunmengTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: ThemePalette = ThemePalette.Fern,
     fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
-    interfaceFontScale: Float = 1f,
+    interfaceFontScale: Float = 1.15f,
     interfaceTextColorArgb: Int = INTERFACE_TEXT_COLOR_FOLLOW_THEME,
     content: @Composable () -> Unit,
 ) {

@@ -686,15 +686,15 @@ private fun EntryShortcutRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         EntryShortcut(
-            icon = Icons.Filled.Notifications,
-            label = stringResource(R.string.kakuyomu_user_event_list_title),
-            onClick = onOpenUserEvents,
-            modifier = Modifier.weight(1f),
-        )
-        EntryShortcut(
             icon = Icons.Filled.EmojiEvents,
             label = stringResource(R.string.kakuyomu_contest_list_title),
             onClick = onOpenContests,
+            modifier = Modifier.weight(1f),
+        )
+        EntryShortcut(
+            icon = Icons.Filled.Notifications,
+            label = stringResource(R.string.kakuyomu_user_event_list_title),
+            onClick = onOpenUserEvents,
             modifier = Modifier.weight(1f),
         )
         EntryShortcut(

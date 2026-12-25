@@ -24,7 +24,7 @@ private val Context.paragraphFormatDataStore by preferencesDataStore(name = "par
 
 private val KEY_BREAK_MARKS = stringPreferencesKey("paragraph_break_marks")
 private val KEY_INDENT = booleanPreferencesKey("paragraph_indent")
-private val KEY_BLANK_LINE = booleanPreferencesKey("paragraph_blank_line")
+private val KEY_BLANK_LINE = booleanPreferencesKey("paragraph_blank_line_v2")
 
 /** 段落整理设置的持久化，规则在界面与应用之间共享。 */
 class ParagraphFormatPreferences(private val context: Context) {

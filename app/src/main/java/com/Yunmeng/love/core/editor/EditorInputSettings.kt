@@ -1,7 +1,7 @@
 package com.Yunmeng.love.core.editor
 
 /**
- * 输入内核偏好：智能缩进、成对符号回车跳出、插入符号栏显隐。
+ * 输入内核偏好：智能缩进、成对符号回车跳出、符号栏显隐。
  *
  * 这些规则全部在 Compose 的 InputTransformation 阶段生效，
  * 直接改写 TextFieldBuffer 与选区，不经过字符串重建，
@@ -25,7 +25,7 @@ data class EditorInputSettings(
     val displayFirstLineIndent: Boolean = DEFAULT_DISPLAY_FIRST_LINE_INDENT,
     /** 在成对符号之间换行时，直接跳出到闭合符号之后另起一行。 */
     val bracketEnterExitEnabled: Boolean = DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
-    /** 正文下方是否常驻插入符号栏。 */
+    /** 正文下方是否常驻符号栏。 */
     val symbolBarVisible: Boolean = DEFAULT_SYMBOL_BAR_VISIBLE,
 ) {
     /** 当前缩进单位是否为空，为空表示关闭自动首行缩进。 */
@@ -35,7 +35,7 @@ data class EditorInputSettings(
         const val DEFAULT_SMART_INDENT_ENABLED = true
         const val DEFAULT_BRACKET_ENTER_EXIT_ENABLED = true
         const val DEFAULT_DISPLAY_FIRST_LINE_INDENT = false
-        const val DEFAULT_SYMBOL_BAR_VISIBLE = false
+        const val DEFAULT_SYMBOL_BAR_VISIBLE = true
 
         /** 中文写作的首行缩进习惯是两个全角空格。 */
         const val DEFAULT_INDENT_UNIT = "\u3000\u3000"

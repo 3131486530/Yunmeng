@@ -217,12 +217,14 @@ fun ExpressiveMenuSwitchItem(
     shape: Shape,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     ExpressiveMenuItem(
         onClick = { onCheckedChange(!checked) },
         text = text,
         shape = shape,
         modifier = modifier,
+        leadingIcon = leadingIcon,
         trailingContent = {
             Switch(
                 checked = checked,

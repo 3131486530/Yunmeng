@@ -1,7 +1,7 @@
 package com.Yunmeng.love.core.editor
 
 /**
- * 插入符号栏里的一个符号。
+ * 符号栏里的一个符号。
  *
  * [close] 为空表示单符号（逗号、句号、省略号一类）；
  * 不为空表示成对符号，插入后光标落在两个符号中间，选中有文本时直接包裹选区。
@@ -28,7 +28,7 @@ data class SymbolInsertion(
     val selectionEnd: Int,
 )
 
-/** 插入符号栏的符号集合，按中文标点、成对符号、写作符号三组排列。 */
+/** 符号栏的符号集合，按中文标点、成对符号、写作符号三组排列。 */
 object EditorSymbols {
 
     /** 常用中文标点。 */

@@ -201,7 +201,7 @@
     <string name="kakuyomu_catalog_empty_all_read">没有未读的话了，读完了</string>
     <string name="kakuyomu_catalog_empty_unread">未读里没有标题命中的话</string>
     <string name="kakuyomu_catalog_empty_query">没有标题命中的话，换个词试试</string>
-    <string name="kakuyomu_favorites_title">我的收藏</string>
+    <string name="kakuyomu_favorites_title">收藏</string>
     <string name="kakuyomu_favorites_close">关闭</string>
     <string name="kakuyomu_favorites_count">%1$d 部</string>
     <string name="kakuyomu_favorites_sort_tooltip">排序与整理</string>
@@ -234,7 +234,7 @@
     <string name="kakuyomu_favorites_no_progress_hint">还没有阅读记录，先按收藏时间排列</string>
     <string name="kakuyomu_publications">书籍化作品</string>
     <string name="kakuyomu_publication_count">共 %1$d 本</string>
-    <string name="kakuyomu_publication_list_title">书籍化</string>
+    <string name="kakuyomu_publication_list_title">书籍</string>
     <string name="kakuyomu_publication_list_entry_hint">按题材翻站点上的书籍化作品</string>
     <string name="kakuyomu_publication_list_search_hint">搜书名、作者、宣传语或书号</string>
     <string name="kakuyomu_publication_list_search_clear">清空</string>
@@ -272,7 +272,7 @@
     <string name="kakuyomu_publication_list_back_to_top">回到顶部</string>
     <string name="kakuyomu_publication_upcoming">预约中</string>
     <string name="kakuyomu_publication_failed">没有取到这本书的信息</string>
-    <string name="kakuyomu_contest_list_title">小说赛事</string>
+    <string name="kakuyomu_contest_list_title">活动</string>
     <string name="kakuyomu_contest_list_entry_hint">报名中、评选中与往届结果公布</string>
     <string name="kakuyomu_contest_open_title">报名中与评选中</string>
     <string name="kakuyomu_contest_closed_title">结果公布</string>
@@ -376,7 +376,7 @@
     <string name="recycle_batch_restore">批量恢复</string>
     <string name="recycle_batch_delete_confirm_title">彻底删除选中项</string>
     <string name="recycle_batch_delete_confirm_message">已选 %1$d 项将被永久删除，无法恢复。</string>
-    <string name="kakuyomu_user_event_list_title">自主企划</string>
+    <string name="kakuyomu_user_event_list_title">征集</string>
     <string name="kakuyomu_user_event_list_entry_hint">開催中与已结束的用户企划</string>
     <string name="kakuyomu_user_event_tab_opened">開催中</string>
     <string name="kakuyomu_user_event_tab_closed">已结束</string>
@@ -468,7 +468,7 @@
     <string name="editor_line_move_down">当前行下移</string>
     <string name="editor_line_empty">当前行没有内容</string>
     <string name="editor_line_move_edge">已经到头了</string>
-    <string name="editor_symbol_bar">插入符号栏</string>
+    <string name="editor_symbol_bar">符号栏</string>
     <string name="editor_bracket_exit">双符号回车跳出</string>
     <string name="editor_title_undo">撤销标题修改</string>
     <string name="editor_title_redo">重做标题修改</string>
@@ -640,8 +640,8 @@
     <string name="editor_style_row_line_rule_color">线条颜色</string>
     <string name="editor_style_row_line_rule_style">线条样式</string>
     <string name="editor_style_row_line_rule_switch">行间线条</string>
-    <string name="editor_style_row_sentence_lead">句首缩进提示</string>
-    <string name="editor_style_row_sentence_lead_scale">句首提示比例</string>
+    <string name="editor_style_row_sentence_lead">句首放大</string>
+    <string name="editor_style_row_sentence_lead_scale">句首放大比例</string>
     <string name="editor_style_row_text_color">文字颜色</string>
     <string name="editor_style_sec_body">正文</string>
     <string name="editor_style_sec_chapter_title">章节标题</string>
@@ -649,10 +649,7 @@
     <string name="editor_style_sec_line_rule">行间线条</string>
     <string name="editor_style_sec_paragraph">段落与缩进</string>
     <string name="line_rule_style_dashed">虚线</string>
-    <string name="line_rule_style_dotted">点线</string>
-    <string name="line_rule_style_double">双线</string>
     <string name="line_rule_style_solid">实线</string>
-    <string name="line_rule_style_wave">波浪线</string>
     <string name="settings_theme_palette">主题配色</string>
     <string name="settings_theme_palette_cloud">云雾</string>
     <string name="settings_theme_palette_bamboo">竹青</string>

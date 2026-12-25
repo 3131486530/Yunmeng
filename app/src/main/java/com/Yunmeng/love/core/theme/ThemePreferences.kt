@@ -108,7 +108,7 @@ data class AppearanceSettings(
     /** 界面字体：内置字体族 id 或 file:导入文件名。 */
     val fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
     /** 界面文字字号比例，只缩放主题排版的全部字号与行高。 */
-    val interfaceFontScale: Float = 1f,
+    val interfaceFontScale: Float = 1.15f,
     /** 界面文字颜色；[INTERFACE_TEXT_COLOR_FOLLOW_THEME] 表示跟随主题。 */
     val interfaceTextColorArgb: Int = INTERFACE_TEXT_COLOR_FOLLOW_THEME,
 ) {
@@ -125,7 +125,7 @@ class ThemePreferences(private val context: Context) {
         val mode = stringPreferencesKey("theme_mode")
         val palette = stringPreferencesKey("theme_palette")
         val fontId = stringPreferencesKey("global_font_id")
-        val interfaceFontScale = floatPreferencesKey("interface_font_scale")
+        val interfaceFontScale = floatPreferencesKey("interface_font_scale_v2")
         val interfaceTextColor = intPreferencesKey("interface_text_color")
     }
 
@@ -134,7 +134,7 @@ class ThemePreferences(private val context: Context) {
             mode = ThemeMode.fromKey(prefs[Keys.mode]),
             palette = ThemePalette.fromKey(prefs[Keys.palette]),
             fontId = prefs[Keys.fontId] ?: EditorFontCatalog.SYSTEM_FONT_ID,
-            interfaceFontScale = (prefs[Keys.interfaceFontScale] ?: 1f)
+            interfaceFontScale = (prefs[Keys.interfaceFontScale] ?: 1.15f)
                 .coerceIn(INTERFACE_FONT_SCALE_MIN, INTERFACE_FONT_SCALE_MAX),
             interfaceTextColorArgb = prefs[Keys.interfaceTextColor] ?: INTERFACE_TEXT_COLOR_FOLLOW_THEME,
         )

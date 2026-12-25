@@ -86,7 +86,7 @@ enum class EditorDialogueColor {
  * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
  */
 /** 正文行间线条样式。 */
-enum class EditorLineRuleStyle { Solid, Dashed, Dotted, Double, Wave }
+enum class EditorLineRuleStyle { Solid, Dashed }
 
 data class EditorStyle(
     val fontSizeSp: Int = DEFAULT_FONT_SIZE,
@@ -171,7 +171,7 @@ data class EditorStyle(
         const val HORIZONTAL_PADDING_STEP = 4
 
         /** 底边距是正文末尾的额外滚动留白，让最后一行能停在键盘上方。 */
-        const val DEFAULT_BOTTOM_PADDING = 0
+        const val DEFAULT_BOTTOM_PADDING = 20
         const val MIN_BOTTOM_PADDING = 0
         const val MAX_BOTTOM_PADDING = 320
         const val BOTTOM_PADDING_STEP = 20
@@ -179,7 +179,7 @@ data class EditorStyle(
         /** 字色缺省跟随主题，避免夜间模式下正文被固定深色压得看不清。 */
         val DEFAULT_TEXT_COLOR = EditorTextColor.Theme
 
-        /** 对话高亮缺省关闭，避免偏好旧版习惯之外的读者被引号着色干扰。 */
+        /** 对话高亮缺省开启，引号内文字始终用对话色区分。 */
         const val DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED = true
 
         /** 章节标题缺省显示，长章节里能随时确认自己在写哪一章。 */
@@ -196,7 +196,7 @@ data class EditorStyle(
         val DEFAULT_CUSTOM_CHAPTER_HEADER_COLOR = 0xFF1F4D3A.toInt()
         val DEFAULT_CUSTOM_DIALOGUE_COLOR = 0xFF2E7D4F.toInt()
 
-        /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
+        /** 句首放大缺省开启，每句首字放大以提示句子起点。 */
         const val DEFAULT_SENTENCE_LEAD_ENABLED = true
         const val DEFAULT_SENTENCE_LEAD_SCALE = 1.3f
         const val MIN_SENTENCE_LEAD_SCALE = 0f
@@ -205,7 +205,7 @@ data class EditorStyle(
 
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
-        const val DEFAULT_LINE_RULE_PERCENT = 20
+        const val DEFAULT_LINE_RULE_PERCENT = 10
         const val MIN_LINE_RULE_PERCENT = 0
         const val MAX_LINE_RULE_PERCENT = 60
         const val LINE_RULE_STEP = 10
@@ -236,12 +236,12 @@ private val KEY_INDENT_CHARS = intPreferencesKey("editor_first_line_indent_chars
 private val KEY_PARAGRAPH_GAP_ENABLED = booleanPreferencesKey("editor_paragraph_gap_enabled")
 private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
 private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_padding_dp")
-private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
+private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp_v2")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
 
 /** 正文字色选自定义时记下的色值（ARGB）。 */
 private val KEY_TEXT_COLOR_CUSTOM = intPreferencesKey("editor_text_color_custom_argb")
-private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
+private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled_v2")
 
 /** 对话高亮配色档位。 */
 private val KEY_DIALOGUE_HIGHLIGHT_COLOR = stringPreferencesKey("editor_dialogue_highlight_color")
@@ -253,7 +253,7 @@ private val KEY_DIALOGUE_HIGHLIGHT_COLOR_CUSTOM = intPreferencesKey("editor_dial
 private val KEY_FONT_ID = stringPreferencesKey("editor_font_id")
 private val KEY_CHAPTER_HEADER_FONT_ID = stringPreferencesKey("editor_chapter_header_font_id")
 private val KEY_CHAPTER_HEADER_FONT_SIZE = intPreferencesKey("editor_chapter_header_font_size_sp")
-private val KEY_LINE_RULE_STYLE = stringPreferencesKey("editor_line_rule_style")
+private val KEY_LINE_RULE_STYLE = stringPreferencesKey("editor_line_rule_style_v2")
 
 /** 输入内核：换行自动延续缩进。 */
 private val KEY_INPUT_SMART_INDENT = booleanPreferencesKey("editor_input_smart_indent_enabled")
@@ -264,18 +264,18 @@ private val KEY_INPUT_BRACKET_EXIT = booleanPreferencesKey("editor_input_bracket
 /** 输入内核：自动段落缩进所用的缩进单位下标。 */
 private val KEY_INPUT_INDENT_UNIT = intPreferencesKey("editor_input_indent_unit_index")
 
-/** 正文下方插入符号栏是否常驻。 */
-private val KEY_SYMBOL_BAR = booleanPreferencesKey("editor_symbol_bar_visible")
+/** 正文下方符号栏是否常驻。 */
+private val KEY_SYMBOL_BAR = booleanPreferencesKey("editor_symbol_bar_visible_v2")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_visible")
 private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
 
 /** 标题色选自定义时记下的色值（ARGB）。 */
 private val KEY_CHAPTER_HEADER_COLOR_CUSTOM = intPreferencesKey("editor_chapter_header_color_custom_argb")
-private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
+private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled_v2")
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
-private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
-private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
+private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled_v2")
+private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent_v2")
 private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
 private val KEY_QUICK_ACTIONS = stringPreferencesKey("editor_quick_actions")
 
@@ -585,7 +585,7 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
-    /** 显示或隐藏正文下方的插入符号栏。 */
+    /** 显示或隐藏正文下方的符号栏。 */
     suspend fun setSymbolBarVisible(visible: Boolean) {
         context.editorDataStore.edit { prefs -> prefs[KEY_SYMBOL_BAR] = visible }
     }

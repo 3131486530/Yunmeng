@@ -46,13 +46,16 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextFields
@@ -130,12 +133,10 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
-import com.Yunmeng.love.core.editor.EditorFrameStats
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorInputSettings
 import com.Yunmeng.love.core.editor.EditorInputTransformation
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
-import com.Yunmeng.love.core.editor.EditorPerfMonitor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorReadingPosition
@@ -452,9 +453,9 @@ fun EditorScreen(
                             label = stringResource(R.string.editor_more),
                             onClick = { showMoreMenu = true },
                         )
-                        // Expressive 菜单：外观与功能入口 / 输入与视图开关 / 行操作 / 创作辅助 / 复制全文与新建章节各成一块，
+                        // Expressive 菜单：新建与复制 / 外观与功能入口 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
                         // 排版、整理段落与快捷功能栏自定义都收进这里，顶栏只留高频入口。
-                        val menuGroupCount = 6
+                        val menuGroupCount = 5
                         ExpressiveMenuSheet(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
@@ -463,10 +464,40 @@ fun EditorScreen(
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
+                                        handleQuickAction(EditorQuickAction.NewChapter)
+                                    },
+                                    text = { Text(stringResource(R.string.editor_quick_new_chapter)) },
+                                    shape = ExpressiveMenuItemShape(0, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        handleQuickAction(EditorQuickAction.CopyAll)
+                                    },
+                                    text = { Text(stringResource(R.string.editor_quick_copy_all)) },
+                                    shape = ExpressiveMenuItemShape(1, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
                                         showFind = true
                                     },
                                     text = { Text(stringResource(R.string.editor_find_replace)) },
-                                    shape = ExpressiveMenuItemShape(0, 1),
+                                    shape = ExpressiveMenuItemShape(2, 3),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Search,
@@ -541,6 +572,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_focus_mode)) },
                                     shape = ExpressiveMenuItemShape(0, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.CenterFocusStrong,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                                 ExpressiveMenuSwitchItem(
                                     checked = inputSettings.symbolBarVisible,
@@ -549,6 +587,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_symbol_bar)) },
                                     shape = ExpressiveMenuItemShape(1, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Keyboard,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                                 ExpressiveMenuSwitchItem(
                                     checked = inputSettings.bracketEnterExitEnabled,
@@ -557,6 +602,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_bracket_exit)) },
                                     shape = ExpressiveMenuItemShape(2, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardReturn,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                             }
                             ExpressiveMenuGroupGap()
@@ -570,6 +622,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_line_select)) },
                                     shape = ExpressiveMenuItemShape(0, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SelectAll,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                                 ExpressiveMenuItem(
                                     onClick = {
@@ -580,6 +639,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_line_delete)) },
                                     shape = ExpressiveMenuItemShape(1, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                                 ExpressiveMenuItem(
                                     onClick = {
@@ -590,6 +656,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_line_move_up)) },
                                     shape = ExpressiveMenuItemShape(2, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ArrowUpward,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                                 ExpressiveMenuItem(
                                     onClick = {
@@ -600,6 +673,13 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_line_move_down)) },
                                     shape = ExpressiveMenuItemShape(3, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ArrowDownward,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                             }
                             ExpressiveMenuGroupGap()
@@ -611,35 +691,9 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_more_name_gen)) },
                                     shape = ExpressiveMenuItemShape(0, 1),
-                                )
-                            }
-                            ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(5, menuGroupCount)) {
-                                ExpressiveMenuItem(
-                                    onClick = {
-                                        showMoreMenu = false
-                                        handleQuickAction(EditorQuickAction.NewChapter)
-                                    },
-                                    text = { Text(stringResource(R.string.editor_quick_new_chapter)) },
-                                    shape = ExpressiveMenuItemShape(0, 2),
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Filled.Add,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                )
-                                ExpressiveMenuItem(
-                                    onClick = {
-                                        showMoreMenu = false
-                                        handleQuickAction(EditorQuickAction.CopyAll)
-                                    },
-                                    text = { Text(stringResource(R.string.editor_quick_copy_all)) },
-                                    shape = ExpressiveMenuItemShape(1, 2),
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.ContentCopy,
+                                            imageVector = Icons.Filled.AutoFixHigh,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -1097,7 +1151,6 @@ private fun ColumnScope.EditorBodyArea(
     savedScroll: Int,
 ) {
     // 探针角标只统计本区块重组次数：拆组件后按键若还整屏重组，这个数字会暴露出来。
-    EditorPerfMonitor.recordRecompose()
 
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -1223,7 +1276,6 @@ private fun ColumnScope.EditorBodyArea(
             // 这个数就是一次按键要等多久才看到字。
             onTextLayout = { getResult ->
                 lineLayoutState.value = getResult()
-                EditorPerfMonitor.recordLayoutSinceLastTransform()
             },
             scrollState = scrollState,
         )
@@ -1285,14 +1337,6 @@ private fun ColumnScope.EditorBodyArea(
                     .fillMaxWidth(),
             )
         }
-        // 帧耗时与角标共用开关：角标能看见，帧就一定在采，避免出现「角标在、帧全是 0」的假读数。
-        EditorFrameStats(enabled = EditorPerfMonitor.FRAME_STATS_ENABLED)
-        EditorPerfHud(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(innerPadding)
-                .padding(end = 8.dp, top = 4.dp),
-        )
         EditorScrollBar(
             scrollState = scrollState,
             color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
@@ -1305,74 +1349,3 @@ private fun ColumnScope.EditorBodyArea(
     }
 }
 
-/** 角标读数刷新间隔：比一个按键慢得多，只用来读数字，不参与输入路径。 */
-private const val HUD_REFRESH_MS = 500L
-/**
- * 输入链路诊断角标。
- *
- * 读数含义：
- * 第一行
- * - 变换「最」：进程内最慢一次显示变换，长章节首屏整篇变换就落在这一项；
- * - 变换「近×N」：最近一次耗时与累计次数，N 只有个位数说明还没进入打字稳态；
- * - 超帧：变换耗时超过一帧预算（16.67ms）的次数，反映按键被拖到掉帧的频次；
- * - 排版「近×N 最 尖」：变换结束到 onTextLayout 的延迟，等于一次按键多久才看到字，
- *   「最」与「尖（超一帧次数）」才看得出单字段整篇重排的天花板，不看近值会被抖动骗。
- * 第二行
- * - 准备：扫段落 + 逐点插入的耗时（近/最慢），段首缩进与段间空行的搬移代价在这里；
- * - 样式：句首放大、专注淡化、对话高亮、查找命中的收集与 addStyle（近/最慢）；
- *   两段分开看，几十毫秒的尖峰才能判断是搬移还是上样式，不必再靠猜；
- * - 组：正文区重组次数，用来确认拆组件后顶栏与面板不再跟着敲字重建；
- * - 帧/掉/长：窗口帧统计，直接反映手上感受到的卡顿频率。「首」已不再显示，
- *   因为进程内第一次变换通常发生在空章节上，读数恒为 0ms，没有诊断价值。
- *
- * 数字每 [HUD_REFRESH_MS] 取一次快照，只有读数真的变了才重组这一小块；点一下收起。
- */
-@Composable
-private fun EditorPerfHud(modifier: Modifier = Modifier) {
-    var expanded by remember { mutableStateOf(true) }
-    var snapshot by remember { mutableStateOf(EditorPerfMonitor.snapshot()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(HUD_REFRESH_MS)
-            val next = EditorPerfMonitor.snapshot()
-            if (next != snapshot) snapshot = next
-        }
-    }
-    if (!expanded) return
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f),
-        shape = RoundedCornerShape(6.dp),
-        modifier = modifier.clickable { expanded = false },
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
-            Text(
-                text = "变换 最%.1f 近%.1f×%d 超帧%d · 排版 近%.1f×%d 最%.1f 尖%d".format(
-                    snapshot.maxTransformMillis,
-                    snapshot.transformMillis,
-                    snapshot.transformCount,
-                    snapshot.slowTransformCount,
-                    snapshot.layoutMillis,
-                    snapshot.layoutCount,
-                    snapshot.maxLayoutMillis,
-                    snapshot.layoutSpikeCount,
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "准备 %.1f/最%.1f · 样式 %.1f/最%.1f · 组%d 帧%d 掉%d 长%.1fms".format(
-                    snapshot.prepMillis,
-                    snapshot.maxPrepMillis,
-                    snapshot.styleMillis,
-                    snapshot.maxStyleMillis,
-                    snapshot.recomposeCount,
-                    snapshot.frameCount,
-                    snapshot.jankCount,
-                    snapshot.maxFrameMillis,
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

@@ -199,15 +199,12 @@ fun StyleStepperRow(
 private fun EditorLineRuleStyle.labelRes(): Int = when (this) {
     EditorLineRuleStyle.Solid -> R.string.line_rule_style_solid
     EditorLineRuleStyle.Dashed -> R.string.line_rule_style_dashed
-    EditorLineRuleStyle.Dotted -> R.string.line_rule_style_dotted
-    EditorLineRuleStyle.Double -> R.string.line_rule_style_double
-    EditorLineRuleStyle.Wave -> R.string.line_rule_style_wave
 }
 
 /**
  * 正文行间线条。位置完全取自真实排版结果，滚动时按行底位置偏移绘制。
  *
- * 样式支持实线、虚线、点线、双线与波浪线，由 [EditorLineRuleStyle] 决定。
+ * 样式只保留实线与虚线，由 [EditorLineRuleStyle] 决定。
  */
 @Composable
 fun EditorLineRules(
@@ -278,32 +275,6 @@ private fun DrawScope.drawRule(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f)),
         )
 
-        EditorLineRuleStyle.Dotted -> drawLine(
-            color = ruleColor,
-            start = Offset(0f, y),
-            end = Offset(width, y),
-            strokeWidth = strokeWidth,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(strokeWidth, strokeWidth * 3f)),
-        )
-
-        EditorLineRuleStyle.Double -> {
-            val gap = strokeWidth * 1.6f
-            drawLine(ruleColor, Offset(0f, y - gap), Offset(width, y - gap), strokeWidth)
-            drawLine(ruleColor, Offset(0f, y + gap), Offset(width, y + gap), strokeWidth)
-        }
-
-        EditorLineRuleStyle.Wave -> {
-            val path = Path()
-            val step = strokeWidth * 3f
-            val amplitude = strokeWidth * 1.4f
-            var x = 0f
-            path.moveTo(x, y)
-            while (x <= width) {
-                path.lineTo(x, y + if (((x / step).toInt() % 2) == 0) amplitude else -amplitude)
-                x += step
-            }
-            drawPath(path = path, color = ruleColor, style = strokeWidth.toDrawStyle())
-        }
     }
 }
 
@@ -583,8 +554,8 @@ fun EditorStyleSheet(
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_bottom_padding),
                 value = "${style.bottomPaddingDp}",
-                onDecrease = { scope.launch { preferences.stepBottomPadding(-8) } },
-                onIncrease = { scope.launch { preferences.stepBottomPadding(8) } },
+                onDecrease = { scope.launch { preferences.stepBottomPadding(-20) } },
+                onIncrease = { scope.launch { preferences.stepBottomPadding(20) } },
             )
             StyleColorRow(
                 label = stringResource(R.string.editor_color_title_text),
