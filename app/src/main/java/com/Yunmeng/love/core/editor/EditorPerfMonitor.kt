@@ -43,9 +43,44 @@ object EditorPerfMonitor {
     var lastTransformNanos: Long = 0L
         private set
 
-    /** 进程内第一次显示变换的耗时：含类加载与 JIT 预热，用来区分冷启动与稳态。 */
+    /**
+     * 进程内第一次显示变换的耗时。
+     *
+     * 5.5.28 真机上这一项长期显示「首 0ms」：进程里第一次变换基本都发生在空章节或极短文本上
+     * （编辑器预组合时正文尚未加载），耗时不足 0.5ms，%.0f 出来就是 0，
+     * 于是「首」根本代表不了长章节冷启动的代价。字段保留只为兼容，
+     * 判读冷启动改看「最」——最慢一次变换，长章节首屏必然落在那里。
+     */
     @Volatile
     var firstTransformNanos: Long = 0L
+        private set
+
+    /** 最慢一次显示变换：长章节首屏整篇变换、特定输入路径的尖峰都会落在这里。 */
+    @Volatile
+    var maxTransformNanos: Long = 0L
+        private set
+
+    /** 最近一次变换的分段耗时：准备段 = 扫描段落 + 逐点插入；样式段 = 收集 + addStyle。 */
+    @Volatile
+    var lastPrepNanos: Long = 0L
+        private set
+
+    @Volatile
+    var lastStyleNanos: Long = 0L
+        private set
+
+    /** 分段耗时各自的最慢值，用来给「近」的几十毫秒尖峰归因。 */
+    @Volatile
+    var maxPrepNanos: Long = 0L
+        private set
+
+    @Volatile
+    var maxStyleNanos: Long = 0L
+        private set
+
+    /** 最慢一次排版回调延迟：单字段架构下每次按键都要整篇重排，这一项才是天花板所在。 */
+    @Volatile
+    var maxLayoutNanos: Long = 0L
         private set
 
     @Volatile
@@ -58,6 +93,12 @@ object EditorPerfMonitor {
     private val frameCount = AtomicInteger()
     private val jankCount = AtomicInteger()
     private val maxFrameNanos = AtomicLong()
+
+    /** 变换耗时超过一帧预算的次数：按键被拖到掉帧的频次。 */
+    private val slowTransformCount = AtomicInteger()
+
+    /** 排版延迟超过一帧预算的次数。 */
+    private val layoutSpikeCount = AtomicInteger()
 
     /** 显示变换结束时刻，用来量「变换做完到排版回调」这段延迟。 */
     @Volatile
@@ -75,8 +116,24 @@ object EditorPerfMonitor {
             val elapsed = System.nanoTime() - startedAt
             lastTransformNanos = elapsed
             if (transformCount.incrementAndGet() == 1) firstTransformNanos = elapsed
+            if (elapsed > maxTransformNanos) maxTransformNanos = elapsed
+            if (elapsed > JANK_NANOS) slowTransformCount.incrementAndGet()
             transformEndNanos = System.nanoTime()
         }
+    }
+
+    /**
+     * 记一次变换内部的分段耗时。
+     *
+     * 稳态角标里「近」在 8ms 与 84ms 之间大幅跳动，只看总时无法判断尖峰出自哪一段：
+     * 是段落扫描 + 逐点插入（准备段），还是句首、对话、命中收集与 addStyle（样式段）。
+     * 两段的最慢值都留下，真机再出现数十毫秒尖峰能直接归因，不必再盲猜。
+     */
+    fun recordTransformBreakdown(prepNanos: Long, styleNanos: Long) {
+        lastPrepNanos = prepNanos
+        lastStyleNanos = styleNanos
+        if (prepNanos > maxPrepNanos) maxPrepNanos = prepNanos
+        if (styleNanos > maxStyleNanos) maxStyleNanos = styleNanos
     }
 
     /**
@@ -99,6 +156,8 @@ object EditorPerfMonitor {
     fun recordLayout(elapsedNanos: Long) {
         lastLayoutNanos = elapsedNanos
         layoutCount.incrementAndGet()
+        if (elapsedNanos > maxLayoutNanos) maxLayoutNanos = elapsedNanos
+        if (elapsedNanos > JANK_NANOS) layoutSpikeCount.incrementAndGet()
     }
 
     fun recordRecompose() {
@@ -114,9 +173,17 @@ object EditorPerfMonitor {
     fun reset() {
         lastTransformNanos = 0L
         firstTransformNanos = 0L
+        maxTransformNanos = 0L
+        lastPrepNanos = 0L
+        lastStyleNanos = 0L
+        maxPrepNanos = 0L
+        maxStyleNanos = 0L
         lastLayoutNanos = 0L
+        maxLayoutNanos = 0L
         transformEndNanos = 0L
         transformCount.set(0)
+        slowTransformCount.set(0)
+        layoutSpikeCount.set(0)
         layoutCount.set(0)
         recomposeCount.set(0)
         frameCount.set(0)
@@ -127,7 +194,15 @@ object EditorPerfMonitor {
     fun snapshot(): Snapshot = Snapshot(
         transformNanos = lastTransformNanos,
         firstTransformNanos = firstTransformNanos,
+        maxTransformNanos = maxTransformNanos,
+        prepNanos = lastPrepNanos,
+        styleNanos = lastStyleNanos,
+        maxPrepNanos = maxPrepNanos,
+        maxStyleNanos = maxStyleNanos,
+        slowTransformCount = slowTransformCount.get(),
         layoutNanos = lastLayoutNanos,
+        maxLayoutNanos = maxLayoutNanos,
+        layoutSpikeCount = layoutSpikeCount.get(),
         transformCount = transformCount.get(),
         layoutCount = layoutCount.get(),
         recomposeCount = recomposeCount.get(),
@@ -139,7 +214,15 @@ object EditorPerfMonitor {
     data class Snapshot(
         val transformNanos: Long,
         val firstTransformNanos: Long,
+        val maxTransformNanos: Long,
+        val prepNanos: Long,
+        val styleNanos: Long,
+        val maxPrepNanos: Long,
+        val maxStyleNanos: Long,
+        val slowTransformCount: Int,
         val layoutNanos: Long,
+        val maxLayoutNanos: Long,
+        val layoutSpikeCount: Int,
         val transformCount: Int,
         val layoutCount: Int,
         val recomposeCount: Int,
@@ -149,7 +232,13 @@ object EditorPerfMonitor {
     ) {
         val transformMillis: Float get() = transformNanos / 1_000_000f
         val firstTransformMillis: Float get() = firstTransformNanos / 1_000_000f
+        val maxTransformMillis: Float get() = maxTransformNanos / 1_000_000f
+        val prepMillis: Float get() = prepNanos / 1_000_000f
+        val styleMillis: Float get() = styleNanos / 1_000_000f
+        val maxPrepMillis: Float get() = maxPrepNanos / 1_000_000f
+        val maxStyleMillis: Float get() = maxStyleNanos / 1_000_000f
         val layoutMillis: Float get() = layoutNanos / 1_000_000f
+        val maxLayoutMillis: Float get() = maxLayoutNanos / 1_000_000f
         val maxFrameMillis: Float get() = maxFrameNanos / 1_000_000f
     }
 }

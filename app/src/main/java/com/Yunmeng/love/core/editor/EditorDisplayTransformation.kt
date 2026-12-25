@@ -75,6 +75,10 @@ class EditorDisplayTransformation(
 
     /** 真正的输出变换实现。 */
     private fun TextFieldBuffer.transformOutputBody() {
+        // 分段计时：准备段从取快照、扫段落一直算到逐点插入结束，样式段是句首、专注、
+        // 对话、命中四处收集与 addStyle。两段分开记，真机上出现数十毫秒尖峰时才能归因。
+        val prepStartedAt = System.nanoTime()
+        var prepEndedAt = 0L
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
         // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。
@@ -192,6 +196,7 @@ class EditorDisplayTransformation(
             }
             replace(position, position, insert)
         }
+        prepEndedAt = System.nanoTime()
 
         if (paragraphGap.isSpecified) {
             for (position in gapPositions) {
@@ -259,7 +264,10 @@ class EditorDisplayTransformation(
             }
         }
 
-        if (matches.isEmpty()) return
+        if (matches.isEmpty()) {
+            reportTransformBreakdown(prepStartedAt, prepEndedAt)
+            return
+        }
 
         var drawn = 0
         for (match in matches) {
@@ -275,6 +283,17 @@ class EditorDisplayTransformation(
             }
             drawn++
         }
+        reportTransformBreakdown(prepStartedAt, prepEndedAt)
+    }
+
+    /** 把准备段与样式段耗时交给探针；准备段没走到（空章节提前返回）时整段都算准备段。 */
+    private fun reportTransformBreakdown(prepStartedAt: Long, prepEndedAt: Long) {
+        val endedAt = System.nanoTime()
+        val prepEnd = if (prepEndedAt > 0L) prepEndedAt else endedAt
+        EditorPerfMonitor.recordTransformBreakdown(
+            prepNanos = (prepEnd - prepStartedAt).coerceAtLeast(0L),
+            styleNanos = (endedAt - prepEnd).coerceAtLeast(0L),
+        )
     }
 
     /**

@@ -1291,12 +1291,19 @@ private const val HUD_REFRESH_MS = 500L
  * 输入链路诊断角标。
  *
  * 读数含义：
- * - 变换：显示变换把正文重新拼一遍的耗时（段首缩进、句首放大、高亮、专注模式淡化都在里面）；
- *   「首」是进程内第一次变换，含类加载与 JIT 预热，明显高于稳态属正常；
- *   「近」是最近一次，「×N」是累计变换次数，N 只有个位数说明还在冷启动、没进入打字稳态；
- * - 排版：从变换结束到 onTextLayout 回调的延迟，等于一次按键多久看到字，×N 为累计样本数；
- * - 重组：正文区这一块的重组次数，用来确认拆组件后顶栏与面板不再跟着敲字重建；
- * - 帧/掉帧/最长：窗口帧统计，直接反映手上感受到的卡顿频率。
+ * 第一行
+ * - 变换「最」：进程内最慢一次显示变换，长章节首屏整篇变换就落在这一项；
+ * - 变换「近×N」：最近一次耗时与累计次数，N 只有个位数说明还没进入打字稳态；
+ * - 超帧：变换耗时超过一帧预算（16.67ms）的次数，反映按键被拖到掉帧的频次；
+ * - 排版「近×N 最 尖」：变换结束到 onTextLayout 的延迟，等于一次按键多久才看到字，
+ *   「最」与「尖（超一帧次数）」才看得出单字段整篇重排的天花板，不看近值会被抖动骗。
+ * 第二行
+ * - 准备：扫段落 + 逐点插入的耗时（近/最慢），段首缩进与段间空行的搬移代价在这里；
+ * - 样式：句首放大、专注淡化、对话高亮、查找命中的收集与 addStyle（近/最慢）；
+ *   两段分开看，几十毫秒的尖峰才能判断是搬移还是上样式，不必再靠猜；
+ * - 组：正文区重组次数，用来确认拆组件后顶栏与面板不再跟着敲字重建；
+ * - 帧/掉/长：窗口帧统计，直接反映手上感受到的卡顿频率。「首」已不再显示，
+ *   因为进程内第一次变换通常发生在空章节上，读数恒为 0ms，没有诊断价值。
  *
  * 数字每 [HUD_REFRESH_MS] 取一次快照，只有读数真的变了才重组这一小块；点一下收起。
  */
@@ -1317,21 +1324,35 @@ private fun EditorPerfHud(modifier: Modifier = Modifier) {
         shape = RoundedCornerShape(6.dp),
         modifier = modifier.clickable { expanded = false },
     ) {
-        Text(
-            text = "变换 首%.0fms 近%.1fms×%d · 排版 %.1fms×%d · 重组%d · 帧%d 掉%d 长%.1fms".format(
-                snapshot.firstTransformMillis,
-                snapshot.transformMillis,
-                snapshot.transformCount,
-                snapshot.layoutMillis,
-                snapshot.layoutCount,
-                snapshot.recomposeCount,
-                snapshot.frameCount,
-                snapshot.jankCount,
-                snapshot.maxFrameMillis,
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-        )
+        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
+            Text(
+                text = "变换 最%.1f 近%.1f×%d 超帧%d · 排版 近%.1f×%d 最%.1f 尖%d".format(
+                    snapshot.maxTransformMillis,
+                    snapshot.transformMillis,
+                    snapshot.transformCount,
+                    snapshot.slowTransformCount,
+                    snapshot.layoutMillis,
+                    snapshot.layoutCount,
+                    snapshot.maxLayoutMillis,
+                    snapshot.layoutSpikeCount,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "准备 %.1f/最%.1f · 样式 %.1f/最%.1f · 组%d 帧%d 掉%d 长%.1fms".format(
+                    snapshot.prepMillis,
+                    snapshot.maxPrepMillis,
+                    snapshot.styleMillis,
+                    snapshot.maxStyleMillis,
+                    snapshot.recomposeCount,
+                    snapshot.frameCount,
+                    snapshot.jankCount,
+                    snapshot.maxFrameMillis,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
