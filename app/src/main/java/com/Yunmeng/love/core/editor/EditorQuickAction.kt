@@ -13,9 +13,16 @@ enum class EditorQuickAction(val key: String) {
     Graph("graph"),
     NewChapter("new_chapter"),
     CopyAll("copy_all"),
+    Undo("undo"),
+    Redo("redo"),
     Find("find"),
     Style("style"),
     SymbolBar("symbol_bar"),
+    LineSelect("line_select"),
+    LineDelete("line_delete"),
+    LineMoveUp("line_move_up"),
+    LineMoveDown("line_move_down"),
+    FormatParagraph("format_paragraph"),
     ;
 
     companion object {
@@ -25,14 +32,21 @@ enum class EditorQuickAction(val key: String) {
 
         fun fromKey(key: String): EditorQuickAction? = EditorQuickAction.entries.firstOrNull { it.key == key }
 
-        /** 解析持久化字符串：null 表示用户从未配置过，走默认组合；空串表示用户全部关闭。 */
+        /**
+         * 解析持久化字符串：null 表示用户从未配置过，走默认组合；空串表示用户全部关闭。
+         *
+         * 顺序严格按存储顺序还原，用户在配置面板里怎么排、功能栏就怎么显示，
+         * 不再按枚举声明顺序重排。
+         */
         fun parse(raw: String?): List<EditorQuickAction> {
             if (raw == null) return DEFAULT_ORDER
             if (raw.isBlank()) return emptyList()
-            return raw.split(',')
-                .mapNotNull { fromKey(it.trim()) }
-                .distinctBy { it.key }
-                .sortedBy { it.ordinal }
+            val result = ArrayList<EditorQuickAction>()
+            raw.split(',').forEach { key ->
+                val action = fromKey(key.trim()) ?: return@forEach
+                if (!result.contains(action)) result += action
+            }
+            return result
         }
 
         fun encode(actions: List<EditorQuickAction>): String = actions.joinToString(",") { it.key }

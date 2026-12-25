@@ -100,7 +100,8 @@ fun WriterScreen(
         modifier = modifier,
         floatingActionButton = {
             FloatingActionButton(onClick = {
-                chapterTitle = ""
+                // 直接把按规则算好的「第 N 章 」带进输入框，看一眼就知道会叫什么名字
+                chapterTitle = viewModel.defaultChapterTitle()
                 showAddDialog = true
             }) {
                 Icon(

@@ -255,25 +255,46 @@ class EditorDisplayTransformation(
     }
 
     /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
-    private fun collectParagraphGaps(source: CharSequence): List<Int> {
-        val result = ArrayList<Int>()
-        val n = source.length
-        if (n < 3) return result
-        var index = 1
-        while (index < n - 1) {
-            if (source[index] == '\n') {
-                val previous = source[index - 1]
-                val next = source[index + 1]
-                if (previous != '\n' && previous != '\r' && next != '\n' && next != '\r') {
-                    result += index + 1
-                }
-            }
-            index++
-        }
-        return result
-    }
+    private fun collectParagraphGaps(source: CharSequence): List<Int> = paragraphGaps(source)
 
-    private companion object {
+    companion object {
+
+        /**
+         * 把源坐标换算成显示坐标。
+         *
+         * 段间空行是显示层插入的，显示文本比源文本长，自绘光标等覆盖层必须用同一套换算，
+         * 否则光标会落在上一行或偏移一个字符。
+         */
+        fun displayOffset(source: CharSequence, position: Int, paragraphGapEnabled: Boolean): Int {
+            val clamped = position.coerceIn(0, source.length)
+            if (!paragraphGapEnabled) return clamped
+            var inserted = 0
+            for (gap in paragraphGaps(source)) {
+                if (gap > clamped) break
+                inserted += GAP_MARKER.length
+            }
+            return clamped + inserted
+        }
+
+        /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
+        private fun paragraphGaps(source: CharSequence): List<Int> {
+            val result = ArrayList<Int>()
+            val n = source.length
+            if (n < 3) return result
+            var index = 1
+            while (index < n - 1) {
+                if (source[index] == '\n') {
+                    val previous = source[index - 1]
+                    val next = source[index + 1]
+                    if (previous != '\n' && previous != '\r' && next != '\n' && next != '\r') {
+                        result += index + 1
+                    }
+                }
+                index++
+            }
+            return result
+        }
+
         /** 零宽空格 + 换行：形成一行不含可见内容的空行。 */
         const val GAP_MARKER = "\u200B\n"
 

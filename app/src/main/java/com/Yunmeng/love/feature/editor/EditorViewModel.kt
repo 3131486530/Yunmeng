@@ -9,6 +9,7 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.editor.EditorInputSettings
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
@@ -151,14 +152,38 @@ class EditorViewModel(
 
     private fun observeTextChanges() {
         viewModelScope.launch {
-            snapshotFlow { textState.text.toString() }
+            snapshotFlow { textState.text.toString() to textState.selection.end }
                 .drop(1)
-                .collect { text ->
+                .collect { (text, caret) ->
                     if (!loaded) return@collect
+                    // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
+                    // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
+                    if (repairBracketExit(text, caret)) return@collect
                     scheduleAutoSave(text)
                     refreshMatches()
                 }
         }
+    }
+
+    /**
+     * 成对符号回车跳出的兜底修复。
+     *
+     * 光标左边是刚插入的换行、再左边是开符号，光标右边正好是它的闭符号时，
+     * 说明用户想在括号里换行却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边，
+     * 「（|）」回车后直接变成「（）|」，不再多出一行。
+     */
+    private fun repairBracketExit(text: String, caret: Int): Boolean {
+        if (caret < 2 || caret > text.length) return false
+        if (text[caret - 1] != '\n') return false
+        val openChar = text[caret - 2]
+        val expectedClose = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
+        if (caret >= text.length || text[caret] != expectedClose) return false
+        val target = caret - 1
+        textState.edit {
+            replace(caret - 1, caret, "")
+            selection = TextRange(target.coerceIn(0, length))
+        }
+        return true
     }
 
     private fun scheduleAutoSave(text: String) {
@@ -186,7 +211,7 @@ class EditorViewModel(
     /**
      * 快捷功能栏里的「新建章节」。
      *
-     * 命名规则与创作台一致（第 N 章 + 全角空格），新章节排在作品末尾；
+     * 命名规则与创作台一致（第 N 章 + 一个英文空格），新章节排在作品末尾；
      * 建好后回调章节 id，由导航层落到新章节。
      */
     fun createChapter(onCreated: (Long) -> Unit) {
@@ -208,9 +233,10 @@ class EditorViewModel(
     }
 
     fun renameChapter(rawTitle: String) {
-        val title = rawTitle.trim()
+        // 只裁掉首尾换行，保留「第 N 章 」末尾的空格占位，改标题后占位仍在
+        val title = rawTitle.trim('\n', '\r')
         val current = _chapter.value ?: return
-        if (title.isEmpty() || title == current.title) return
+        if (title.isBlank() || title == current.title) return
         val updated = current.copy(title = title, updatedAt = System.currentTimeMillis())
         _chapter.value = updated
         viewModelScope.launch {
@@ -232,9 +258,10 @@ class EditorViewModel(
 
     /** 把标题输入内容写回章节；空标题回退为原值，避免章节失去名字。 */
     fun commitTitle() {
-        val title = titleState.text.toString().trim()
+        // 只去掉首尾换行：末尾的空格是「第 N 章 」的占位，不能被 trim 掉
+        val title = titleState.text.toString().trim('\n', '\r')
         val currentTitle = _chapter.value?.title.orEmpty()
-        if (title.isEmpty()) {
+        if (title.isBlank()) {
             titleState.edit {
                 replace(0, length, currentTitle)
                 selection = TextRange(currentTitle.length)

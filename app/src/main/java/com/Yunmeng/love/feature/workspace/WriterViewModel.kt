@@ -35,12 +35,15 @@ class WriterViewModel(
             initialValue = emptyList(),
         )
 
-    /** 新建章节默认标题：第 N 章 + 一个全角空格占位。 */
+    /** 新建章节默认标题：第 N 章 + 一个英文空格占位，创作台与编辑器共用同一份规则。 */
     private fun nextChapterTitle(): String = ChapterTitleRule.nextTitle(chapters.value.map { it.title })
 
+    /** 新建章节对话框打开时直接带出的默认标题，点确认就按规则续号。 */
+    fun defaultChapterTitle(): String = nextChapterTitle()
+
     fun addChapter(title: String, onCreated: (Long) -> Unit = {}) {
-        val trimmed = title.trim()
-        val finalTitle = trimmed.ifEmpty { nextChapterTitle() }
+        // 没填标题就按规则续号；填了就用原样输入，保留末尾的空格占位不被裁掉
+        val finalTitle = if (title.isBlank()) nextChapterTitle() else title.trim('\n', '\r')
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val position = chapterDao.maxPosition(novelId) + 1

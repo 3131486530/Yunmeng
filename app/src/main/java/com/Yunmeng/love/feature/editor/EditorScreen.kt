@@ -35,6 +35,10 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
@@ -391,6 +395,12 @@ fun EditorScreen(
     )
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
+    // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
+    var bodyFocused by remember { mutableStateOf(false) }
+    // 自绘光标高度：按字号略放宽一点，贴住文字而不是撑满整行
+    val caretHeight = with(LocalDensity.current) {
+        (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
+    }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -435,6 +445,28 @@ fun EditorScreen(
             EditorQuickAction.Style -> showStyle = true
             EditorQuickAction.SymbolBar -> scope.launch {
                 editorPreferences.setSymbolBarVisible(!inputSettings.symbolBarVisible)
+            }
+            EditorQuickAction.Undo -> viewModel.undo()
+            EditorQuickAction.Redo -> viewModel.redo()
+            EditorQuickAction.LineSelect -> if (!viewModel.selectCurrentLine()) {
+                scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+            }
+            EditorQuickAction.LineDelete -> if (!viewModel.deleteCurrentLine()) {
+                scope.launch { snackbarHostState.showSnackbar(emptyLineMessage) }
+            }
+            EditorQuickAction.LineMoveUp -> if (!viewModel.moveCurrentLine(up = true)) {
+                scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+            }
+            EditorQuickAction.LineMoveDown -> if (!viewModel.moveCurrentLine(up = false)) {
+                scope.launch { snackbarHostState.showSnackbar(lineMoveEdgeMessage) }
+            }
+            EditorQuickAction.FormatParagraph -> {
+                val message = when (viewModel.formatParagraphs(paragraphSettings)) {
+                    ParagraphFormatOutcome.Applied -> appliedFormatMessage
+                    ParagraphFormatOutcome.Empty -> emptyFormatMessage
+                    ParagraphFormatOutcome.Unchanged -> unchangedFormatMessage
+                }
+                scope.launch { snackbarHostState.showSnackbar(message) }
             }
         }
     }
@@ -679,6 +711,14 @@ fun EditorScreen(
             // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
             val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
             Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
+                val bodyTextPadding = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = bodyHorizontalPadding,
+                        end = bodyHorizontalPadding,
+                        top = 4.dp,
+                        bottom = 16.dp + bodyBottomPadding,
+                    )
                 BasicTextField(
                     state = viewModel.textState,
                     modifier = Modifier
@@ -690,15 +730,32 @@ fun EditorScreen(
                             end = bodyHorizontalPadding,
                             top = 4.dp,
                             bottom = 16.dp + bodyBottomPadding,
-                        ),
+                        )
+                        .onFocusChanged { focus -> bodyFocused = focus.isFocused },
                     textStyle = bodyStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
+                    cursorBrush = SolidColor(Color.Transparent),
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     outputTransformation = transformation,
                     inputTransformation = inputTransformation,
                     onTextLayout = { getResult -> lineLayoutState.value = getResult() },
                     scrollState = scrollState,
                 )
+                if (bodyFocused) {
+                    EditorCaret(
+                        layoutState = lineLayoutState,
+                        caretOffset = viewModel.textState.selection.end,
+                        source = viewModel.textState.text,
+                        paragraphGapEnabled = editorStyle.paragraphGapEnabled,
+                        scrollState = scrollState,
+                        color = MaterialTheme.colorScheme.primary,
+                        caretHeight = caretHeight,
+                        visible = true,
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .then(bodyTextPadding),
+                    )
+                }
                 if (editorStyle.lineRuleEnabled) {
                     EditorLineRules(
                         layoutState = lineLayoutState,
@@ -771,6 +828,9 @@ fun EditorScreen(
         selected = quickActions,
         onToggle = { action, enabled ->
             scope.launch { editorPreferences.setQuickActionEnabled(action, enabled) }
+        },
+        onMove = { action, delta ->
+            scope.launch { editorPreferences.moveQuickAction(action, delta) }
         },
         onDismiss = { showQuickConfig = false },
     )
@@ -926,6 +986,13 @@ internal fun EditorQuickAction.icon(): ImageVector = when (this) {
     EditorQuickAction.Find -> Icons.Filled.Search
     EditorQuickAction.Style -> Icons.Filled.Tune
     EditorQuickAction.SymbolBar -> Icons.Filled.TextFields
+    EditorQuickAction.Undo -> Icons.AutoMirrored.Filled.Undo
+    EditorQuickAction.Redo -> Icons.AutoMirrored.Filled.Redo
+    EditorQuickAction.LineSelect -> Icons.Filled.SelectAll
+    EditorQuickAction.LineDelete -> Icons.Filled.Delete
+    EditorQuickAction.LineMoveUp -> Icons.Filled.ArrowUpward
+    EditorQuickAction.LineMoveDown -> Icons.Filled.ArrowDownward
+    EditorQuickAction.FormatParagraph -> Icons.AutoMirrored.Filled.FormatAlignLeft
 }
 
 /** 快捷功能对应的文案资源，同时作为长按提示的图标名。 */
@@ -939,6 +1006,13 @@ internal fun EditorQuickAction.labelRes(): Int = when (this) {
     EditorQuickAction.Find -> R.string.editor_find_replace
     EditorQuickAction.Style -> R.string.editor_quick_style
     EditorQuickAction.SymbolBar -> R.string.editor_symbol_bar
+    EditorQuickAction.Undo -> R.string.editor_quick_undo
+    EditorQuickAction.Redo -> R.string.editor_quick_redo
+    EditorQuickAction.LineSelect -> R.string.editor_line_select
+    EditorQuickAction.LineDelete -> R.string.editor_line_delete
+    EditorQuickAction.LineMoveUp -> R.string.editor_line_move_up
+    EditorQuickAction.LineMoveDown -> R.string.editor_line_move_down
+    EditorQuickAction.FormatParagraph -> R.string.editor_quick_format_paragraph
 }
 
 /** 对齐偏好转成显示层的对齐方式。 */

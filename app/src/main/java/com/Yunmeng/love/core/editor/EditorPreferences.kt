@@ -503,11 +503,31 @@ class EditorPreferences(private val context: Context) {
     suspend fun setQuickActionEnabled(action: EditorQuickAction, enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             val current = EditorQuickAction.parse(prefs[KEY_QUICK_ACTIONS])
+            // 新加的功能排在末尾，顺序完全按用户自己排的来，不再按枚举重排
             val next = if (enabled) {
-                (current + action).distinctBy { it.key }.sortedBy { it.ordinal }
+                (current + action).distinctBy { it.key }
             } else {
                 current.filterNot { it == action }
             }
+            prefs[KEY_QUICK_ACTIONS] = EditorQuickAction.encode(next)
+        }
+    }
+
+    /**
+     * 在快捷功能栏里前后移动一项。
+     *
+     * [delta] 为 -1 表示往左挪一格、1 表示往右挪一格，越界时保持原样。
+     */
+    suspend fun moveQuickAction(action: EditorQuickAction, delta: Int) {
+        context.editorDataStore.edit { prefs ->
+            val current = EditorQuickAction.parse(prefs[KEY_QUICK_ACTIONS])
+            val from = current.indexOf(action)
+            if (from < 0) return@edit
+            val to = (from + delta).coerceIn(0, current.lastIndex)
+            if (to == from) return@edit
+            val next = current.toMutableList()
+            next.removeAt(from)
+            next.add(to, action)
             prefs[KEY_QUICK_ACTIONS] = EditorQuickAction.encode(next)
         }
     }

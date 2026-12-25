@@ -27,14 +27,33 @@ class EditorInputTransformation(
 
     override fun TextFieldBuffer.transformInput() {
         // 只处理"插入一个字符"的编辑，粘贴与删除交给框架原生逻辑
-        if (length != originalText.length + 1) return
-        val current = asCharSequence()
-        val delta = deltaOf(originalText, current) ?: return
-        if (delta.removedLength != 0 || delta.inserted != NEWLINE) return
+        if (length == originalText.length + 1) {
+            val current = asCharSequence()
+            val delta = deltaOf(originalText, current)
+            if (delta != null && delta.removedLength == 0 && delta.inserted == NEWLINE) {
+                val caret = delta.start + 1
+                if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
+                if (settings.smartIndentEnabled) applySmartIndent(current, caret)
+                return
+            }
+        }
+        // 输入法不用"插入一个字符"的方式提交换行时，再走一次后置判定
+        if (settings.bracketEnterExitEnabled) retryBracketExit()
+    }
 
-        val caret = delta.start + 1
-        if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
-        if (settings.smartIndentEnabled) applySmartIndent(current, caret)
+    /**
+     * 兜底路径：部分输入法提交换行时走的是「替换组合区」而不是「插入一个字符」，
+     * 长度变化不止一，前面那条按 delta 判定的分支会直接放过。
+     * 这里直接看光标左侧是不是新出现的换行，命中的同样撤掉换行并跳到闭符号右边。
+     */
+    private fun TextFieldBuffer.retryBracketExit(): Boolean {
+        if (length < 3) return false
+        val caretEnd = selection.end
+        if (caretEnd < 2 || caretEnd >= length) return false
+        val insertStart = caretEnd - 1
+        // 换行在编辑前就存在（撤销、普通文本替换）时不动，避免把用户原有的换行吞掉
+        if (insertStart < originalText.length && originalText[insertStart] == NEWLINE_CHAR) return false
+        return exitBracketOnEnter(asCharSequence(), insertStart, caretEnd)
     }
 
     /**
