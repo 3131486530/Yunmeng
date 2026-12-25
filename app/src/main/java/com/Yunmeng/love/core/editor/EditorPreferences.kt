@@ -125,10 +125,10 @@ data class EditorStyle(
 
     companion object {
         const val DEFAULT_FONT_SIZE = 18
-        const val MIN_FONT_SIZE = 14
+        const val MIN_FONT_SIZE = 12
         const val MAX_FONT_SIZE = 28
         const val DEFAULT_LINE_HEIGHT = 1.8f
-        const val MIN_LINE_HEIGHT = 1.4f
+        const val MIN_LINE_HEIGHT = 1.0f
         const val MAX_LINE_HEIGHT = 2.4f
         const val LINE_HEIGHT_STEP = 0.2f
 
@@ -147,7 +147,7 @@ data class EditorStyle(
 
         const val DEFAULT_PARAGRAPH_GAP_ENABLED = false
         const val DEFAULT_PARAGRAPH_GAP_SP = 12
-        const val MIN_PARAGRAPH_GAP_SP = 4
+        const val MIN_PARAGRAPH_GAP_SP = 0
         const val MAX_PARAGRAPH_GAP_SP = 40
         const val PARAGRAPH_GAP_STEP = 2
 
@@ -177,14 +177,14 @@ data class EditorStyle(
         /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
         const val DEFAULT_SENTENCE_LEAD_ENABLED = false
         const val DEFAULT_SENTENCE_LEAD_SCALE = 1.12f
-        const val MIN_SENTENCE_LEAD_SCALE = 1.0f
+        const val MIN_SENTENCE_LEAD_SCALE = 0f
         const val MAX_SENTENCE_LEAD_SCALE = 1.3f
         const val SENTENCE_LEAD_STEP = 0.04f
 
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
         const val DEFAULT_LINE_RULE_PERCENT = 24
-        const val MIN_LINE_RULE_PERCENT = 8
+        const val MIN_LINE_RULE_PERCENT = 0
         const val MAX_LINE_RULE_PERCENT = 64
         const val LINE_RULE_STEP = 8
 

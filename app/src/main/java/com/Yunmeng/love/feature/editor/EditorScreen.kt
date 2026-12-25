@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
@@ -497,26 +498,6 @@ fun EditorScreen(
                         onClick = viewModel::redo,
                     )
                     EditorIconButton(
-                        icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
-                        label = stringResource(R.string.editor_format_paragraph),
-                        onClick = {
-                            val outcome = viewModel.formatParagraphs(paragraphSettings)
-                            scope.launch {
-                                val message = when (outcome) {
-                                    ParagraphFormatOutcome.Applied -> appliedFormatMessage
-                                    ParagraphFormatOutcome.Empty -> emptyFormatMessage
-                                    ParagraphFormatOutcome.Unchanged -> unchangedFormatMessage
-                                }
-                                snackbarHostState.showSnackbar(message)
-                            }
-                        },
-                    )
-                    EditorIconButton(
-                        icon = Icons.Filled.Tune,
-                        label = stringResource(R.string.editor_style_short),
-                        onClick = { showStyle = true },
-                    )
-                    EditorIconButton(
                         icon = Icons.Filled.MenuBook,
                         label = stringResource(R.string.editor_read_chapter),
                         onClick = onReadChapter,
@@ -527,9 +508,9 @@ fun EditorScreen(
                             label = stringResource(R.string.editor_more),
                             onClick = { showMoreMenu = true },
                         )
-                        // Expressive 菜单：重命名 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
-                        // 功能开关与同组项目放在同一块内，不再单独成块。
-                        val menuGroupCount = 4
+                        // Expressive 菜单：外观与功能入口 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
+                        // 排版、整理段落与快捷功能栏自定义都收进这里，顶栏只留高频入口。
+                        val menuGroupCount = 5
                         ExpressiveMenuSheet(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
@@ -553,6 +534,62 @@ fun EditorScreen(
                             }
                             ExpressiveMenuGroupGap()
                             ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(1, menuGroupCount)) {
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showStyle = true
+                                    },
+                                    text = { Text(stringResource(R.string.editor_style_title)) },
+                                    shape = ExpressiveMenuItemShape(0, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        val outcome = viewModel.formatParagraphs(paragraphSettings)
+                                        scope.launch {
+                                            val message = when (outcome) {
+                                                ParagraphFormatOutcome.Applied -> appliedFormatMessage
+                                                ParagraphFormatOutcome.Empty -> emptyFormatMessage
+                                                ParagraphFormatOutcome.Unchanged -> unchangedFormatMessage
+                                            }
+                                            snackbarHostState.showSnackbar(message)
+                                        }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_format_paragraph)) },
+                                    shape = ExpressiveMenuItemShape(1, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.FormatAlignLeft,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showQuickConfig = true
+                                    },
+                                    text = { Text(stringResource(R.string.editor_quick_configure)) },
+                                    shape = ExpressiveMenuItemShape(2, 3),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Apps,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, menuGroupCount)) {
                                 ExpressiveMenuSwitchItem(
                                     checked = editorStyle.focusModeEnabled,
                                     onCheckedChange = { enabled ->
@@ -587,7 +624,7 @@ fun EditorScreen(
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(2, menuGroupCount)) {
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(3, menuGroupCount)) {
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
@@ -630,7 +667,7 @@ fun EditorScreen(
                                 )
                             }
                             ExpressiveMenuGroupGap()
-                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(3, menuGroupCount)) {
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(4, menuGroupCount)) {
                                 ExpressiveMenuItem(
                                     onClick = {
                                         showMoreMenu = false
@@ -788,7 +825,6 @@ fun EditorScreen(
                         onSymbol = { symbol -> viewModel.insertSymbol(symbol) },
                         quickActions = quickActions,
                         onQuickAction = handleQuickAction,
-                        onConfigure = { showQuickConfig = true },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(innerPadding)
@@ -886,7 +922,6 @@ internal fun EditorBottomToolBar(
     onSymbol: (EditorSymbol) -> Unit,
     quickActions: List<EditorQuickAction>,
     onQuickAction: (EditorQuickAction) -> Unit,
-    onConfigure: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -935,13 +970,6 @@ internal fun EditorBottomToolBar(
                             onClick = { onQuickAction(action) },
                         )
                     }
-                    EditorIconButton(
-                        icon = Icons.Filled.Tune,
-                        label = stringResource(R.string.editor_quick_configure),
-                        iconSize = 18.dp,
-                        buttonSize = 34.dp,
-                        onClick = onConfigure,
-                    )
                 }
             }
         }

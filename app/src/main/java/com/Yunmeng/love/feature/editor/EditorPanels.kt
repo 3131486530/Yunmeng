@@ -538,7 +538,11 @@ fun EditorStyleSheet(
             if (style.sentenceLeadEnabled) {
                 StyleStepperRow(
                     label = stringResource(R.string.editor_style_row_sentence_lead_scale),
-                    value = "${(style.sentenceLeadScale * 100).toInt()}%",
+                    value = if (style.sentenceLeadScale <= 0f) {
+                        stringResource(R.string.editor_style_close)
+                    } else {
+                        "${(style.sentenceLeadScale * 100).toInt()}%"
+                    },
                     onDecrease = { scope.launch { preferences.stepSentenceLeadScale(-0.05f) } },
                     onIncrease = { scope.launch { preferences.stepSentenceLeadScale(0.05f) } },
                 )
@@ -615,25 +619,27 @@ fun EditorStyleSheet(
                 checked = style.chapterHeaderVisible,
                 onCheckedChange = { scope.launch { preferences.setChapterHeader(it) } },
             )
-            EditorFontSelector(
-                fontId = style.chapterHeaderFontId,
-                importedFonts = importedFonts,
-                onSelect = { scope.launch { preferences.setChapterHeaderFontId(it) } },
-                onImportFont = onImportFonts,
-                onDeleteFont = onDeleteFont,
-            )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_chapter_title_size),
-                value = "${style.chapterHeaderFontSizeSp}",
-                onDecrease = { scope.launch { preferences.stepChapterHeaderFontSize(-1) } },
-                onIncrease = { scope.launch { preferences.stepChapterHeaderFontSize(1) } },
-            )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_chapter_title_color),
-                value = stringResource(style.chapterHeaderColor.labelRes()),
-                onDecrease = { scope.launch { preferences.stepChapterHeaderColor() } },
-                onIncrease = { scope.launch { preferences.stepChapterHeaderColor() } },
-            )
+            if (style.chapterHeaderVisible) {
+                EditorFontSelector(
+                    fontId = style.chapterHeaderFontId,
+                    importedFonts = importedFonts,
+                    onSelect = { scope.launch { preferences.setChapterHeaderFontId(it) } },
+                    onImportFont = onImportFonts,
+                    onDeleteFont = onDeleteFont,
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_chapter_title_size),
+                    value = "${style.chapterHeaderFontSizeSp}",
+                    onDecrease = { scope.launch { preferences.stepChapterHeaderFontSize(-1) } },
+                    onIncrease = { scope.launch { preferences.stepChapterHeaderFontSize(1) } },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_chapter_title_color),
+                    value = stringResource(style.chapterHeaderColor.labelRes()),
+                    onDecrease = { scope.launch { preferences.stepChapterHeaderColor() } },
+                    onIncrease = { scope.launch { preferences.stepChapterHeaderColor() } },
+                )
+            }
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_dialogue))
             StyleSwitchRow(
@@ -654,28 +660,34 @@ fun EditorStyleSheet(
                 checked = style.lineRuleEnabled,
                 onCheckedChange = { scope.launch { preferences.setLineRule(it) } },
             )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_line_rule_style),
-                value = stringResource(style.lineRuleStyle.labelRes()),
-                onDecrease = {
-                    scope.launch { preferences.setLineRuleStyle(style.lineRuleStyle.cycle(-1)) }
-                },
-                onIncrease = {
-                    scope.launch { preferences.setLineRuleStyle(style.lineRuleStyle.cycle(1)) }
-                },
-            )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_line_rule_alpha),
-                value = "${(style.lineRuleAlpha * 100).toInt()}%",
-                onDecrease = { scope.launch { preferences.stepLineRulePercent(-10) } },
-                onIncrease = { scope.launch { preferences.stepLineRulePercent(10) } },
-            )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_line_rule_color),
-                value = stringResource(style.lineRuleColor.labelRes()),
-                onDecrease = { scope.launch { preferences.stepLineRuleColor() } },
-                onIncrease = { scope.launch { preferences.stepLineRuleColor() } },
-            )
+            if (style.lineRuleEnabled) {
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_line_rule_style),
+                    value = stringResource(style.lineRuleStyle.labelRes()),
+                    onDecrease = {
+                        scope.launch { preferences.setLineRuleStyle(style.lineRuleStyle.cycle(-1)) }
+                    },
+                    onIncrease = {
+                        scope.launch { preferences.setLineRuleStyle(style.lineRuleStyle.cycle(1)) }
+                    },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_line_rule_alpha),
+                    value = if (style.lineRuleAlpha <= 0f) {
+                        stringResource(R.string.editor_style_close)
+                    } else {
+                        "${(style.lineRuleAlpha * 100).toInt()}%"
+                    },
+                    onDecrease = { scope.launch { preferences.stepLineRulePercent(-10) } },
+                    onIncrease = { scope.launch { preferences.stepLineRulePercent(10) } },
+                )
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_line_rule_color),
+                    value = stringResource(style.lineRuleColor.labelRes()),
+                    onDecrease = { scope.launch { preferences.stepLineRuleColor() } },
+                    onIncrease = { scope.launch { preferences.stepLineRuleColor() } },
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(

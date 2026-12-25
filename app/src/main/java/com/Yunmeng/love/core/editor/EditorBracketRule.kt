@@ -43,23 +43,27 @@ object EditorBracketRule {
     /**
      * 判断 [newlineIndex] 处刚插入的换行是否该被撤掉并跳出括号。
      *
-     * 命中条件：换行右侧紧挨着闭符号，左侧能找到对应开符号，且开符号到换行之间
-     * 没有别的换行（同一行内）。括号里有没有内容都算命中——「（正文|）」回车
-     * 一样跳到闭符号右侧；括号内容已经写成多行时不再跳出，回车仍然正常换行。
+     * 只要光标落在成对符号内部就算命中，不要求光标紧贴闭符号：从换行右侧同一行内
+     * 往后找最近的闭符号，光标与它之间隔着正文也不影响；再从该闭符号向左按嵌套
+     * 深度找到对应开符号，开符号位于光标左侧即可。因此「（|）」「（正文|）」
+     * 「（正文|后面还有内容）」回车都跳到闭符号右侧，而括号内容已经写成多行
+     * （闭符号落在下一行）时不再跳出，回车仍然正常换行。
      *
      * @return 可以跳出的闭符号下标，未命中返回 -1。
      */
     fun exitCloseIndex(text: CharSequence, newlineIndex: Int): Int {
         if (newlineIndex !in text.indices) return -1
         if (text[newlineIndex] != '\n') return -1
-        val closeIndex = newlineIndex + 1
-        if (closeIndex >= text.length) return -1
-        if (!isCloseSymbol(text[closeIndex])) return -1
-        val openIndex = matchingOpenIndex(text, closeIndex)
-        if (openIndex < 0) return -1
-        for (index in openIndex + 1 until newlineIndex) {
-            if (text[index] == '\n') return -1
+        var closeIndex = newlineIndex + 1
+        while (closeIndex < text.length) {
+            val char = text[closeIndex]
+            if (char == '\n') return -1
+            if (isCloseSymbol(char)) break
+            closeIndex++
         }
+        if (closeIndex >= text.length) return -1
+        val openIndex = matchingOpenIndex(text, closeIndex)
+        if (openIndex < 0 || openIndex >= newlineIndex) return -1
         return closeIndex
     }
 }

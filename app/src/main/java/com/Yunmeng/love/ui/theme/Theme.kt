@@ -22,6 +22,14 @@ private fun seedOf(palette: ThemePalette): PaletteSeed = when (palette) {
     ThemePalette.Sunset -> PaletteSeed(Color(0xFF8C4A3C), Color(0xFFA9762F))
     ThemePalette.Ink -> PaletteSeed(Color(0xFF3C4048), Color(0xFF565B64))
     ThemePalette.Sakura -> PaletteSeed(Color(0xFFA4526E), Color(0xFF7A5570))
+    ThemePalette.Amber -> PaletteSeed(Color(0xFF8A5A1E), Color(0xFFA87A2C))
+    ThemePalette.Pine -> PaletteSeed(Color(0xFF1F5F3A), Color(0xFF3F7A52))
+    ThemePalette.Glacier -> PaletteSeed(Color(0xFF2F6E8C), Color(0xFF4C8AA3))
+    ThemePalette.Plum -> PaletteSeed(Color(0xFF6B3A5C), Color(0xFF8A5575))
+    ThemePalette.Coral -> PaletteSeed(Color(0xFFB0563F), Color(0xFFC77A5C))
+    ThemePalette.Moss -> PaletteSeed(Color(0xFF5A6B3A), Color(0xFF75854F))
+    ThemePalette.Iris -> PaletteSeed(Color(0xFF4B4A8F), Color(0xFF6A6AA8))
+    ThemePalette.Jade -> PaletteSeed(Color(0xFF2A6B62), Color(0xFF4A8A80))
 }
 
 private val PureLight = Color.White

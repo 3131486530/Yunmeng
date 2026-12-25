@@ -38,7 +38,7 @@ class EditorInputTransformation(
         ) {
             val caret = delta.start + 1
             if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
-            if (settings.smartIndentEnabled) applySmartIndent(current, caret)
+            if (settings.smartIndentEnabled) applySmartIndent(current, delta.start)
             return
         }
         // 输入法不用"插入一个字符"的方式提交换行时，再走一次后置判定
@@ -78,28 +78,36 @@ class EditorInputTransformation(
     /**
      * 光标停在成对符号内部时按回车即「跳出」：把输入法刚插入的换行撤掉，
      * 光标落到闭合符号右侧，可以直接接着往下写，括号里不会留下空行。
-     * 例如「（|）」或「（正文|）」回车后都变成「（正文）|」。
+     * 只要光标在符号内部就算命中，光标右侧隔着正文也无所谓，例如
+     * 「（|）」「（正文|）」「（正文|后面还有内容）」回车后都跳到闭符号右侧。
      */
     private fun TextFieldBuffer.exitBracketOnEnter(current: CharSequence, insertStart: Int, caret: Int): Boolean {
         // 输入法已经把换行写进缓冲区，这里以缓冲区真实内容判定：
-        // 换行右侧紧挨闭符号、左侧有对应开符号（括号里可以已有内容）即命中
+        // 光标右侧同一行内有闭符号、左侧有对应开符号即命中
         val closeIndex = EditorBracketRule.exitCloseIndex(current, insertStart)
-        if (closeIndex != caret) return false
-        // 撤掉这次换行，闭符号前移到 insertStart，光标随即停在闭符号右边
+        if (closeIndex < caret) return false
+        // 撤掉这次换行，闭符号随之前移一位，光标停在它右边（即原下标处）
         replace(insertStart, caret, "")
-        selection = TextRange(caret)
+        selection = TextRange(closeIndex)
         return true
     }
 
     /**
      * 换行后延续上一行缩进；上一行没有缩进时补默认缩进单位。
-     * 新建空行（光标后就是行尾）保持干净，不写入尾随空白。
+     *
+     * 上一行有缩进就一定延续，行尾回车也照做（正文里的缩进必须落在新行行首，
+     * 否则新行顶格，看起来就像缩进没生效）。
      */
-    private fun TextFieldBuffer.applySmartIndent(current: CharSequence, caret: Int) {
+    private fun TextFieldBuffer.applySmartIndent(current: CharSequence, newlineIndex: Int) {
+        val caret = newlineIndex + 1
+        val previousIndent = indentBefore(current, newlineIndex) ?: return
         val nextChar = current.getOrNull(caret)
-        if (nextChar == null || nextChar == NEWLINE_CHAR) return
-        val previousIndent = indentBefore(current, caret) ?: return
-        val indent = previousIndent.ifEmpty { settings.indentUnit }
+        val indent = previousIndent.ifEmpty {
+            // 上一行顶格时，只有光标后面还有内容（在段落中间另起一行）才补默认缩进单位；
+            // 行尾新建空行保持干净，不写入尾随空白
+            if (nextChar == null || nextChar == NEWLINE_CHAR) return
+            settings.indentUnit
+        }
         if (indent.isEmpty()) return
         // 下一行已经带相同缩进时不重复叠加
         if (startsWithAt(current, caret, indent)) return
@@ -107,18 +115,22 @@ class EditorInputTransformation(
         selection = TextRange(caret + indent.length)
     }
 
-    /** 取插入位置所在行之前那一行的前导空白，返回 null 表示上一行是空行。 */
-    private fun indentBefore(current: CharSequence, caret: Int): String? {
-        var lineStart = caret - 1
+    /**
+     * 取 [newlineIndex] 处换行所在行（即上一行）的前导空白。
+     *
+     * 返回 null 表示上一行是空行；返回空串表示上一行顶格。
+     */
+    private fun indentBefore(current: CharSequence, newlineIndex: Int): String? {
+        var lineStart = newlineIndex - 1
         while (lineStart >= 0 && current[lineStart] != NEWLINE_CHAR) lineStart--
         lineStart++
+        if (lineStart >= newlineIndex) return null
         val builder = StringBuilder()
         var index = lineStart
-        while (index < caret && current[index] in EditorInputSettings.INDENT_CHARS) {
+        while (index < newlineIndex && current[index] in EditorInputSettings.INDENT_CHARS) {
             builder.append(current[index])
             index++
         }
-        if (index >= caret) return null
         return builder.toString()
     }
 

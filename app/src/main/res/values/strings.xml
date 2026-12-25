@@ -671,6 +671,14 @@
     <string name="settings_theme_palette_sunset">晚霞</string>
     <string name="settings_theme_palette_ink">墨色</string>
     <string name="settings_theme_palette_sakura">樱粉</string>
+    <string name="settings_theme_palette_amber">琥珀</string>
+    <string name="settings_theme_palette_pine">松林</string>
+    <string name="settings_theme_palette_glacier">冰川</string>
+    <string name="settings_theme_palette_plum">梅影</string>
+    <string name="settings_theme_palette_coral">珊瑚</string>
+    <string name="settings_theme_palette_moss">苔绿</string>
+    <string name="settings_theme_palette_iris">鸢尾</string>
+    <string name="settings_theme_palette_jade">翡翠</string>
     <string name="editor_quick_reader">阅读模式</string>
     <string name="editor_quick_outline">大纲</string>
     <string name="editor_quick_graph">白板</string>

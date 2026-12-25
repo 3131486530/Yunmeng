@@ -36,6 +36,14 @@ enum class ThemePalette(val storageKey: String) {
     Sunset("sunset"),
     Ink("ink"),
     Sakura("sakura"),
+    Amber("amber"),
+    Pine("pine"),
+    Glacier("glacier"),
+    Plum("plum"),
+    Coral("coral"),
+    Moss("moss"),
+    Iris("iris"),
+    Jade("jade"),
     ;
 
     companion object {

@@ -173,21 +173,21 @@ class EditorViewModel(
     /**
      * 成对符号回车跳出的兜底修复。
      *
-     * 光标左边是这次编辑新插入的换行、光标右边紧挨闭符号、左侧有对应开符号时，
+     * 光标左边是这次编辑新插入的换行、光标右侧同一行内有闭符号、左侧有对应开符号时，
      * 说明用户想在括号里换行却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边，
-     * 「（|）」与「（正文|）」回车后都变成「（正文）|」，不再多出一行。
-     * 判断换行是否为这次新插入的，避免撤销、光标移动时把用户原有换行吞掉。
+     * 光标与闭符号之间隔着正文也算命中。判断换行是否为这次新插入的，避免撤销、
+     * 光标移动时把用户原有换行吞掉。
      */
     private fun repairBracketExit(previous: String?, text: String, caret: Int): Boolean {
         if (caret < 2 || caret > text.length) return false
         val newlineIndex = caret - 1
         if (text[newlineIndex] != '\n') return false
         if (previous != null && newlineIndex < previous.length && previous[newlineIndex] == '\n') return false
-        if (EditorBracketRule.exitCloseIndex(text, newlineIndex) != caret) return false
-        val target = newlineIndex
+        val closeIndex = EditorBracketRule.exitCloseIndex(text, newlineIndex)
+        if (closeIndex < caret) return false
         textState.edit {
             replace(newlineIndex, caret, "")
-            selection = TextRange(target.coerceIn(0, length))
+            selection = TextRange(closeIndex.coerceIn(0, length))
         }
         return true
     }
