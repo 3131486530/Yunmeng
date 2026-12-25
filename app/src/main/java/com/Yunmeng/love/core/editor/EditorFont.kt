@@ -6,8 +6,10 @@ import android.provider.OpenableColumns
 import androidx.annotation.StringRes
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import com.Yunmeng.love.R
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 编辑器字体选项：内置字体族与用户导入的字体文件。
@@ -29,6 +31,9 @@ object EditorFontCatalog {
 
     private const val IMPORT_PREFIX = "file:"
     private val SUPPORTED_EXTENSIONS = setOf("ttf", "otf", "ttc")
+
+    /** 已解析字体族缓存，避免每次重组重复构造；文件被替换时路径与修改时间变化会自动失效。 */
+    private val familyCache = ConcurrentHashMap<String, FontFamily>()
 
     /** 内置字体族，按中文写作习惯给中文名。 */
     val builtInOptions: List<EditorFontOption> = listOf(
@@ -62,9 +67,26 @@ object EditorFontCatalog {
         SERIF_FONT_ID -> FontFamily.Serif
         MONO_FONT_ID -> FontFamily.Monospace
         else -> fileForId(context, id)?.let { file ->
-            runCatching { FontFamily(Font(file)) }.getOrNull()
+            val key = file.absolutePath + "#" + file.length() + "#" + file.lastModified()
+            familyCache[key] ?: buildFileFamily(file)?.also { familyCache[key] = it }
         }
     }
+
+    /**
+     * 把导入的字体文件包成字体族。
+     *
+     * 单个 Font(file) 只声明了 Normal 字重，排版里出现 Medium / Bold 之类的字重请求时，
+     * 字体解析器找不到对应字重就会整段落回默认字体，表现就是「换了字体没生效」；
+     * 这里把同一份文件同时登记到几个常用字重上，让加粗、章节标题等全部沿用用户字体。
+     */
+    private fun buildFileFamily(file: File): FontFamily? = runCatching {
+        FontFamily(
+            Font(file, FontWeight.Normal),
+            Font(file, FontWeight.Medium),
+            Font(file, FontWeight.SemiBold),
+            Font(file, FontWeight.Bold),
+        )
+    }.getOrNull()
 
     /** 把用户选中的字体文件复制进私有目录，返回落盘文件；失败返回 null。 */
     /** 删除已导入的字体文件，只接受 `file:` 标识。 */

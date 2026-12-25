@@ -364,6 +364,13 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    /** 直接指定正文字号，供设置页的全局字号使用，与写作台字号共用同一份偏好。 */
+    suspend fun setFontSize(sp: Int) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_FONT_SIZE] = sp.coerceIn(EditorStyle.MIN_FONT_SIZE, EditorStyle.MAX_FONT_SIZE)
+        }
+    }
+
     suspend fun stepLetterSpacing(delta: Float) {
         context.editorDataStore.edit { prefs ->
             val current = prefs[KEY_LETTER_SPACING] ?: EditorStyle.DEFAULT_LETTER_SPACING
@@ -426,6 +433,13 @@ class EditorPreferences(private val context: Context) {
     suspend fun setDialogueHighlight(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_DIALOGUE_HIGHLIGHT] = enabled
+        }
+    }
+
+    /** 直接选中某个正文字色档位，Custom 档位由 [setTextCustomColor] 负责取色值。 */
+    suspend fun setTextColor(color: EditorTextColor) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_TEXT_COLOR] = color.name
         }
     }
 

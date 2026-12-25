@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,7 +108,7 @@ fun EditorColorPanel(
             )
         }
         Text(
-            text = hexOf(previewArgb),
+            text = hexArgbOf(previewArgb),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 16.dp, top = 6.dp),
@@ -133,6 +134,45 @@ fun EditorColorPanel(
         }
 
         ColorSectionLabel(stringResource(R.string.editor_color_sec_custom))
+        // 支持直接输入 ARGB 十六进制：六位按不透明处理，八位按 AARRGGBB 处理。
+        var hexText by remember { mutableStateOf(hexArgbOf(argb)) }
+        val parsedArgb = parseArgbText(hexText)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = hexText,
+                onValueChange = { raw ->
+                    val cleaned = raw.uppercase(Locale.US)
+                        .filter { it.isDigit() || it in 'A'..'F' || it == '#' }
+                        .take(9)
+                    hexText = cleaned
+                    // 输入合法即时刷新预览与滑块，真正落库等用户点「应用」，
+                    // 避免逐字符输入时反复写偏好。
+                    parseArgbText(cleaned)?.let { syncFromArgb(it) }
+                },
+                singleLine = true,
+                isError = parsedArgb == null,
+                label = { Text(stringResource(R.string.editor_color_hex_label)) },
+                supportingText = { Text(stringResource(R.string.editor_color_hex_hint)) },
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            TextButton(
+                enabled = parsedArgb != null,
+                onClick = {
+                    parsedArgb?.let { next ->
+                        syncFromArgb(next)
+                        onApplyCustom(next)
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.editor_color_apply))
+            }
+        }
         ColorSliderRow(
             label = stringResource(R.string.editor_color_hue),
             value = hue,
@@ -260,5 +300,20 @@ private fun ColorSliderRow(
 private fun contentColorOn(argb: Int): Color =
     if (AndroidColor.luminance(argb) > 0.5f) Color(0xFF1A1A1A) else Color.White
 
-/** 与取色器一致的六位十六进制显示，忽略透明度。 */
-private fun hexOf(argb: Int): String = String.format(Locale.US, "#%06X", 0xFFFFFF and argb)
+/** 与取色器一致的八位十六进制显示，形如 #AARRGGBB。 */
+private fun hexArgbOf(argb: Int): String = String.format(Locale.US, "#%08X", argb)
+
+/**
+ * 解析用户输入的十六进制颜色。
+ *
+ * 六位 `RRGGBB` 视为不透明，八位 `AARRGGBB` 保留透明度，其余长度一律判为非法。
+ */
+private fun parseArgbText(text: String): Int? {
+    val digits = text.removePrefix("#")
+    if (digits.isEmpty() || digits.any { it !in '0'..'9' && it !in 'A'..'F' }) return null
+    return when (digits.length) {
+        6 -> (0xFF000000L or digits.toLong(16)).toInt()
+        8 -> digits.toLong(16).toInt()
+        else -> null
+    }
+}

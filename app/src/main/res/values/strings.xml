@@ -725,7 +725,15 @@
     <string name="editor_color_brightness">明度</string>
     <string name="editor_color_preview">示例文字 Aa</string>
     <string name="editor_color_back">返回排版设置</string>
+    <string name="editor_color_title_text">正文颜色</string>
+    <string name="editor_color_hex_label">ARGB 色值</string>
+    <string name="editor_color_hex_hint">支持 #RRGGBB 或 #AARRGGBB</string>
+    <string name="editor_color_apply">应用</string>
     <!-- 设置页全局字体 -->
     <string name="settings_global_font">全局字体</string>
     <string name="settings_global_font_hint">同时作用于写作台正文与阅读页正文</string>
+    <string name="settings_global_font_size">字号</string>
+    <string name="settings_global_font_size_value">%1$d sp</string>
+    <string name="settings_global_font_color">字体颜色</string>
+    <string name="settings_font_color_follow_theme">跟随主题</string>
 </resources>

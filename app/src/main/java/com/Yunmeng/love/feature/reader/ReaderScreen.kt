@@ -252,6 +252,7 @@ fun ReadingScreen(
         style.lineHeightMultiplier,
         style.serifEnabled,
         style.fontId,
+        style.fontColorArgb,
     ) {
         TextStyle(
             fontSize = style.fontSizeSp.sp,
@@ -259,6 +260,12 @@ fun ReadingScreen(
             // 设置里指定了全局字体时优先用它，未指定（系统字体）再沿用衬线开关。
             fontFamily = EditorFontCatalog.familyOf(application, style.fontId)
                 ?: if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
+            // 全局字体颜色选了自定义色就照它渲染，跟随主题时交给外层内容色。
+            color = if (style.fontColorArgb == ReaderStyle.COLOR_FOLLOW_THEME) {
+                Color.Unspecified
+            } else {
+                Color(style.fontColorArgb)
+            },
         )
     }
     val measurer = rememberTextMeasurer()

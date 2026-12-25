@@ -2,6 +2,8 @@ package com.Yunmeng.love.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,17 +34,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -59,10 +66,17 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.core.editor.EditorStyle
+import com.Yunmeng.love.core.editor.EditorTextColor
+import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.theme.ThemePalette
 import com.Yunmeng.love.core.update.UpdateInstaller
+import com.Yunmeng.love.feature.editor.EditorColorPanel
+import com.Yunmeng.love.feature.editor.EditorColorSwatch
 import com.Yunmeng.love.feature.editor.EditorFontSelector
+import com.Yunmeng.love.feature.editor.labelRes
+import com.Yunmeng.love.feature.editor.toColor
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -112,6 +126,8 @@ fun SettingsScreen(
     val appearance by appearanceViewModel.settings.collectAsStateWithLifecycle()
     var showThemeSheet by remember { mutableStateOf(false) }
     var showFontSheet by remember { mutableStateOf(false) }
+    // 全局字体面板内再切一层取色面板，避免叠第二层底部面板。
+    var showFontColorPanel by remember { mutableStateOf(false) }
     // 导入/删除字体后刷新已导入列表，与写作台字体选择器保持同一份目录。
     var fontLibraryVersion by remember { mutableStateOf(0) }
     val importedFonts = remember(context, fontLibraryVersion) {
@@ -757,7 +773,10 @@ fun SettingsScreen(
             }
             ExpressiveMenuSheet(
                 expanded = showFontSheet,
-                onDismissRequest = { showFontSheet = false },
+                onDismissRequest = {
+                    showFontSheet = false
+                    showFontColorPanel = false
+                },
                 title = stringResource(R.string.settings_global_font),
             ) {
                 Text(
@@ -766,26 +785,129 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                 )
-                EditorFontSelector(
-                    fontId = appearance.fontId,
-                    importedFonts = importedFonts,
-                    onSelect = { appearanceViewModel.setGlobalFont(it) },
-                    onImportFont = {
-                        fontImportLauncher.launch(
-                            arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                val editorStyle by appearanceViewModel.editorStyle.collectAsStateWithLifecycle()
+                val readerStyle by appearanceViewModel.readerStyle.collectAsStateWithLifecycle()
+                val themeTextColor = MaterialTheme.colorScheme.onSurface
+                if (showFontColorPanel) {
+                    // 颜色面板与字体列表共用同一底部面板，返回时切回字体设置。
+                    val followThemeArgb =
+                        EditorTextColor.Theme.toColor(themeTextColor, editorStyle.textColorCustomArgb).toArgb()
+                    key(appearance.fontId, editorStyle.textColor) {
+                        EditorColorPanel(
+                            swatches = listOf(
+                                EditorColorSwatch(
+                                    label = stringResource(R.string.settings_font_color_follow_theme),
+                                    argb = followThemeArgb,
+                                    selected = editorStyle.textColor == EditorTextColor.Theme &&
+                                        readerStyle.fontColorArgb == ReaderStyle.COLOR_FOLLOW_THEME,
+                                ),
+                            ) + EditorTextColor.entries
+                                .filter { it != EditorTextColor.Theme && it != EditorTextColor.Custom }
+                                .map { entry ->
+                                    EditorColorSwatch(
+                                        label = context.getString(entry.labelRes()),
+                                        argb = entry.toColor(themeTextColor, editorStyle.textColorCustomArgb).toArgb(),
+                                        selected = editorStyle.textColor == entry,
+                                    )
+                                },
+                            argb = editorStyle.textColor
+                                .toColor(themeTextColor, editorStyle.textColorCustomArgb)
+                                .toArgb(),
+                            onPickSwatch = { swatch ->
+                                if (swatch.argb == followThemeArgb) {
+                                    appearanceViewModel.resetGlobalFontColor()
+                                } else {
+                                    appearanceViewModel.setGlobalFontColor(swatch.argb)
+                                }
+                            },
+                            onApplyCustom = { argb -> appearanceViewModel.setGlobalFontColor(argb) },
+                            onBack = { showFontColorPanel = false },
                         )
-                    },
-                    onDeleteFont = { file ->
-                        val id = EditorFontCatalog.idOf(file)
-                        if (appearance.fontId == id) {
-                            appearanceViewModel.setGlobalFont(EditorFontCatalog.SYSTEM_FONT_ID)
-                        }
-                        fontScope.launch(Dispatchers.IO) {
-                            EditorFontCatalog.deleteFont(context, id)
-                            withContext(Dispatchers.Main) { fontLibraryVersion++ }
-                        }
-                    },
-                )
+                    }
+                } else {
+                    EditorFontSelector(
+                        fontId = appearance.fontId,
+                        importedFonts = importedFonts,
+                        onSelect = { appearanceViewModel.setGlobalFont(it) },
+                        onImportFont = {
+                            fontImportLauncher.launch(
+                                arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                            )
+                        },
+                        onDeleteFont = { file ->
+                            val id = EditorFontCatalog.idOf(file)
+                            if (appearance.fontId == id) {
+                                appearanceViewModel.setGlobalFont(EditorFontCatalog.SYSTEM_FONT_ID)
+                            }
+                            fontScope.launch(Dispatchers.IO) {
+                                EditorFontCatalog.deleteFont(context, id)
+                                withContext(Dispatchers.Main) { fontLibraryVersion++ }
+                            }
+                        },
+                    )
+                    // 字号：写作台与阅读页共用一个值，拖动时只预览，松手才落库。
+                    var fontSizePreview by remember(editorStyle.fontSizeSp) {
+                        mutableStateOf(editorStyle.fontSizeSp.toFloat())
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_global_font_size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_global_font_size_value,
+                                fontSizePreview.toInt(),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Slider(
+                        value = fontSizePreview,
+                        onValueChange = { fontSizePreview = it },
+                        onValueChangeFinished = {
+                            appearanceViewModel.setGlobalFontSize(fontSizePreview.toInt())
+                        },
+                        valueRange = EditorStyle.MIN_FONT_SIZE.toFloat()..EditorStyle.MAX_FONT_SIZE.toFloat(),
+                        steps = EditorStyle.MAX_FONT_SIZE - EditorStyle.MIN_FONT_SIZE - 1,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    val fontColorRowArgb = editorStyle.textColor
+                        .toColor(themeTextColor, editorStyle.textColorCustomArgb)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showFontColorPanel = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_global_font_color),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(editorStyle.textColor.labelRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(fontColorRowArgb)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                        )
+                    }
+                }
             }
         }
     }

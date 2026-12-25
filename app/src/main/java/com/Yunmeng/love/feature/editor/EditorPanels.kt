@@ -581,11 +581,11 @@ fun EditorStyleSheet(
                 onDecrease = { scope.launch { preferences.stepBottomPadding(-8) } },
                 onIncrease = { scope.launch { preferences.stepBottomPadding(8) } },
             )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_text_color),
+            StyleColorRow(
+                label = stringResource(R.string.editor_color_title_text),
                 value = stringResource(style.textColor.labelRes()),
-                onDecrease = { scope.launch { preferences.stepTextColor() } },
-                onIncrease = { scope.launch { preferences.stepTextColor() } },
+                color = style.textColor.toColor(themePrimary, style.textColorCustomArgb),
+                onClick = { colorTarget = EDITOR_COLOR_TARGET_TEXT },
             )
             StyleSwitchRow(
                 label = stringResource(R.string.editor_style_row_sentence_lead),
@@ -763,10 +763,10 @@ fun EditorStyleSheet(
         ExpressiveMenuSheet(
             expanded = true,
             onDismissRequest = onDismiss,
-            title = if (colorTarget == EDITOR_COLOR_TARGET_CHAPTER) {
-                stringResource(R.string.editor_color_title_chapter)
-            } else {
-                stringResource(R.string.editor_color_title_dialogue)
+            title = when (colorTarget) {
+                EDITOR_COLOR_TARGET_CHAPTER -> stringResource(R.string.editor_color_title_chapter)
+                EDITOR_COLOR_TARGET_DIALOGUE -> stringResource(R.string.editor_color_title_dialogue)
+                else -> stringResource(R.string.editor_color_title_text)
             },
         ) {
             Column(
@@ -777,78 +777,139 @@ fun EditorStyleSheet(
                     .padding(bottom = 8.dp),
             ) {
                 // 换目标时重建面板内部状态，取色器从新的当前色重新起步。
-                key(colorTarget) {
-                    if (colorTarget == EDITOR_COLOR_TARGET_CHAPTER) {
-                        EditorColorPanel(
-                            swatches = EditorTextColor.entries
-                                .filter { it != EditorTextColor.Custom }
-                                .map { entry ->
-                                    EditorColorSwatch(
-                                        label = res.getString(entry.labelRes()),
-                                        argb = entry.toColor(themePrimary, style.chapterHeaderCustomColorArgb).toArgb(),
-                                        selected = style.chapterHeaderColor == entry,
-                                    )
-                                },
-                            argb = style.chapterHeaderColor
-                                .toColor(themePrimary, style.chapterHeaderCustomColorArgb)
-                                .toArgb(),
-                            onPickSwatch = { swatch ->
-                                val picked = EditorTextColor.entries.firstOrNull { entry ->
-                                    entry != EditorTextColor.Custom &&
-                                        entry.toColor(themePrimary, style.chapterHeaderCustomColorArgb)
-                                            .toArgb() == swatch.argb
-                                }
-                                if (picked != null) {
-                                    scope.launch { preferences.setChapterHeaderColor(picked) }
-                                }
-                            },
-                            onApplyCustom = { argb ->
-                                scope.launch { preferences.setChapterHeaderCustomColor(argb) }
-                            },
-                            onBack = { colorTarget = EDITOR_COLOR_TARGET_NONE },
+                val target = colorTarget
+                val textArgb = style.textColor.toColor(themePrimary, style.textColorCustomArgb).toArgb()
+                val chapterArgb =
+                    style.chapterHeaderColor.toColor(themePrimary, style.chapterHeaderCustomColorArgb).toArgb()
+                val dialogueArgb =
+                    style.dialogueHighlightColor.toColor(themePrimary, style.dialogueCustomColorArgb).toArgb()
+                key(target) {
+                    // 三个目标共用同一套取色面板，只换预设色表与回写方法。
+                    val swatches = when (target) {
+                        EDITOR_COLOR_TARGET_TEXT -> textColorSwatches(
+                            selected = style.textColor,
+                            themeColor = themePrimary,
+                            customArgb = style.textColorCustomArgb,
+                            res = res,
                         )
-                    } else {
-                        EditorColorPanel(
-                            swatches = EditorDialogueColor.entries
-                                .filter { it != EditorDialogueColor.Custom }
-                                .map { entry ->
-                                    EditorColorSwatch(
-                                        label = res.getString(entry.labelRes()),
-                                        argb = entry.toColor(themePrimary, style.dialogueCustomColorArgb).toArgb(),
-                                        selected = style.dialogueHighlightColor == entry,
-                                    )
-                                },
-                            argb = style.dialogueHighlightColor
-                                .toColor(themePrimary, style.dialogueCustomColorArgb)
-                                .toArgb(),
-                            onPickSwatch = { swatch ->
-                                val picked = EditorDialogueColor.entries.firstOrNull { entry ->
-                                    entry != EditorDialogueColor.Custom &&
-                                        entry.toColor(themePrimary, style.dialogueCustomColorArgb)
-                                            .toArgb() == swatch.argb
-                                }
-                                if (picked != null) {
-                                    scope.launch { preferences.setDialogueHighlightColor(picked) }
-                                }
-                            },
-                            onApplyCustom = { argb ->
-                                scope.launch { preferences.setDialogueCustomColor(argb) }
-                            },
-                            onBack = { colorTarget = EDITOR_COLOR_TARGET_NONE },
+                        EDITOR_COLOR_TARGET_CHAPTER -> textColorSwatches(
+                            selected = style.chapterHeaderColor,
+                            themeColor = themePrimary,
+                            customArgb = style.chapterHeaderCustomColorArgb,
+                            res = res,
+                        )
+                        else -> dialogueColorSwatches(
+                            selected = style.dialogueHighlightColor,
+                            themeColor = themePrimary,
+                            customArgb = style.dialogueCustomColorArgb,
+                            res = res,
                         )
                     }
+                    val currentArgb = when (target) {
+                        EDITOR_COLOR_TARGET_TEXT -> textArgb
+                        EDITOR_COLOR_TARGET_CHAPTER -> chapterArgb
+                        else -> dialogueArgb
+                    }
+                    EditorColorPanel(
+                        swatches = swatches,
+                        argb = currentArgb,
+                        onPickSwatch = { swatch ->
+                            when (target) {
+                                EDITOR_COLOR_TARGET_TEXT -> {
+                                    val picked = textColorOf(swatch.argb, themePrimary, style.textColorCustomArgb)
+                                    if (picked != null) {
+                                        scope.launch { preferences.setTextColor(picked) }
+                                    }
+                                }
+                                EDITOR_COLOR_TARGET_CHAPTER -> {
+                                    val picked = textColorOf(
+                                        swatch.argb,
+                                        themePrimary,
+                                        style.chapterHeaderCustomColorArgb,
+                                    )
+                                    if (picked != null) {
+                                        scope.launch { preferences.setChapterHeaderColor(picked) }
+                                    }
+                                }
+                                else -> {
+                                    val picked = dialogueColorOf(
+                                        swatch.argb,
+                                        themePrimary,
+                                        style.dialogueCustomColorArgb,
+                                    )
+                                    if (picked != null) {
+                                        scope.launch { preferences.setDialogueHighlightColor(picked) }
+                                    }
+                                }
+                            }
+                        },
+                        onApplyCustom = { argb ->
+                            when (target) {
+                                EDITOR_COLOR_TARGET_TEXT ->
+                                    scope.launch { preferences.setTextCustomColor(argb) }
+                                EDITOR_COLOR_TARGET_CHAPTER ->
+                                    scope.launch { preferences.setChapterHeaderCustomColor(argb) }
+                                else ->
+                                    scope.launch { preferences.setDialogueCustomColor(argb) }
+                            }
+                        },
+                        onBack = { colorTarget = EDITOR_COLOR_TARGET_NONE },
+                    )
                 }
             }
         }
     }
 }
 
-/** 排版面板的取色目标：空、章节标题、对话。 */
+/** 排版面板的取色目标：空、正文、章节标题、对话。 */
 private const val EDITOR_COLOR_TARGET_NONE = ""
+
+private const val EDITOR_COLOR_TARGET_TEXT = "text"
 
 private const val EDITOR_COLOR_TARGET_CHAPTER = "chapter"
 
 private const val EDITOR_COLOR_TARGET_DIALOGUE = "dialogue"
+
+/** 正文字色预设色表：Custom 档位不列进预设，具体色值由滑块或 ARGB 输入决定。 */
+private fun textColorSwatches(
+    selected: EditorTextColor,
+    themeColor: Color,
+    customArgb: Int,
+    res: android.content.res.Resources,
+): List<EditorColorSwatch> = EditorTextColor.entries
+    .filter { it != EditorTextColor.Custom }
+    .map { entry ->
+        EditorColorSwatch(
+            label = res.getString(entry.labelRes()),
+            argb = entry.toColor(themeColor, customArgb).toArgb(),
+            selected = selected == entry,
+        )
+    }
+
+private fun textColorOf(argb: Int, themeColor: Color, customArgb: Int): EditorTextColor? =
+    EditorTextColor.entries.firstOrNull { entry ->
+        entry != EditorTextColor.Custom && entry.toColor(themeColor, customArgb).toArgb() == argb
+    }
+
+private fun dialogueColorSwatches(
+    selected: EditorDialogueColor,
+    themeColor: Color,
+    customArgb: Int,
+    res: android.content.res.Resources,
+): List<EditorColorSwatch> = EditorDialogueColor.entries
+    .filter { it != EditorDialogueColor.Custom }
+    .map { entry ->
+        EditorColorSwatch(
+            label = res.getString(entry.labelRes()),
+            argb = entry.toColor(themeColor, customArgb).toArgb(),
+            selected = selected == entry,
+        )
+    }
+
+private fun dialogueColorOf(argb: Int, themeColor: Color, customArgb: Int): EditorDialogueColor? =
+    EditorDialogueColor.entries.firstOrNull { entry ->
+        entry != EditorDialogueColor.Custom && entry.toColor(themeColor, customArgb).toArgb() == argb
+    }
 
 private fun EditorLineRuleStyle.cycle(delta: Int): EditorLineRuleStyle {
     val values = EditorLineRuleStyle.entries

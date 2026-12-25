@@ -18,6 +18,8 @@ data class ReaderStyle(
     val serifEnabled: Boolean = false,
     /** 正文全局字体：内置字体族 id 或 file:导入文件名，system 表示跟随衬线开关。 */
     val fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
+    /** 正文颜色：COLOR_FOLLOW_THEME 表示跟随主题，其它值为自定义 ARGB。 */
+    val fontColorArgb: Int = COLOR_FOLLOW_THEME,
 ) {
     companion object {
         const val DEFAULT_FONT_SIZE = 18
@@ -27,6 +29,9 @@ data class ReaderStyle(
         const val MIN_LINE_HEIGHT = 1.2f
         const val MAX_LINE_HEIGHT = 2.6f
         const val LINE_HEIGHT_STEP = 0.2f
+
+        /** 正文颜色跟随主题的哨兵值，0 为全透明，不会与任何自定义色冲突。 */
+        const val COLOR_FOLLOW_THEME = 0
     }
 }
 
@@ -36,6 +41,7 @@ private val KEY_FONT_SIZE = intPreferencesKey("font_size_sp")
 private val KEY_LINE_HEIGHT = floatPreferencesKey("line_height_multiplier")
 private val KEY_SERIF = booleanPreferencesKey("serif_enabled")
 private val KEY_FONT_ID = stringPreferencesKey("reader_font_id")
+private val KEY_FONT_COLOR = intPreferencesKey("reader_font_color_argb")
 
 class ReaderPreferences(private val context: Context) {
 
@@ -45,6 +51,7 @@ class ReaderPreferences(private val context: Context) {
             lineHeightMultiplier = prefs[KEY_LINE_HEIGHT] ?: ReaderStyle.DEFAULT_LINE_HEIGHT,
             serifEnabled = prefs[KEY_SERIF] ?: false,
             fontId = prefs[KEY_FONT_ID] ?: EditorFontCatalog.SYSTEM_FONT_ID,
+            fontColorArgb = prefs[KEY_FONT_COLOR] ?: ReaderStyle.COLOR_FOLLOW_THEME,
         )
     }
 
@@ -70,5 +77,17 @@ class ReaderPreferences(private val context: Context) {
     /** 记录正文全局字体；文件丢失时由显示层回落默认字体。 */
     suspend fun setFontId(fontId: String) {
         context.readerDataStore.edit { prefs -> prefs[KEY_FONT_ID] = fontId }
+    }
+
+    /** 直接指定正文字号，供设置页的全局字号使用，与阅读页字号步进共用同一份偏好。 */
+    suspend fun setFontSize(sp: Int) {
+        context.readerDataStore.edit { prefs ->
+            prefs[KEY_FONT_SIZE] = sp.coerceIn(ReaderStyle.MIN_FONT_SIZE, ReaderStyle.MAX_FONT_SIZE)
+        }
+    }
+
+    /** 记录正文颜色；传 [ReaderStyle.COLOR_FOLLOW_THEME] 恢复跟随主题。 */
+    suspend fun setFontColor(argb: Int) {
+        context.readerDataStore.edit { prefs -> prefs[KEY_FONT_COLOR] = argb }
     }
 }
