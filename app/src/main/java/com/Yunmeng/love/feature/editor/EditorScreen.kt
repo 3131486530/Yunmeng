@@ -115,7 +115,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextForegroundStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -1157,19 +1156,9 @@ private fun ColumnScope.EditorBodyArea(
             fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = editorStyle.letterSpacingEm.em,
-            // 放大形态显式带正文行高与行高样式：不显式指定时行高会按放大字号重算，
-            // 行内分段再叠一层垂直度量成本；与正文同值后视觉不变、开销更小。
-            lineHeight = if (editorStyle.lineHeightMultiplier > 0f) {
-                (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp
-            } else {
-                TextUnit.Unspecified
-            },
-            lineHeightStyle = LineHeightStyle(
-                alignment = LineHeightStyle.Alignment.Center,
-                trim = LineHeightStyle.Trim.None,
-            ),
-            // 前景样式不覆盖，颜色仍由正文与对话高亮决定；新签名下该参数无默认值需显式给。
-            textForegroundStyle = TextForegroundStyle.Unspecified,
+            // 放大形态无法在本版 Compose 上锁定行高：SpanStyle 的 lineHeight 重载依赖
+            // internal 的 TextForegroundStyle，外部模块无法构造；这里保持与正文同字距、
+            // 半粗字重，行高交由正文 textStyle 决定。
         )
         else -> null
     }
