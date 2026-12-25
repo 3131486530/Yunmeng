@@ -143,7 +143,6 @@ import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
-import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -197,7 +196,7 @@ fun EditorScreen(
         },
     )
     val chapter by viewModel.chapter.collectAsStateWithLifecycle()
-    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    val wordCount by viewModel.wordCount.collectAsStateWithLifecycle()
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
@@ -230,8 +229,6 @@ fun EditorScreen(
     var showFind by remember { mutableStateOf(false) }
     var showQuickConfig by remember { mutableStateOf(false) }
 
-    val wordCount = remember(draft) { TextMetrics.countWords(draft) }
-    val wordCountLabel = stringResource(R.string.editor_word_count, wordCount)
     val statusText = when (saveState) {
         SaveState.Idle -> ""
         SaveState.Pending -> stringResource(R.string.editor_status_pending)

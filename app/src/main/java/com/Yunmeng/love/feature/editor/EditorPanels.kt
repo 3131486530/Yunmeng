@@ -1087,14 +1087,19 @@ internal fun EditorCaret(
         ),
         label = "caretAlpha",
     )
-    Canvas(modifier.clipToBounds()) {
-        val layout = layoutState.value ?: return@Canvas
-        val displayOffset = EditorDisplayTransformation.displayOffset(
+    // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
+    // 光标闪烁动画每帧都会触发重绘，等于每秒六十次整篇扫描，长章节里光标输入会明显发涩。
+    // 这里把它提到绘制块外，只在正文或光标位置变化时重算，闪烁只改透明度。
+    val displayOffset = remember(source, caretOffset, paragraphGapEnabled, indentChars) {
+        EditorDisplayTransformation.displayOffset(
             source = source,
             position = caretOffset,
             paragraphGapEnabled = paragraphGapEnabled,
             indentChars = indentChars,
         )
+    }
+    Canvas(modifier.clipToBounds()) {
+        val layout = layoutState.value ?: return@Canvas
         val maxOffset = layout.layoutInput.text.length
         val caretRect = layout.getCursorRect(displayOffset.coerceIn(0, maxOffset))
         val barHeight = caretHeight.toPx()

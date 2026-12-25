@@ -86,9 +86,17 @@ class EditorViewModel(
     private val _saveState = MutableStateFlow(SaveState.Idle)
     val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
 
-    /** 当前正文文本，供字数统计与排版使用。 */
-    val draft: StateFlow<String> = snapshotFlow { textState.text.toString() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    private val _wordCount = MutableStateFlow(0)
+    /**
+     * 顶栏字数。
+     *
+     * 原来 UI 直接订阅整篇正文的 String，每敲一个字都要复制全文再逐字扫一遍算字数，
+     * 而且订阅点在整屏最外层，改一个字就带着顶栏、正文、底栏、面板一起重组。
+     * 这里改成只在输入停顿后算一次字数，UI 只依赖一个 Int。
+     */
+    val wordCount: StateFlow<Int> = _wordCount.asStateFlow()
+
+    private var wordCountJob: Job? = null
 
     val canUndo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canUndo }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -116,6 +124,7 @@ class EditorViewModel(
             val chapter = chapterDao.findById(chapterId)
             if (chapter != null) {
                 _chapter.value = chapter
+                _wordCount.value = chapter.wordCount
                 savedSnapshot = chapter.content
                 textState.edit {
                     replace(0, length, chapter.content)
@@ -155,16 +164,23 @@ class EditorViewModel(
 
     private fun observeTextChanges() {
         viewModelScope.launch {
-            snapshotFlow { textState.text.toString() to textState.selection.end }
+            // 只盯正文文本本身。原来把光标位置一起包进 Pair，点击定位、方向键移动光标都会
+            // 命中一次通知，进而跑一整套自动保存与查找刷新，长章节里光点一下都发涩；
+            // 这里按文本内容去重，光标位置在处理时才读当前值。
+            snapshotFlow { textState.text.toString() }
                 .drop(1)
-                .collect { (text, caret) ->
+                .collect { text ->
                     if (!loaded) return@collect
+                    // 内容与上一轮相同说明只是光标或选区变了，不必重跑下游逻辑
+                    if (text == lastObservedText) return@collect
+                    val caret = textState.selection.end
                     val previous = lastObservedText
                     lastObservedText = text
                     // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
                     // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
                     if (repairBracketExit(previous, text, caret)) return@collect
                     scheduleAutoSave(text)
+                    scheduleWordCount(text)
                     refreshMatches()
                 }
         }
@@ -190,6 +206,20 @@ class EditorViewModel(
             selection = TextRange(closeIndex.coerceIn(0, length))
         }
         return true
+    }
+
+    /**
+     * 字数统计去抖。
+     *
+     * 统计要逐字扫全文，连续输入时每个按键都算一遍纯属浪费；等输入停顿再算一次，
+     * 顶栏数字落后两百毫秒用户看不出来，但长章节的输入手感差别很明显。
+     */
+    private fun scheduleWordCount(text: String) {
+        wordCountJob?.cancel()
+        wordCountJob = viewModelScope.launch {
+            delay(WORD_COUNT_DELAY_MS)
+            _wordCount.value = TextMetrics.countWords(text)
+        }
     }
 
     private fun scheduleAutoSave(text: String) {
@@ -485,6 +515,7 @@ class EditorViewModel(
             _saveState.value = SaveState.Saving
             val now = System.currentTimeMillis()
             val newWordCount = TextMetrics.countWords(text)
+            _wordCount.value = newWordCount
             val updated = current.copy(
                 content = text,
                 wordCount = newWordCount,
@@ -518,6 +549,7 @@ class EditorViewModel(
     }
 
     private companion object {
+        const val WORD_COUNT_DELAY_MS = 250L
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
     }

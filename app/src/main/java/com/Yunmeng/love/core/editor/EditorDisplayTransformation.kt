@@ -22,6 +22,31 @@ import androidx.compose.ui.unit.sp
  *   插入的零宽字符同时承载段落行高，用于控制段间距大小。
  * - 查找高亮：按源坐标换算到显示坐标后加背景色，当前命中使用更醒目的颜色。
  */
+/**
+ * 可增长的 Int 数组，用来替代 ArrayList&lt;Int&gt; 与 ArrayList&lt;IntRange&gt;。
+ *
+ * 显示层变换在每次输入都会重跑一遍，原来用列表收集段落位置、句首与对话区间，
+ * 长篇密集标点的正文每按键要装箱上千个对象，是长文输入发涩的次要来源。
+ * 这里用平坦数组收集，读取时按下标取，扫描过程中不产生装箱对象。
+ */
+private class IntList(initialCapacity: Int = 16) {
+
+    private var buffer = IntArray(if (initialCapacity < 1) 1 else initialCapacity)
+
+    var size: Int = 0
+        private set
+
+    fun add(value: Int) {
+        if (size == buffer.size) {
+            buffer = buffer.copyOf(buffer.size * 2)
+        }
+        buffer[size] = value
+        size++
+    }
+
+    fun toArray(): IntArray = if (size == buffer.size) buffer else buffer.copyOf(size)
+}
+
 class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
     private val paragraphGapEnabled: Boolean = false,
@@ -36,6 +61,10 @@ class EditorDisplayTransformation(
     private val focusRange: ParagraphRange? = null,
     private val dimColor: Color = Color.Unspecified,
 ) : OutputTransformation {
+
+    /** 段首缩进文本。缩进字数在整个章节里固定，构造时拼一次即可，不必每次显示变换都新建。 */
+    private val indentText: String =
+        if (firstLineIndentChars > 0) INDENT_CHAR.toString().repeat(firstLineIndentChars) else ""
 
     override fun TextFieldBuffer.transformOutput() {
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
@@ -54,51 +83,111 @@ class EditorDisplayTransformation(
         val gapPositions = if (paragraphGapEnabled && paragraphGap.isSpecified) {
             collectParagraphGaps(source)
         } else {
-            emptyList()
+            EMPTY_INTS
         }
 
-        // 显示层视觉缩进：段落首行前面插入缩进字符，只存在于渲染结果里。
-        // 正文没有这些字符，退格删不到、字数统计也不算，改排版设置即刻还原。
-        val indentText = if (firstLineIndentChars > 0) {
-            INDENT_CHAR.toString().repeat(firstLineIndentChars)
-        } else {
-            ""
-        }
-        val indentOffsets = if (indentText.isNotEmpty()) indentPositions(source) else emptyList()
+        val indentOffsets = if (indentText.isNotEmpty()) indentPositions(source) else EMPTY_INTS
 
-        // prefix[i]：源位置 i 之前累计插入的字符数，用于把源坐标换算成显示坐标
-        val gapLengthAt = IntArray(sourceLength + 1)
-        for (position in gapPositions) gapLengthAt[position] = GAP_MARKER.length
-        val indentLengthAt = IntArray(sourceLength + 1)
-        for (position in indentOffsets) indentLengthAt[position] = indentText.length
-
-        val prefix = IntArray(sourceLength + 1)
-        // prefixInclusive 把位置自身插入的字符也算进来：光标停在段首时落在缩进右侧
-        val prefixInclusive = IntArray(sourceLength + 1)
-        var running = 0
-        for (index in 0..sourceLength) {
-            prefix[index] = running
-            prefixInclusive[index] = running + gapLengthAt[index] + indentLengthAt[index]
-            running += gapLengthAt[index] + indentLengthAt[index]
-        }
-
-        // 倒序插入，避免前面的插入位置失效；同一位置上先补段间空行再补缩进
-        val insertPositions = (gapPositions + indentOffsets).distinct().sorted()
-        for (index in insertPositions.indices.reversed()) {
-            val position = insertPositions[index]
-            var cursor = position
-            if (gapLengthAt[position] > 0) {
-                replace(cursor, cursor, GAP_MARKER)
-                cursor += GAP_MARKER.length
+        // 插入位置表只按段落数量分配，不再按正文字数分配。
+        // 原实现为了做源坐标到显示坐标的换算，建了四条 IntArray(字数 + 1)：
+        // 空行标记长度、缩进长度、累计前缀、含自身插入的累计前缀。
+        // 十万字章节单次按键就要申请约 1.5MB 临时数组，长章节里每敲一个字
+        // 都触发一轮大对象分配与 GC，是长文输入发涩的主因之一。
+        // 改成「有序插入位置 + 累计长度」两张小表后，内存只随段落数增长（约 20 倍下降），
+        // 坐标换算走二分查找，结果与原来的前缀表逐字节等价。
+        val insertCount = gapPositions.size + indentOffsets.size
+        val insertPositions = IntArray(insertCount)
+        val insertLengths = IntArray(insertCount)
+        val insertHasGap = BooleanArray(insertCount)
+        val insertHasIndent = BooleanArray(insertCount)
+        var merged = 0
+        var gapIndex = 0
+        var indentIndex = 0
+        // 两个位置数组本身都是升序，直接归并，不装箱、不排序
+        while (gapIndex < gapPositions.size || indentIndex < indentOffsets.size) {
+            val nextGap = if (gapIndex < gapPositions.size) gapPositions[gapIndex] else Int.MAX_VALUE
+            val nextIndent =
+                if (indentIndex < indentOffsets.size) indentOffsets[indentIndex] else Int.MAX_VALUE
+            val position = minOf(nextGap, nextIndent)
+            var inserted = 0
+            if (nextGap == position) {
+                inserted += GAP_MARKER.length
+                insertHasGap[merged] = true
+                gapIndex++
             }
-            if (indentLengthAt[position] > 0) {
-                replace(cursor, cursor, indentText)
+            if (nextIndent == position) {
+                inserted += indentText.length
+                insertHasIndent[merged] = true
+                indentIndex++
             }
+            insertPositions[merged] = position
+            insertLengths[merged] = inserted
+            merged++
+        }
+
+        // cumulative[i]：前 i 个插入位置累计插入的字符数
+        val cumulative = IntArray(merged + 1)
+        for (index in 0 until merged) {
+            cumulative[index + 1] = cumulative[index] + insertLengths[index]
+        }
+
+        /** 第一个插入位置 >= position 的下标，对应「不含该位置自身插入」的累计。 */
+        fun lowerBound(position: Int): Int {
+            var low = 0
+            var high = merged - 1
+            var result = merged
+            while (low <= high) {
+                val middle = (low + high) ushr 1
+                if (insertPositions[middle] >= position) {
+                    result = middle
+                    high = middle - 1
+                } else {
+                    low = middle + 1
+                }
+            }
+            return result
+        }
+
+        /** 第一个插入位置 > position 的下标，对应「含该位置自身插入」的累计。 */
+        fun upperBound(position: Int): Int {
+            var low = 0
+            var high = merged - 1
+            var result = merged
+            while (low <= high) {
+                val middle = (low + high) ushr 1
+                if (insertPositions[middle] > position) {
+                    result = middle
+                    high = middle - 1
+                } else {
+                    low = middle + 1
+                }
+            }
+            return result
+        }
+
+        // 一次性重建显示文本，而不是逐点插入。
+        // replace(position, position, text) 每次都要把插入点之后的全部内容往后搬一次，
+        // 三百段的十万字章节就是三百次、累计上千万字符的搬移，每敲一个字都跑一遍；
+        // 这里一次拼接后整体替换，搬移量降到整篇一遍，输出文本与逐点插入逐字节一致。
+        if (merged > 0) {
+            val builder = StringBuilder(sourceLength + cumulative[merged])
+            var copiedUpTo = 0
+            for (index in 0 until merged) {
+                val position = insertPositions[index]
+                builder.append(source, copiedUpTo, position)
+                // 同一位置上先补段间空行再补缩进，与原来的插入顺序保持一致
+                if (insertHasGap[index]) builder.append(GAP_MARKER)
+                if (insertHasIndent[index]) builder.append(indentText)
+                copiedUpTo = position
+            }
+            builder.append(source, copiedUpTo, sourceLength)
+            replace(0, length, builder.toString())
         }
 
         if (paragraphGap.isSpecified) {
             for (position in gapPositions) {
-                val markerStart = position + prefix[position]
+                // 空行标记插在该位置最前面，因此取「不含自身」的累计
+                val markerStart = position + cumulative[lowerBound(position)]
                 val markerEnd = markerStart + 1
                 if (markerEnd > length) continue
                 addStyle(ParagraphStyle(lineHeight = paragraphGap), markerStart, markerEnd)
@@ -108,17 +197,20 @@ class EditorDisplayTransformation(
 
         fun map(position: Int): Int {
             val clamped = position.coerceIn(0, sourceLength)
-            return clamped + prefixInclusive[clamped]
+            // 含位置自身插入：光标停在段首时落在缩进右侧
+            return clamped + cumulative[upperBound(clamped)]
         }
 
         // 句首放大：每个句子的第一个字加粗放大，先于对话高亮与专注模式淡化应用，
         // 因此非当前段落的句首仍会被淡化，不会抢走专注模式的视觉焦点。
         sentenceLeadStyle?.let { leadStyle ->
             var leadApplied = 0
-            for (leadRange in collectSentenceLeadRanges(source)) {
+            // 句首必然是单字，收集结果直接是源下标，省掉区间对象装箱
+            val leadPositions = collectSentenceLeadRanges(source)
+            for (leadPosition in leadPositions) {
                 if (leadApplied >= MAX_SENTENCE_LEADS) break
-                val leadStart = map(leadRange.first)
-                val leadEnd = map(leadRange.last + 1)
+                val leadStart = map(leadPosition)
+                val leadEnd = map(leadPosition + 1)
                 if (leadEnd > leadStart) {
                     addStyle(leadStyle, leadStart, leadEnd)
                     leadApplied++
@@ -145,14 +237,16 @@ class EditorDisplayTransformation(
         if (dialogueHighlight && dialogueColor.isSpecified) {
             val ranges = collectDialogueRanges(source)
             var applied = 0
-            for (dialogueRange in ranges) {
-                if (applied >= MAX_DIALOGUE_RANGES) break
-                val start = map(dialogueRange.start)
-                val endExclusive = map(dialogueRange.last + 1)
+            // 平坦数组按 [open, close] 成对存放，两两前进
+            var pairIndex = 0
+            while (pairIndex + 1 < ranges.size && applied < MAX_DIALOGUE_RANGES) {
+                val start = map(ranges[pairIndex])
+                val endExclusive = map(ranges[pairIndex + 1] + 1)
                 if (endExclusive > start) {
                     addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
                     applied++
                 }
+                pairIndex += 2
             }
         }
 
@@ -175,59 +269,65 @@ class EditorDisplayTransformation(
     }
 
     /**
-     * 找出成对引号包住的对话区间，返回闭区间列表（两端含引号）。
+     * 找出成对引号包住的对话区间，返回平坦数组，每两个元素为一组的源下标（两端含引号）。
+     *
+     * 原来返回 List<IntRange>，长篇对话密集的章节每按键最多装箱五百个区间对象；
+     * 显示变换每次输入都会重跑，这里改成平坦 IntArray，读取时按下标取，不再产生对象。
      *
      * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
      * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
      */
-    private fun collectDialogueRanges(source: CharSequence): List<IntRange> {
+    private fun collectDialogueRanges(source: CharSequence): IntArray {
         val n = source.length
-        if (n < 3) return emptyList()
-        val result = ArrayList<IntRange>()
-        // 左引号 -> 该引号出现的源位置
-        val opens = HashMap<Char, Int>()
+        if (n < 3) return EMPTY_INTS
+        val result = IntList(32)
+        // 每个引号对占一个槽位，记录当前未闭合左引号的源位置。
+        // 原来每次按键都要新建一个 HashMap，这里换成定长数组，八对引号足够用。
+        val opens = IntArray(DIALOGUE_OPEN_CHARS.size) { -1 }
         var index = 0
         while (index < n) {
             val char = source[index]
-            val closer = LEFT_TO_RIGHT[char]
-            if (closer != null) {
-                if (char == closer) {
-                    // 英文直引号既可能是开也可能是闭，先开先配
-                    val open = opens[char]
-                    if (open == null) {
-                        opens[char] = index
-                    } else {
-                        addDialogueRange(result, source, open, index)
-                        opens.remove(char)
+            val slot = DIALOGUE_SLOT[char] ?: -1
+            if (slot >= 0) {
+                val openChar = DIALOGUE_OPEN_CHARS[slot]
+                val closeChar = DIALOGUE_CLOSE_CHARS[slot]
+                val paired = opens[slot]
+                if (char == openChar) {
+                    if (openChar == closeChar) {
+                        // 英文直引号左右同形，先出现的当左引号，配到就成区间
+                        if (paired < 0) {
+                            opens[slot] = index
+                        } else {
+                            appendDialogueRange(result, source, paired, index)
+                            opens[slot] = -1
+                        }
+                    } else if (paired < 0) {
+                        // 同类左引号重复出现时不顶掉已有起点
+                        opens[slot] = index
                     }
-                } else if (!opens.containsKey(char)) {
-                    opens[char] = index
-                }
-            } else {
-                val opener = RIGHT_TO_LEFT[char]
-                if (opener != null) {
-                    val open = opens[opener]
-                    if (open != null) {
-                        addDialogueRange(result, source, open, index)
-                        opens.remove(opener)
-                    }
+                } else if (char == closeChar && paired >= 0) {
+                    appendDialogueRange(result, source, paired, index)
+                    opens[slot] = -1
                 }
             }
             index++
         }
-        return result
+        return result.toArray()
     }
 
     /**
-     * 找出每个句子的第一个字，返回单字闭区间列表。
+     * 找出每个句子的第一个字，返回这些字的源下标。
+     *
+     * 原来返回 List<IntRange>，长篇密集标点时每按键最多装箱三千个区间对象；
+     * 句首必然是单字，直接用下标数组表示，省掉全部装箱。
      *
      * 句子边界为分句标点（，。；：！？…）与换行；章节开头、换行后、标点后都算新句子。
      * 行首空白与引号括号本身不放大，标记其后的第一个正文字，例如「你好，世界！」只放大你、世。
      */
-    private fun collectSentenceLeadRanges(source: CharSequence): List<IntRange> {
+    private fun collectSentenceLeadRanges(source: CharSequence): IntArray {
         val n = source.length
-        if (n == 0) return emptyList()
-        val result = ArrayList<IntRange>()
+        if (n == 0) return EMPTY_INTS
+        val result = IntList(64)
         var expectLead = true
         var index = 0
         while (index < n && result.size < MAX_SENTENCE_LEADS) {
@@ -252,34 +352,35 @@ class EditorDisplayTransformation(
                 continue
             }
             if (expectLead) {
-                result += index..index
+                result.add(index)
                 expectLead = false
             }
             index++
         }
-        return result
+        return result.toArray()
     }
 
     private fun isLeadPadding(char: Char): Boolean =
         char == ' ' || char == '\t' || char == '\u3000'
 
-    private fun addDialogueRange(
-        result: MutableList<IntRange>,
+    private fun appendDialogueRange(
+        result: IntList,
         source: CharSequence,
         open: Int,
         close: Int,
     ) {
-        if (result.size >= MAX_DIALOGUE_RANGES) return
+        if (result.size >= MAX_DIALOGUE_RANGES * 2) return
         // 只有引号没有内容是空对话，不算
         if (close <= open + 1) return
         for (index in open..close) {
             if (source[index] == '\n' || source[index] == '\r') return
         }
-        result += open..close
+        result.add(open)
+        result.add(close)
     }
 
     /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
-    private fun collectParagraphGaps(source: CharSequence): List<Int> = paragraphGaps(source)
+    private fun collectParagraphGaps(source: CharSequence): IntArray = paragraphGaps(source)
 
     companion object {
 
@@ -320,14 +421,14 @@ class EditorDisplayTransformation(
          * 这样新建章节或回车换行后，还没输入任何字就已经看到缩进，不需要先打字才出现。
          * 手打过缩进的段落不再叠加，避免显示层缩进和正文空白叠成两份。
          */
-        private fun indentPositions(source: CharSequence): List<Int> {
-            val result = ArrayList<Int>()
+        private fun indentPositions(source: CharSequence): IntArray {
+            val result = IntList(16)
             val n = source.length
             var index = 0
             var atParagraphStart = true
             while (index <= n) {
                 if (index == n) {
-                    if (atParagraphStart) result += index
+                    if (atParagraphStart) result.add(index)
                     break
                 }
                 val char = source[index]
@@ -336,37 +437,37 @@ class EditorDisplayTransformation(
                     continue
                 }
                 if (char == '\n') {
-                    if (atParagraphStart) result += index
+                    if (atParagraphStart) result.add(index)
                     atParagraphStart = true
                     index++
                     continue
                 }
                 if (atParagraphStart) {
-                    if (char !in EditorInputSettings.INDENT_CHARS) result += index
+                    if (char !in EditorInputSettings.INDENT_CHARS) result.add(index)
                     atParagraphStart = false
                 }
                 index++
             }
-            return result
+            return result.toArray()
         }
 
         /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
-        private fun paragraphGaps(source: CharSequence): List<Int> {
-            val result = ArrayList<Int>()
+        private fun paragraphGaps(source: CharSequence): IntArray {
+            val result = IntList(16)
             val n = source.length
-            if (n < 3) return result
+            if (n < 3) return EMPTY_INTS
             var index = 1
             while (index < n - 1) {
                 if (source[index] == '\n') {
                     val previous = source[index - 1]
                     val next = source[index + 1]
                     if (previous != '\n' && previous != '\r' && next != '\n' && next != '\r') {
-                        result += index + 1
+                        result.add(index + 1)
                     }
                 }
                 index++
             }
-            return result
+            return result.toArray()
         }
 
         /** 显示层缩进使用的字符：全角空格，与中文正文的段首缩进宽度一致。 */
@@ -412,5 +513,26 @@ class EditorDisplayTransformation(
         val RIGHT_TO_LEFT: Map<Char, Char> = LEFT_TO_RIGHT.entries
             .filter { it.key != it.value }
             .associate { it.value to it.key }
+
+        /**
+         * 引号对按槽位展开：左字符、右字符、字符到槽位的映射。
+         *
+         * 对话着色在每次输入都会全量扫一遍正文，原来每按键新建一个 HashMap 记录未闭合左引号，
+         * 这里改成「字符一次查表拿到槽位、槽位定长数组记录位置」，扫描期间不再产生任何容器对象。
+         * 必须声明在 [LEFT_TO_RIGHT] 之后：companion object 的属性按声明顺序初始化。
+         */
+        val DIALOGUE_OPEN_CHARS: CharArray = LEFT_TO_RIGHT.keys.toCharArray()
+
+        val DIALOGUE_CLOSE_CHARS: CharArray = LEFT_TO_RIGHT.values.toCharArray()
+
+        val DIALOGUE_SLOT: Map<Char, Int> = buildMap {
+            LEFT_TO_RIGHT.entries.forEachIndexed { slot, entry ->
+                put(entry.key, slot)
+                put(entry.value, slot)
+            }
+        }
+
+        /** 空的位置数组常量，避免「没有任何插入点」时反复新建空数组。 */
+        val EMPTY_INTS: IntArray = IntArray(0)
     }
 }
