@@ -9,7 +9,7 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
-import com.Yunmeng.love.core.editor.EditorInputSettings
+import com.Yunmeng.love.core.editor.EditorBracketRule
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
@@ -150,15 +150,20 @@ class EditorViewModel(
         }
     }
 
+    /** 上一轮已处理过的正文文本，用于判断换行是不是这次编辑新插入的。 */
+    private var lastObservedText: String? = null
+
     private fun observeTextChanges() {
         viewModelScope.launch {
             snapshotFlow { textState.text.toString() to textState.selection.end }
                 .drop(1)
                 .collect { (text, caret) ->
                     if (!loaded) return@collect
+                    val previous = lastObservedText
+                    lastObservedText = text
                     // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
                     // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
-                    if (repairBracketExit(text, caret)) return@collect
+                    if (repairBracketExit(previous, text, caret)) return@collect
                     scheduleAutoSave(text)
                     refreshMatches()
                 }
@@ -168,19 +173,20 @@ class EditorViewModel(
     /**
      * 成对符号回车跳出的兜底修复。
      *
-     * 光标左边是刚插入的换行、再左边是开符号，光标右边正好是它的闭符号时，
+     * 光标左边是这次编辑新插入的换行、光标右边紧挨闭符号、左侧有对应开符号时，
      * 说明用户想在括号里换行却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边，
-     * 「（|）」回车后直接变成「（）|」，不再多出一行。
+     * 「（|）」与「（正文|）」回车后都变成「（正文）|」，不再多出一行。
+     * 判断换行是否为这次新插入的，避免撤销、光标移动时把用户原有换行吞掉。
      */
-    private fun repairBracketExit(text: String, caret: Int): Boolean {
+    private fun repairBracketExit(previous: String?, text: String, caret: Int): Boolean {
         if (caret < 2 || caret > text.length) return false
-        if (text[caret - 1] != '\n') return false
-        val openChar = text[caret - 2]
-        val expectedClose = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
-        if (caret >= text.length || text[caret] != expectedClose) return false
-        val target = caret - 1
+        val newlineIndex = caret - 1
+        if (text[newlineIndex] != '\n') return false
+        if (previous != null && newlineIndex < previous.length && previous[newlineIndex] == '\n') return false
+        if (EditorBracketRule.exitCloseIndex(text, newlineIndex) != caret) return false
+        val target = newlineIndex
         textState.edit {
-            replace(caret - 1, caret, "")
+            replace(newlineIndex, caret, "")
             selection = TextRange(target.coerceIn(0, length))
         }
         return true

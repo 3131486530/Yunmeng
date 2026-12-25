@@ -53,7 +53,6 @@
     <string name="writer_delete_chapter_message">将删除「%1$s」，删除后无法恢复。</string>
 
     <string name="editor_title">正文</string>
-    <string name="editor_placeholder">开始写作…</string>
     <string name="editor_word_count">%1$d 字</string>
     <string name="editor_status_pending">未保存</string>
     <string name="editor_status_saving">保存中…</string>

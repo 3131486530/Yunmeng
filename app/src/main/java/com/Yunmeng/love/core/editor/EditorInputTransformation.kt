@@ -26,16 +26,20 @@ class EditorInputTransformation(
 ) : InputTransformation {
 
     override fun TextFieldBuffer.transformInput() {
+        val lengthDelta = length - originalText.length
+        // 只有插入一个或两个字符时才需要定位编辑区间，长文本下避免每次按键都全量比对
+        val current = if (lengthDelta in 1..2) asCharSequence() else originalText
+        val delta = if (lengthDelta in 1..2) deltaOf(originalText, current) else null
+        // 输入法自动补全成对符号时，光标收回两符号中间
+        if (delta != null && delta.removedLength == 0 && centerCaretInPair(delta)) return
         // 只处理"插入一个字符"的编辑，粘贴与删除交给框架原生逻辑
-        if (length == originalText.length + 1) {
-            val current = asCharSequence()
-            val delta = deltaOf(originalText, current)
-            if (delta != null && delta.removedLength == 0 && delta.inserted == NEWLINE) {
-                val caret = delta.start + 1
-                if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
-                if (settings.smartIndentEnabled) applySmartIndent(current, caret)
-                return
-            }
+        if (lengthDelta == 1 && delta != null &&
+            delta.removedLength == 0 && delta.inserted == NEWLINE
+        ) {
+            val caret = delta.start + 1
+            if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
+            if (settings.smartIndentEnabled) applySmartIndent(current, caret)
+            return
         }
         // 输入法不用"插入一个字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled) retryBracketExit()
@@ -57,18 +61,30 @@ class EditorInputTransformation(
     }
 
     /**
-     * 光标夹在成对符号之间时按回车即「跳出」：把输入法刚插入的换行撤掉，
+     * 输入法直接打出成对符号（不是从符号栏插入）时，系统默认把光标停在闭符号右侧。
+     * 这里把它收回开闭符号之间，和符号栏插入成对符号的结果保持一致。
+     */
+    private fun TextFieldBuffer.centerCaretInPair(delta: EditorInputDelta): Boolean {
+        if (delta.inserted.length != 2) return false
+        val open = delta.inserted[0]
+        val close = EditorInputSettings.BRACKET_PAIRS[open] ?: return false
+        if (delta.inserted[1] != close) return false
+        if (!selection.collapsed) return false
+        if (selection.start != delta.start + 2) return false
+        selection = TextRange(delta.start + 1)
+        return true
+    }
+
+    /**
+     * 光标停在成对符号内部时按回车即「跳出」：把输入法刚插入的换行撤掉，
      * 光标落到闭合符号右侧，可以直接接着往下写，括号里不会留下空行。
-     * 例如「（|）」变成「（）|」。
+     * 例如「（|）」或「（正文|）」回车后都变成「（正文）|」。
      */
     private fun TextFieldBuffer.exitBracketOnEnter(current: CharSequence, insertStart: Int, caret: Int): Boolean {
         // 输入法已经把换行写进缓冲区，这里以缓冲区真实内容判定：
-        // 换行前一个字符是开符号，换行位置的下一个字符正好是它的闭符号。
-        if (insertStart < 1 || caret >= length) return false
-        if (charAt(insertStart) != NEWLINE_CHAR) return false
-        val openChar = charAt(insertStart - 1)
-        val expected = EditorInputSettings.BRACKET_PAIRS[openChar] ?: return false
-        if (charAt(caret) != expected) return false
+        // 换行右侧紧挨闭符号、左侧有对应开符号（括号里可以已有内容）即命中
+        val closeIndex = EditorBracketRule.exitCloseIndex(current, insertStart)
+        if (closeIndex != caret) return false
         // 撤掉这次换行，闭符号前移到 insertStart，光标随即停在闭符号右边
         replace(insertStart, caret, "")
         selection = TextRange(caret)

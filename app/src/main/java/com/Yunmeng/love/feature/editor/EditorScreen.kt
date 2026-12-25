@@ -804,17 +804,6 @@ fun EditorScreen(
                         .fillMaxHeight()
                         .width(SCROLL_BAR_WIDTH_DP.dp),
                 )
-                if (draft.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.editor_placeholder),
-                        style = bodyStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .fillMaxWidth()
-                            .padding(horizontal = bodyHorizontalPadding, vertical = 16.dp),
-                    )
-                }
             }
         }
     }
