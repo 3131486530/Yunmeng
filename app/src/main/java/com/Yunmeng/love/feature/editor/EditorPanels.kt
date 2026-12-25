@@ -616,11 +616,6 @@ fun EditorStyleSheet(
                     )
                 }
             }
-            StyleSwitchRow(
-                label = stringResource(R.string.editor_style_row_text_prewarm),
-                checked = style.textLayoutPrewarmEnabled,
-                onCheckedChange = { scope.launch { preferences.setTextLayoutPrewarm(it) } },
-            )
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_paragraph))
             // 段首缩进已由显示层固定渲染且删不掉，这里不再提供自动缩进开关。

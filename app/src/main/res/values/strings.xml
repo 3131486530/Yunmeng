@@ -642,8 +642,7 @@
     <string name="editor_style_row_line_rule_switch">行间线条</string>
     <string name="editor_style_row_sentence_lead">句首缩进提示</string>
     <string name="editor_style_row_sentence_lead_scale">句首提示比例</string>
-    <string name="editor_style_row_sentence_lead_weight">句首改用加粗（不放大字号）</string>
-    <string name="editor_style_row_text_prewarm">进页排版预热</string>
+    <string name="editor_style_row_sentence_lead_weight">句首只加粗（不放大字号，字体差异小）</string>
     <string name="editor_style_row_text_color">文字颜色</string>
     <string name="editor_style_sec_body">正文</string>
     <string name="editor_style_sec_chapter_title">章节标题</string>

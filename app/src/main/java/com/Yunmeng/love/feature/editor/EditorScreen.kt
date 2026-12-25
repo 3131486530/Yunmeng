@@ -106,7 +106,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -152,7 +151,7 @@ import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
-import com.Yunmeng.love.core.text.TextLayoutPrewarm
+import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -207,7 +206,7 @@ fun EditorScreen(
         },
     )
     val chapter by viewModel.chapter.collectAsStateWithLifecycle()
-    val wordCount by viewModel.wordCount.collectAsStateWithLifecycle()
+    val liveWordCount by viewModel.wordCount.collectAsStateWithLifecycle()
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
@@ -268,6 +267,12 @@ fun EditorScreen(
     // 长章节正文是分批装进去的，必须等整章装完再恢复，否则光标会被后续批次置零；
     // 恢复完成后才置 bodyReady 揭遮罩，所以进页看到的是已经停好的页面。
     val bodyLoaded by viewModel.contentLoaded.collectAsStateWithLifecycle()
+    // 顶栏字数：正文还在分批装载时直接显示整章字数，避免进页瞬间字数一路往上跳。
+    // 装载完成后再切回实时统计，两者口径都是 TextMetrics.countWords。
+    val settledWordCount = remember(chapter?.id, chapter?.content) {
+        chapter?.content?.let { TextMetrics.countWords(it) }
+    }
+    val wordCount = if (bodyReady) liveWordCount else settledWordCount ?: liveWordCount
     LaunchedEffect(chapter?.id, bodyLoaded) {
         val loadedChapter = chapter
         if (!bodyLoaded) return@LaunchedEffect
@@ -280,11 +285,11 @@ fun EditorScreen(
         val saved = cursorStore.positionOf(loadedChapter.id).first()
         if (saved.cursor > 0) viewModel.restoreCursor(saved.cursor)
         if (saved.scroll > 0) {
-            // 整章装完后 maxValue 才是真实全文高度：等它够到保存位置再一次性跳过去。
-            // 之前只等「能滚一点」，按当时很小的 maxValue 裁剪会把位置停在半路，
-            // 后面对齐到的又是另一个值，看起来就是进页在滚。
+            // 整章装完后 maxValue 已是全文高度，只要它出现就一次性跳到目标位置。
+            // 不再等「maxValue 够到目标位置」：内容比上次保存时短（改过字号或行高）时永远等不到，
+            // 只会把遮罩顶满超时，用户感知就是进页卡住。
             withTimeoutOrNull(POSITION_RESTORE_TIMEOUT_MS) {
-                snapshotFlow { scrollState.maxValue }.first { it >= saved.scroll }
+                snapshotFlow { scrollState.maxValue }.first { it > 0 }
             }
             scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
             // 光标落地与行布局可能在同一帧里再把滚动位置推一下，落一帧后校正一遍再揭遮罩
@@ -377,39 +382,6 @@ fun EditorScreen(
     )
     // 标题与正文共用同一套左右内边距，标题留在本层，正文编辑区自带内边距
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
-    // 进页排版预热：等正文装载完、用户已经在看字但还没开始打字时再跑，
-    // 拆成若干分片、片间让出一帧，避免像 5.5.30 那样和首批装载、首次输入抢主线程。
-    // 只构造本地排版对象，不碰正文状态；进程内只跑一次，反复进出章节不重复投入。
-    val prewarmEnabled = editorStyle.textLayoutPrewarmEnabled
-    val prewarmDensity = LocalDensity.current
-    val prewarmScreenWidthDp = LocalConfiguration.current.screenWidthDp
-    LaunchedEffect(bodyLoaded, prewarmEnabled) {
-        if (!bodyLoaded || !prewarmEnabled || TextLayoutPrewarm.warmedUp) return@LaunchedEffect
-        delay(EDITOR_PREWARM_DELAY_MS)
-        if (TextLayoutPrewarm.warmedUp) return@LaunchedEffect
-        withContext(Dispatchers.Default) {
-            val sampleTextSizePx = with(prewarmDensity) { editorStyle.fontSizeSp.sp.toPx() }
-            val sampleWidthPx = with(prewarmDensity) {
-                (prewarmScreenWidthDp.dp - bodyHorizontalPadding * 2f).toPx().toInt()
-            }
-            val spacing = if (editorStyle.lineHeightMultiplier > 0f) {
-                editorStyle.lineHeightMultiplier
-            } else {
-                EDITOR_PREWARM_DEFAULT_LINE_SPACING
-            }
-            repeat(TextLayoutPrewarm.STAGES) { stage ->
-                runCatching {
-                    TextLayoutPrewarm.warmUpStage(
-                        stage = stage,
-                        textSizePx = sampleTextSizePx,
-                        lineSpacingMultiplier = spacing,
-                        widthPx = sampleWidthPx,
-                    )
-                }
-                delay(EDITOR_PREWARM_STAGE_GAP_MS)
-            }
-        }
-    }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -1170,12 +1142,14 @@ private fun ColumnScope.EditorBodyArea(
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
-    // 句首强调样式：默认只加字重，字号与正文一致，同一行里不再出现不同字高的 run，
-    // 每次按键不必重算行高与基线；放大形态保留为可选项，供切回旧观感或做 A/B 对照。
+    // 句首强调样式：缺省用放大，句首字真的看得出强调。
+    // 5.5.33/5.5.34 把缺省换成「只加字重」后，中文字体 Bold 与 Regular 差别太小，
+    // 真机上等于强调消失，所以缺省回到放大；字重形态保留为开关，选中时用 Black 保证可见差异。
     val sentenceLeadStyle = when {
         !editorStyle.sentenceLeadEnabled -> null
         editorStyle.sentenceLeadWeightOnly -> SpanStyle(
-            fontWeight = FontWeight.Bold,
+            // 中文字体 Bold 与 Regular 差别过小，用 Black 才能真的看得出强调
+            fontWeight = FontWeight.Black,
             // 字间距跟随正文，避免句首字与后文出现字距突变；
             // 字体度量开关不在这里指定，直接继承正文 textStyle 的 includeFontPadding。
             letterSpacing = editorStyle.letterSpacingEm.em,
@@ -1395,22 +1369,13 @@ private const val HUD_REFRESH_MS = 500L
 
 /**
  * 进页恢复滚动位置时等正文排版够到目标位置的上限。
- * 遮罩要在这段时间里一直盖着，所以不能太长：内容比上次保存时短（改了字号或行高）时
- * 永远等不到目标位置，超时就按当前最大可滚距离落下并揭遮罩。
+ * 只给一两帧的余量：整章在 contentLoaded 时已经装完，正常情况下第一帧 maxValue 就是全文高度；
+ * 等太久用户感知到的就是进页卡住，宁可位置略偏也不能拖。
  */
-private const val POSITION_RESTORE_TIMEOUT_MS = 600L
+private const val POSITION_RESTORE_TIMEOUT_MS = 120L
 
 /** 进页遮罩的兜底放开时间：正文加载异常时也必须揭遮罩，不能把用户锁在空屏上。 */
-private const val BODY_MASK_TIMEOUT_MS = 2500L
-
-/** 正文装载完成后再等这么久才开始排版预热，避开首屏排版与首次输入。 */
-private const val EDITOR_PREWARM_DELAY_MS = 1800L
-
-/** 预热分片之间的间隔，让出一帧给主线程处理输入与绘制。 */
-private const val EDITOR_PREWARM_STAGE_GAP_MS = 48L
-
-/** 行高倍数未设置时预热样本用的缺省行高倍数。 */
-private const val EDITOR_PREWARM_DEFAULT_LINE_SPACING = 1.6f
+private const val BODY_MASK_TIMEOUT_MS = 1500L
 
 /**
  * 输入链路诊断角标。

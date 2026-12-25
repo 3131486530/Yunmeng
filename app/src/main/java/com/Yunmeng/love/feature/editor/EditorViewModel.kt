@@ -653,15 +653,15 @@ class EditorViewModel(
          * 实测 400 字时最长帧仍有 262ms。收到 160 字：一进页面先出三四行字，
          * 一次性成本摊在更小的文本上，剩下的字数由后续批次补齐。
          */
-        const val STREAM_FIRST_BATCH_CHARS = 160
+        const val STREAM_FIRST_BATCH_CHARS = 220
         /** 首屏之后每批追加的字数。 */
-        const val STREAM_BATCH_CHARS = 1500
+        const val STREAM_BATCH_CHARS = 3000
         /**
          * 批与批之间让出的时间。
          *
          * 一帧（16ms）不够：这批文字的排版本身就要十几到几十毫秒，16ms 内画不完，
          * 下一批会挤进同一帧，等于没摊平。给两帧，保证每批都真的落地上屏。
          */
-        const val STREAM_BATCH_INTERVAL_MS = 32L
+        const val STREAM_BATCH_INTERVAL_MS = 16L
     }
 }

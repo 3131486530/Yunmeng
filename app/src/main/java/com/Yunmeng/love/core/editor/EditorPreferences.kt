@@ -108,7 +108,6 @@ data class EditorStyle(
     val sentenceLeadEnabled: Boolean = DEFAULT_SENTENCE_LEAD_ENABLED,
     val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
     val sentenceLeadWeightOnly: Boolean = DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY,
-    val textLayoutPrewarmEnabled: Boolean = DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED,
     val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
     val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
     val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
@@ -206,20 +205,12 @@ data class EditorStyle(
         const val SENTENCE_LEAD_STEP = 0.04f
 
         /**
-         * 句首强调缺省用加粗代替放大。
+         * 句首强调缺省用放大，不用「只加字重」。
          *
-         * 变字号会让同一行出现不同字高的 run，每次按键都要重算行高与基线，是长篇排版的
-         * 主成本；只改字重则字号与行高都不动，保留强调观感的同时消掉这部分重排。
+         * 5.5.33/5.5.34 真机反馈：中文字体下 Bold 与 Regular 差别过小，句首强调等于消失；
+         * 缺省回到放大形态，字重形态保留为开关，供自行对照。
          */
-        const val DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY = true
-
-        /**
-         * 进页排版预热缺省关闭。
-         *
-         * 5.5.33 真机反馈预热对进页卡顿「作用不大」：字体与行布局类加载在首批装载里已经完成，
-         * 预热没有可省的首次成本，只是多跑一遍后台排版。开关保留，便于需要时自行打开对照。
-         */
-        const val DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED = false
+        const val DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY = false
 
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
@@ -292,8 +283,13 @@ private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_head
 private val KEY_CHAPTER_HEADER_COLOR_CUSTOM = intPreferencesKey("editor_chapter_header_color_custom_argb")
 private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
-private val KEY_SENTENCE_LEAD_WEIGHT_ONLY = booleanPreferencesKey("editor_sentence_lead_weight_only")
-private val KEY_TEXT_LAYOUT_PREWARM = booleanPreferencesKey("editor_text_layout_prewarm_enabled")
+/**
+ * 字重形态开关。
+ *
+ * 键名带 _v2：5.5.33/5.5.34 把默认切到字重后，用户只要动过一次开关就会把 true 落盘，
+ * 换键名后这些旧值不再生效，统一回到放大的缺省值，避免升级后句首强调仍然看不见。
+ */
+private val KEY_SENTENCE_LEAD_WEIGHT_ONLY = booleanPreferencesKey("editor_sentence_lead_weight_only_v2")
 private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
 private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
 private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
@@ -360,8 +356,6 @@ class EditorPreferences(private val context: Context) {
                 .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
             sentenceLeadWeightOnly = prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY]
                 ?: EditorStyle.DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY,
-            textLayoutPrewarmEnabled = prefs[KEY_TEXT_LAYOUT_PREWARM]
-                ?: EditorStyle.DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED,
             lineRuleColor = parseLineRuleColor(prefs[KEY_LINE_RULE_COLOR]),
             lineRuleEnabled = prefs[KEY_LINE_RULE] ?: EditorStyle.DEFAULT_LINE_RULE_ENABLED,
             lineRulePercent = (prefs[KEY_LINE_RULE_PERCENT] ?: EditorStyle.DEFAULT_LINE_RULE_PERCENT)
@@ -561,11 +555,6 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs -> prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY] = enabled }
     }
 
-    /** 进页排版预热开关，便于真机做开/关 A/B 对照。 */
-    suspend fun setTextLayoutPrewarm(enabled: Boolean) {
-        context.editorDataStore.edit { prefs -> prefs[KEY_TEXT_LAYOUT_PREWARM] = enabled }
-    }
-
     suspend fun stepSentenceLeadScale(delta: Float) {
         context.editorDataStore.edit { prefs ->
             val current = prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
@@ -679,7 +668,6 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_SENTENCE_LEAD] = EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED
             prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
             prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY] = EditorStyle.DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY
-            prefs[KEY_TEXT_LAYOUT_PREWARM] = EditorStyle.DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED
             prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
             prefs[KEY_LINE_RULE_PERCENT] = EditorStyle.DEFAULT_LINE_RULE_PERCENT
             prefs[KEY_LINE_RULE_COLOR] = EditorStyle.DEFAULT_LINE_RULE_COLOR.name
