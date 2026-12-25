@@ -96,6 +96,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -140,6 +141,7 @@ import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorPerfMonitor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorQuickAction
+import com.Yunmeng.love.core.editor.EditorReadingPosition
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
@@ -172,6 +174,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -248,14 +251,16 @@ fun EditorScreen(
     val editorTitleLabel = stringResource(R.string.editor_title)
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
 
-    // 进页遮罩开关：正文分批装载与滚动定位全部完成之前，正文层一直盖着，
-    // 遮罩撤掉时正文已经在保存的位置上，用户看不到「先顶部、再滚过去」的过程。
-    var bodyReady by remember(chapterId) { mutableStateOf(false) }
+    // 进页定位是否已经落地：定位完成之前正文层整体透明，由同位置的静态预览顶着。
+    // 5.5.34/5.5.35 是「盖遮罩 + 等滚动范围出现再定位」，用户反馈等待太长、像卡了一下；
+    // 这里不再遮、也不再等：进页先按上次的光标位置摆一段静态文字，正文在下面自己装载，
+    // 装完直接把页面放到同一段文字的行首，然后换回真的正文。全程没有空屏，也没有可见滚动。
+    var bodySettled by remember(chapterId) { mutableStateOf(false) }
     val leaveEditor = {
         viewModel.saveNow()
         val cursor = viewModel.textState.selection.end
-        // 遮罩期内的滚动值是定位过程中的中间值，此时退出不能拿它覆盖上次的位置
-        if (bodyReady) {
+        // 定位过程中的滚动值是中间值，此时退出不能拿它覆盖上次的位置
+        if (bodySettled) {
             val scroll = scrollState.value
             scope.launch { cursorStore.save(chapterId, cursor, scroll) }
         }
@@ -263,46 +268,71 @@ fun EditorScreen(
     }
     BackHandler(onBack = leaveEditor)
 
-    // 章节内容就绪后恢复上次退出时的光标与滚动位置，只恢复一次。
-    // 长章节正文是分批装进去的，必须等整章装完再恢复，否则光标会被后续批次置零；
-    // 恢复完成后才置 bodyReady 揭遮罩，所以进页看到的是已经停好的页面。
     val bodyLoaded by viewModel.contentLoaded.collectAsStateWithLifecycle()
     // 顶栏字数：正文还在分批装载时直接显示整章字数，避免进页瞬间字数一路往上跳。
     // 装载完成后再切回实时统计，两者口径都是 TextMetrics.countWords。
     val settledWordCount = remember(chapter?.id, chapter?.content) {
         chapter?.content?.let { TextMetrics.countWords(it) }
     }
-    val wordCount = if (bodyReady) liveWordCount else settledWordCount ?: liveWordCount
-    LaunchedEffect(chapter?.id, bodyLoaded) {
-        val loadedChapter = chapter
-        if (!bodyLoaded) return@LaunchedEffect
-        if (bodyReady) return@LaunchedEffect
-        // 章节没取到（被删或读失败）时不能一直盖着遮罩，直接放开空态
-        if (loadedChapter == null) {
-            bodyReady = true
-            return@LaunchedEffect
-        }
-        val saved = cursorStore.positionOf(loadedChapter.id).first()
-        if (saved.cursor > 0) viewModel.restoreCursor(saved.cursor)
-        if (saved.scroll > 0) {
-            // 整章装完后 maxValue 已是全文高度，只要它出现就一次性跳到目标位置。
-            // 不再等「maxValue 够到目标位置」：内容比上次保存时短（改过字号或行高）时永远等不到，
-            // 只会把遮罩顶满超时，用户感知就是进页卡住。
-            withTimeoutOrNull(POSITION_RESTORE_TIMEOUT_MS) {
-                snapshotFlow { scrollState.maxValue }.first { it > 0 }
+    val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
+
+    // 上次退出的光标位置决定预览从正文哪一段开始，读一次就够。
+    // 用路由里的 chapterId 直接读，不等章节实体落地，预览能更早铺上来。
+    val savedPosition by produceState<EditorReadingPosition?>(null, chapterId) {
+        value = cursorStore.positionOf(chapterId).first()
+    }
+    // 预览锚点：从光标往回退一小段再对齐到行首，保证预览首行是完整的一段
+    val previewAnchor = remember(chapter?.content, savedPosition) {
+        val content = chapter?.content
+        if (content.isNullOrEmpty()) {
+            0
+        } else {
+            val cursor = (savedPosition?.cursor ?: 0).coerceIn(0, content.length)
+            var start = (cursor - PREVIEW_BACKTRACK_CHARS).coerceAtLeast(0)
+            if (start > 0) {
+                val lineStart = content.lastIndexOf('\n', start - 1)
+                if (lineStart in 0 until cursor) start = lineStart + 1
             }
-            scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
-            // 光标落地与行布局可能在同一帧里再把滚动位置推一下，落一帧后校正一遍再揭遮罩
-            withFrameNanos { }
-            scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
+            start
         }
-        bodyReady = true
+    }
+    // 预览文本只取锚点之后的一小段，排版成本相当于几屏字，不碰整章。
+    // 段首缩进在正文里是显示层插入的两个全角空格，预览也照同样规则补上，
+    // 这样切回正文时段落起始位置完全一致，不会整体右移两字。
+    val previewText = remember(chapter?.content, previewAnchor, savedPosition) {
+        val content = chapter?.content
+        when {
+            content == null -> null
+            // 位置还没读到时先不铺预览，避免先按开头铺一段再换成真正位置
+            savedPosition == null -> null
+            else -> {
+                val end = (previewAnchor + PREVIEW_CHARS).coerceAtMost(content.length)
+                if (previewAnchor >= end) {
+                    null
+                } else {
+                    val indent = "\u3000".repeat(EditorStyle.PARAGRAPH_INDENT_CHARS)
+                    val builder = StringBuilder(end - previewAnchor + 8)
+                    content.substring(previewAnchor, end).split('\n').forEachIndexed { index, line ->
+                        if (index > 0) builder.append('\n')
+                        val atParagraphStart = if (index == 0) {
+                            previewAnchor == 0 || content[previewAnchor - 1] == '\n'
+                        } else {
+                            true
+                        }
+                        if (atParagraphStart && line.isNotEmpty()) builder.append(indent)
+                        builder.append(line)
+                    }
+                    builder.toString()
+                }
+            }
+        }
     }
 
-    // 兜底：正文加载万一停在异常分支上，遮罩也不能一直盖着，超时直接放开
-    LaunchedEffect(chapterId) {
-        delay(BODY_MASK_TIMEOUT_MS)
-        if (!bodyReady) bodyReady = true
+    // 整章装完后恢复光标；滚动定位交给正文区按预览锚点一次对齐，这里不再反复试位
+    LaunchedEffect(chapter?.id, bodyLoaded, savedPosition) {
+        if (!bodyLoaded) return@LaunchedEffect
+        val cursor = savedPosition?.cursor ?: return@LaunchedEffect
+        if (cursor > 0) viewModel.restoreCursor(cursor)
     }
 
     // 光标与滚动位置随手写随手记，避免退出时协程被取消导致丢失
@@ -313,8 +343,8 @@ fun EditorScreen(
                 // 正文还在分批装载时正文长度一直在变，此时记下的位置没有意义，
                 // 更不能把上一章节记下的位置覆盖成 0
                 if (!viewModel.contentLoaded.value) return@collect
-                // 遮罩期间的滚动位置是定位过程中的中间值，记下来会把正确的目标位置冲掉
-                if (!bodyReady) return@collect
+                // 定位过程中的滚动位置是中间值，记下来会把正确的目标位置冲掉
+                if (!bodySettled) return@collect
                 cursorStore.save(chapterId, cursor, scroll)
             }
     }
@@ -766,7 +796,11 @@ fun EditorScreen(
                 onQuickAction = handleQuickAction,
                 innerPadding = innerPadding,
                 scrollState = scrollState,
-                bodyReady = bodyReady,
+                bodyLoaded = bodyLoaded,
+                bodySettled = bodySettled,
+                previewAnchor = previewAnchor,
+                previewText = previewText,
+                onBodySettled = { bodySettled = true },
             )
         }
     }
@@ -1122,8 +1156,15 @@ private fun ColumnScope.EditorBodyArea(
     onQuickAction: (EditorQuickAction) -> Unit,
     innerPadding: PaddingValues,
     scrollState: ScrollState,
-    /** 进页位置是否已恢复完成：false 时正文层被遮罩盖住，避免露出装载与定位过程。 */
-    bodyReady: Boolean,
+    /** 整章正文是否已经装完，装完才有完整排版可以拿来定位。 */
+    bodyLoaded: Boolean,
+    /** 进页定位是否已落地：false 时正文层透明，由 [previewText] 顶着。 */
+    bodySettled: Boolean,
+    /** 预览首字在正文里的源位置，定位以它为锚点。 */
+    previewAnchor: Int,
+    /** 进页静态预览文本，null 表示没有可预览的内容。 */
+    previewText: String?,
+    onBodySettled: () -> Unit,
 ) {
     // 探针角标只统计本区块重组次数：拆组件后按键若还整屏重组，这个数字会暴露出来。
     EditorPerfMonitor.recordRecompose()
@@ -1142,18 +1183,11 @@ private fun ColumnScope.EditorBodyArea(
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
-    // 句首强调样式：缺省用放大，句首字真的看得出强调。
-    // 5.5.33/5.5.34 把缺省换成「只加字重」后，中文字体 Bold 与 Regular 差别太小，
-    // 真机上等于强调消失，所以缺省回到放大；字重形态保留为开关，选中时用 Black 保证可见差异。
+    // 句首强调样式：只有放大一种形态。
+    // 5.5.33~5.5.35 试过用「只加字重」替代放大，中文字体 Bold 与 Regular 差别太小，
+    // 真机上等于强调消失，用户直接判定没生效；字重形态已整体删除，不再留无效开关。
     val sentenceLeadStyle = when {
         !editorStyle.sentenceLeadEnabled -> null
-        editorStyle.sentenceLeadWeightOnly -> SpanStyle(
-            // 中文字体 Bold 与 Regular 差别过小，用 Black 才能真的看得出强调
-            fontWeight = FontWeight.Black,
-            // 字间距跟随正文，避免句首字与后文出现字距突变；
-            // 字体度量开关不在这里指定，直接继承正文 textStyle 的 includeFontPadding。
-            letterSpacing = editorStyle.letterSpacingEm.em,
-        )
         editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE -> SpanStyle(
             fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
             fontWeight = FontWeight.SemiBold,
@@ -1220,6 +1254,41 @@ private fun ColumnScope.EditorBodyArea(
         (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
     }
 
+    // 进页定位：整章装完、第一次完整排版结果一到手，就把页面直接摆到预览锚点那一行。
+    // 不等滚动范围慢慢变大，也不再多落几帧去试探；此时用户眼前顶着的正是同一段文字，
+    // 所以这一次对齐本身是看不见的，定位一落地就换回真正文。
+    LaunchedEffect(bodyLoaded, previewAnchor, bodySettled) {
+        if (bodySettled) return@LaunchedEffect
+        if (!bodyLoaded) return@LaunchedEffect
+        // 排版结果正常在一两帧内就有；拿不到（空章节、排版异常）就不再等，直接放开
+        val source = viewModel.textState.text
+        val layout = withTimeoutOrNull(POSITION_WAIT_MS) {
+            snapshotFlow { lineLayoutState.value }
+                .filterNotNull()
+                // 只认已经排到全文的那一次：显示层会插入缩进，长度只会比源文本长
+                .first { it.layoutInput.text.length >= source.length }
+        }
+        if (layout != null) {
+            val displayOffset = EditorDisplayTransformation.displayOffset(
+                source = source,
+                position = previewAnchor.coerceIn(0, source.length),
+                paragraphGapEnabled = false,
+                indentChars = effectiveIndentChars,
+            )
+            val line = layout.getLineForOffset(displayOffset.coerceIn(0, layout.layoutInput.text.length))
+            val target = layout.getLineTop(line).toInt()
+            // 滚动范围可能比这一帧的排版晚一两帧才对齐，最多补两帧再落同一个点：
+            // 仍是同一次对齐，不是反复试探目标位置，总耗时不超过三帧
+            for (attempt in 0 until 3) {
+                val clamped = target.coerceAtMost(scrollState.maxValue)
+                scrollState.scrollTo(clamped)
+                if (clamped == target && scrollState.value == clamped) break
+                if (attempt < 2) withFrameNanos { }
+            }
+        }
+        onBodySettled()
+    }
+
     Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
         val bodyTextPadding = Modifier
             .fillMaxSize()
@@ -1241,6 +1310,9 @@ private fun ColumnScope.EditorBodyArea(
                     top = 4.dp,
                     bottom = 16.dp + bodyBottomPadding,
                 )
+                // 定位落地之前正文整体透明：装载中间态与对齐动作都不给用户看，
+                // 由下面同位置的静态预览顶着；不遮黑、不等待，页面进手就能读
+                .alpha(if (bodySettled) 1f else 0f)
                 .onFocusChanged { focus -> bodyFocused = focus.isFocused },
             textStyle = bodyStyle,
             // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
@@ -1256,7 +1328,7 @@ private fun ColumnScope.EditorBodyArea(
             },
             scrollState = scrollState,
         )
-        if (bodyFocused) {
+        if (bodyFocused && bodySettled) {
             EditorCaret(
                 layoutState = lineLayoutState,
                 // 光标位置与正文改成 lambda，在光标层内部才真正读取：
@@ -1274,7 +1346,8 @@ private fun ColumnScope.EditorBodyArea(
                     .then(bodyTextPadding),
             )
         }
-        if (editorStyle.lineRuleEnabled) {
+        // 行间线条跟着正文排版走，正文还没定位落地时先不画，免得线条停在装载中间态的位置
+        if (editorStyle.lineRuleEnabled && bodySettled) {
             EditorLineRules(
                 layoutState = lineLayoutState,
                 scrollState = scrollState,
@@ -1298,32 +1371,32 @@ private fun ColumnScope.EditorBodyArea(
                     ),
             )
         }
-        // 进页遮罩：正文分批装载、光标与滚动定位都在它后面完成，遮罩撤掉时正文已经在最终位置，
-        // 不会出现「先看到顶部、再被滚到上次的位置」。底栏与顶栏不遮，避免整块空窗。
-        if (!bodyReady) {
-            Box(
+        // 进页静态预览：正文装载与定位期间，用同字号、同内边距把上次停下的那一段先摆出来。
+        // 用户进页立刻读到字，既没有遮罩空窗，也没有「先顶部、再滚过去」的过程；
+        // 定位落地后正文出现在同一段文字的行首，切换只在同一位置发生。
+        if (!bodySettled && previewText != null) {
+            Text(
+                text = previewText,
+                style = bodyStyle,
                 modifier = Modifier
                     .matchParentSize()
+                    // 预览只铺一屏多一点的量，超出的部分裁掉，别溢出到内边距外盖住底栏
+                    .clipToBounds()
                     .padding(innerPadding)
+                    .padding(
+                        start = bodyHorizontalPadding,
+                        end = bodyHorizontalPadding,
+                        top = 4.dp,
+                        bottom = 16.dp + bodyBottomPadding,
+                    )
                     // 吃掉这一小段时间里的点击与长按：否则会点进正文、拉起键盘，
-                    // 视口高度一变目标位置就不作数了
+                    // 视口高度一变，预览和真正的位置就对不上了
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
-                    )
-                    .background(MaterialTheme.colorScheme.background),
-                contentAlignment = Alignment.Center,
-            ) {
-                // 静态细条只表示页面在准备，不做动画，也不牵动正文布局
-                Box(
-                    modifier = Modifier
-                        .width(48.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                )
-            }
+                    ),
+            )
         }
         if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
             // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
@@ -1348,9 +1421,9 @@ private fun ColumnScope.EditorBodyArea(
                 .padding(innerPadding)
                 .padding(end = 8.dp, top = 4.dp),
         )
-        // 遮罩期间不画滚动条：它的滑块位置直接跟着 scrollState 走，
+        // 定位落地前不画滚动条：它的滑块位置直接跟着 scrollState 走，
         // 定位过程中会看到滑块先跳到半路再滑到目标，正是要消掉的晃动
-        if (bodyReady) {
+        if (bodySettled) {
             EditorScrollBar(
                 scrollState = scrollState,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
@@ -1368,14 +1441,17 @@ private fun ColumnScope.EditorBodyArea(
 private const val HUD_REFRESH_MS = 500L
 
 /**
- * 进页恢复滚动位置时等正文排版够到目标位置的上限。
- * 只给一两帧的余量：整章在 contentLoaded 时已经装完，正常情况下第一帧 maxValue 就是全文高度；
+ * 进页等第一次完整排版结果的上限。
+ * 只给几帧余量：整章在 contentLoaded 时已经装完，正常情况下排版结果下一两帧就到；
  * 等太久用户感知到的就是进页卡住，宁可位置略偏也不能拖。
  */
-private const val POSITION_RESTORE_TIMEOUT_MS = 120L
+private const val POSITION_WAIT_MS = 96L
 
-/** 进页遮罩的兜底放开时间：正文加载异常时也必须揭遮罩，不能把用户锁在空屏上。 */
-private const val BODY_MASK_TIMEOUT_MS = 1500L
+/** 进页预览从上次光标往回退多少字再对齐行首，用来保证预览首行是完整的一段。 */
+private const val PREVIEW_BACKTRACK_CHARS = 240
+
+/** 进页预览最多渲染多少字，够铺满几屏，排版成本与普通页面相当。 */
+private const val PREVIEW_CHARS = 1200
 
 /**
  * 输入链路诊断角标。

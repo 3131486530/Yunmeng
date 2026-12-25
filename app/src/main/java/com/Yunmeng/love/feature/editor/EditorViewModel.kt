@@ -158,9 +158,18 @@ class EditorViewModel(
             return
         }
         var applied = 0
-        var batchSize = STREAM_FIRST_BATCH_CHARS
+        var batchIndex = 0
         var firstBatch = true
         while (applied < content.length) {
+            // 每追加一批都会让整篇重新排版一次，批数越多总排版量越大：k 批大约要排 k/2 遍全文。
+            // 5.5.35 是「首批 220 + 每批 3000」的匀速小步，万字要排四到五遍全文，进页定位被拖到一秒上下。
+            // 这里只切三刀：首批先出字、第二批铺满首屏以下、剩下的直接补齐，
+            // 整篇只排约一遍半，既不把万字压在单帧里，也不再一排就是好几遍。
+            val batchSize = when (batchIndex) {
+                0 -> STREAM_FIRST_BATCH_CHARS
+                1 -> STREAM_BATCH_CHARS
+                else -> content.length
+            }
             val end = minOf(content.length, applied + batchSize)
             val from = applied
             val chunk = content.substring(from, end)
@@ -174,10 +183,10 @@ class EditorViewModel(
                 if (resetSelection) selection = TextRange(0)
             }
             applied = end
+            batchIndex++
             if (applied < content.length) {
                 // 让出主线程一帧，排版与绘制才有机会把这一批画出来
                 delay(STREAM_BATCH_INTERVAL_MS)
-                batchSize = STREAM_BATCH_CHARS
             }
         }
     }
@@ -647,20 +656,19 @@ class EditorViewModel(
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L
         /**
-         * 首屏先装这么多字。
+         * 首批先装这么多字。
          *
          * 这一批要付字体首次加载、行布局类加载、句首放大可变字号行内分段的全部一次性成本，
-         * 实测 400 字时最长帧仍有 262ms。收到 160 字：一进页面先出三四行字，
-         * 一次性成本摊在更小的文本上，剩下的字数由后续批次补齐。
+         * 实测 400 字时最长帧仍有 262ms，所以不给它加码：首批只出大半屏字，先把一次性成本吃掉。
          */
-        const val STREAM_FIRST_BATCH_CHARS = 220
-        /** 首屏之后每批追加的字数。 */
+        const val STREAM_FIRST_BATCH_CHARS = 400
+        /** 第二批（以及之后唯一一批）追加的字数。 */
         const val STREAM_BATCH_CHARS = 3000
         /**
          * 批与批之间让出的时间。
          *
-         * 一帧（16ms）不够：这批文字的排版本身就要十几到几十毫秒，16ms 内画不完，
-         * 下一批会挤进同一帧，等于没摊平。给两帧，保证每批都真的落地上屏。
+         * 一批文字的排版本身就要十几到几十毫秒，同帧塞进去等于没摊平，
+         * 这里固定让出一帧，保证每批都真的落地上屏。
          */
         const val STREAM_BATCH_INTERVAL_MS = 16L
     }

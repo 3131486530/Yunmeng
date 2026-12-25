@@ -598,23 +598,16 @@ fun EditorStyleSheet(
                 onCheckedChange = { scope.launch { preferences.setSentenceLead(it) } },
             )
             if (style.sentenceLeadEnabled) {
-                StyleSwitchRow(
-                    label = stringResource(R.string.editor_style_row_sentence_lead_weight),
-                    checked = style.sentenceLeadWeightOnly,
-                    onCheckedChange = { scope.launch { preferences.setSentenceLeadWeightOnly(it) } },
+                StyleStepperRow(
+                    label = stringResource(R.string.editor_style_row_sentence_lead_scale),
+                    value = if (style.sentenceLeadScale <= 0f) {
+                        stringResource(R.string.editor_style_close)
+                    } else {
+                        "${(style.sentenceLeadScale * 100).toInt()}%"
+                    },
+                    onDecrease = { scope.launch { preferences.stepSentenceLeadScale(-0.05f) } },
+                    onIncrease = { scope.launch { preferences.stepSentenceLeadScale(0.05f) } },
                 )
-                if (!style.sentenceLeadWeightOnly) {
-                    StyleStepperRow(
-                        label = stringResource(R.string.editor_style_row_sentence_lead_scale),
-                        value = if (style.sentenceLeadScale <= 0f) {
-                            stringResource(R.string.editor_style_close)
-                        } else {
-                            "${(style.sentenceLeadScale * 100).toInt()}%"
-                        },
-                        onDecrease = { scope.launch { preferences.stepSentenceLeadScale(-0.05f) } },
-                        onIncrease = { scope.launch { preferences.stepSentenceLeadScale(0.05f) } },
-                    )
-                }
             }
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_paragraph))

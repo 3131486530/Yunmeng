@@ -107,7 +107,6 @@ data class EditorStyle(
     val chapterHeaderCustomColorArgb: Int = DEFAULT_CUSTOM_CHAPTER_HEADER_COLOR,
     val sentenceLeadEnabled: Boolean = DEFAULT_SENTENCE_LEAD_ENABLED,
     val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
-    val sentenceLeadWeightOnly: Boolean = DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY,
     val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
     val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
     val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
@@ -204,14 +203,6 @@ data class EditorStyle(
         const val MAX_SENTENCE_LEAD_SCALE = 1.3f
         const val SENTENCE_LEAD_STEP = 0.04f
 
-        /**
-         * 句首强调缺省用放大，不用「只加字重」。
-         *
-         * 5.5.33/5.5.34 真机反馈：中文字体下 Bold 与 Regular 差别过小，句首强调等于消失；
-         * 缺省回到放大形态，字重形态保留为开关，供自行对照。
-         */
-        const val DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY = false
-
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
         const val DEFAULT_LINE_RULE_PERCENT = 20
@@ -283,13 +274,6 @@ private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_head
 private val KEY_CHAPTER_HEADER_COLOR_CUSTOM = intPreferencesKey("editor_chapter_header_color_custom_argb")
 private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
-/**
- * 字重形态开关。
- *
- * 键名带 _v2：5.5.33/5.5.34 把默认切到字重后，用户只要动过一次开关就会把 true 落盘，
- * 换键名后这些旧值不再生效，统一回到放大的缺省值，避免升级后句首强调仍然看不见。
- */
-private val KEY_SENTENCE_LEAD_WEIGHT_ONLY = booleanPreferencesKey("editor_sentence_lead_weight_only_v2")
 private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
 private val KEY_LINE_RULE_PERCENT = intPreferencesKey("editor_line_rule_percent")
 private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
@@ -354,8 +338,6 @@ class EditorPreferences(private val context: Context) {
             sentenceLeadEnabled = prefs[KEY_SENTENCE_LEAD] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED,
             sentenceLeadScale = (prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE)
                 .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
-            sentenceLeadWeightOnly = prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY]
-                ?: EditorStyle.DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY,
             lineRuleColor = parseLineRuleColor(prefs[KEY_LINE_RULE_COLOR]),
             lineRuleEnabled = prefs[KEY_LINE_RULE] ?: EditorStyle.DEFAULT_LINE_RULE_ENABLED,
             lineRulePercent = (prefs[KEY_LINE_RULE_PERCENT] ?: EditorStyle.DEFAULT_LINE_RULE_PERCENT)
@@ -550,11 +532,6 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs -> prefs[KEY_SENTENCE_LEAD] = enabled }
     }
 
-    /** 句首强调是否用字重代替放大。 */
-    suspend fun setSentenceLeadWeightOnly(enabled: Boolean) {
-        context.editorDataStore.edit { prefs -> prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY] = enabled }
-    }
-
     suspend fun stepSentenceLeadScale(delta: Float) {
         context.editorDataStore.edit { prefs ->
             val current = prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
@@ -667,7 +644,6 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_LINE_RULE_STYLE] = EditorStyle.DEFAULT_LINE_RULE_STYLE.name
             prefs[KEY_SENTENCE_LEAD] = EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED
             prefs[KEY_SENTENCE_LEAD_SCALE] = EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE
-            prefs[KEY_SENTENCE_LEAD_WEIGHT_ONLY] = EditorStyle.DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY
             prefs[KEY_LINE_RULE] = EditorStyle.DEFAULT_LINE_RULE_ENABLED
             prefs[KEY_LINE_RULE_PERCENT] = EditorStyle.DEFAULT_LINE_RULE_PERCENT
             prefs[KEY_LINE_RULE_COLOR] = EditorStyle.DEFAULT_LINE_RULE_COLOR.name
