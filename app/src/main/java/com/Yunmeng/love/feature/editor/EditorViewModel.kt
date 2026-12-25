@@ -646,11 +646,22 @@ class EditorViewModel(
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L
-        /** 首屏先装这么多字，保证一进页面就有正文可看。 */
-        const val STREAM_FIRST_BATCH_CHARS = 400
+        /**
+         * 首屏先装这么多字。
+         *
+         * 这一批要付字体首次加载、行布局类加载、句首放大可变字号行内分段的全部一次性成本，
+         * 实测 400 字时最长帧仍有 262ms。收到 160 字：一进页面先出三四行字，
+         * 一次性成本摊在更小的文本上，剩下的字数由后续批次补齐。
+         */
+        const val STREAM_FIRST_BATCH_CHARS = 160
         /** 首屏之后每批追加的字数。 */
         const val STREAM_BATCH_CHARS = 1500
-        /** 批与批之间让出的时间，约一帧，让这批文字的排版与绘制先落地。 */
-        const val STREAM_BATCH_INTERVAL_MS = 16L
+        /**
+         * 批与批之间让出的时间。
+         *
+         * 一帧（16ms）不够：这批文字的排版本身就要十几到几十毫秒，16ms 内画不完，
+         * 下一批会挤进同一帧，等于没摊平。给两帧，保证每批都真的落地上屏。
+         */
+        const val STREAM_BATCH_INTERVAL_MS = 32L
     }
 }
