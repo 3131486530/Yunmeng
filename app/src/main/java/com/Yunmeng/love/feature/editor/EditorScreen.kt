@@ -327,10 +327,9 @@ fun EditorScreen(
         .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
     val quickActions by editorPreferences.quickActions
         .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
-    // 段落缩进全部交给显示层：排版面板的首行缩进与输入设置里的智能缩进取较大值，
-    // 正文不写任何空白，所以缩进物理删不掉，也不进字数统计与保存内容。
-    val autoIndentChars = if (inputSettings.smartIndentEnabled) inputSettings.indentUnit.length else 0
-    val effectiveIndentChars = maxOf(editorStyle.firstLineIndentChars, autoIndentChars)
+    // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
+    // 所以缩进物理删不掉，也不进字数统计与保存内容。
+    val effectiveIndentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
     val transformation = remember(
         editorStyle,
         effectiveIndentChars,
@@ -345,12 +344,8 @@ fun EditorScreen(
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = effectiveIndentChars,
-            paragraphGapEnabled = editorStyle.paragraphGapEnabled,
-            paragraphGap = if (editorStyle.paragraphGapEnabled) {
-                editorStyle.paragraphGapSp.sp
-            } else {
-                TextUnit.Unspecified
-            },
+            paragraphGapEnabled = false,
+            paragraphGap = TextUnit.Unspecified,
             matches = findMatches.matches,
             activeMatch = activeMatch,
             matchColor = matchColor,
@@ -607,7 +602,7 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setFocusMode(enabled) }
                                     },
                                     text = { Text(stringResource(R.string.editor_focus_mode)) },
-                                    shape = ExpressiveMenuItemShape(0, 4),
+                                    shape = ExpressiveMenuItemShape(0, 3),
                                 )
                                 ExpressiveMenuSwitchItem(
                                     checked = inputSettings.symbolBarVisible,
@@ -615,15 +610,7 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setSymbolBarVisible(visible) }
                                     },
                                     text = { Text(stringResource(R.string.editor_symbol_bar)) },
-                                    shape = ExpressiveMenuItemShape(1, 4),
-                                )
-                                ExpressiveMenuSwitchItem(
-                                    checked = inputSettings.smartIndentEnabled,
-                                    onCheckedChange = { enabled ->
-                                        scope.launch { editorPreferences.setSmartIndent(enabled) }
-                                    },
-                                    text = { Text(stringResource(R.string.editor_smart_indent)) },
-                                    shape = ExpressiveMenuItemShape(2, 4),
+                                    shape = ExpressiveMenuItemShape(1, 3),
                                 )
                                 ExpressiveMenuSwitchItem(
                                     checked = inputSettings.bracketEnterExitEnabled,
@@ -631,7 +618,7 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setBracketEnterExit(enabled) }
                                     },
                                     text = { Text(stringResource(R.string.editor_bracket_exit)) },
-                                    shape = ExpressiveMenuItemShape(3, 4),
+                                    shape = ExpressiveMenuItemShape(2, 3),
                                 )
                             }
                             ExpressiveMenuGroupGap()
@@ -794,7 +781,7 @@ fun EditorScreen(
                         layoutState = lineLayoutState,
                         caretOffset = viewModel.textState.selection.end,
                         source = viewModel.textState.text,
-                        paragraphGapEnabled = editorStyle.paragraphGapEnabled,
+                        paragraphGapEnabled = false,
                         indentChars = effectiveIndentChars,
                         scrollState = scrollState,
                         color = MaterialTheme.colorScheme.primary,

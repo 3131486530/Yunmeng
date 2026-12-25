@@ -124,15 +124,16 @@ data class EditorStyle(
     val letterSpacingPercent: Int get() = Math.round(letterSpacingEm * 100f)
 
     companion object {
-        const val DEFAULT_FONT_SIZE = 18
+        const val DEFAULT_FONT_SIZE = 20
         const val MIN_FONT_SIZE = 12
         const val MAX_FONT_SIZE = 28
-        const val DEFAULT_LINE_HEIGHT = 1.8f
+        const val DEFAULT_LINE_HEIGHT = 1.7f
         const val MIN_LINE_HEIGHT = 0f
         const val MAX_LINE_HEIGHT = 2.4f
         const val LINE_HEIGHT_STEP = 0.05f
 
-        const val DEFAULT_LETTER_SPACING = 0f
+        /** 字间距缺省 10%，行间更松一点，长段落不显拥挤。 */
+        const val DEFAULT_LETTER_SPACING = 0.1f
         const val MIN_LETTER_SPACING = 0f
         const val MAX_LETTER_SPACING = 0.2f
         const val LETTER_SPACING_STEP = 0.02f
@@ -143,10 +144,17 @@ data class EditorStyle(
         const val MIN_INDENT_CHARS = 0
         const val MAX_INDENT_CHARS = 4
 
+        /**
+         * 段首缩进由显示层固定插入两个全角空格实现，不写入正文、退格删不掉，
+         * 因此不再暴露给用户调整；面板里既无「首行缩进」也无「智能缩进」入口。
+         */
+        const val PARAGRAPH_INDENT_CHARS = 2
+
         const val DEFAULT_FOCUS_MODE_ENABLED = false
 
+        /** 段间距已从排版面板移除，段落之间恒为 0，避免顶出大块空白。 */
         const val DEFAULT_PARAGRAPH_GAP_ENABLED = false
-        const val DEFAULT_PARAGRAPH_GAP_SP = 12
+        const val DEFAULT_PARAGRAPH_GAP_SP = 0
         const val MIN_PARAGRAPH_GAP_SP = 0
         const val MAX_PARAGRAPH_GAP_SP = 40
         const val PARAGRAPH_GAP_STEP = 2
@@ -176,17 +184,17 @@ data class EditorStyle(
 
         /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
         const val DEFAULT_SENTENCE_LEAD_ENABLED = false
-        const val DEFAULT_SENTENCE_LEAD_SCALE = 1.12f
+        const val DEFAULT_SENTENCE_LEAD_SCALE = 1.3f
         const val MIN_SENTENCE_LEAD_SCALE = 0f
         const val MAX_SENTENCE_LEAD_SCALE = 1.3f
         const val SENTENCE_LEAD_STEP = 0.04f
 
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
-        const val DEFAULT_LINE_RULE_PERCENT = 24
+        const val DEFAULT_LINE_RULE_PERCENT = 20
         const val MIN_LINE_RULE_PERCENT = 0
-        const val MAX_LINE_RULE_PERCENT = 64
-        const val LINE_RULE_STEP = 8
+        const val MAX_LINE_RULE_PERCENT = 60
+        const val LINE_RULE_STEP = 10
 
         /** 线条配色缺省跟随正文，保持与文字同一视觉层级。 */
         val DEFAULT_LINE_RULE_COLOR = EditorLineRuleColor.Body
@@ -197,10 +205,10 @@ data class EditorStyle(
         /** 正文字体缺省用系统字体，导入字体以 file: 前缀记录。 */
         const val DEFAULT_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID
         const val DEFAULT_CHAPTER_HEADER_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID
-        const val DEFAULT_CHAPTER_HEADER_FONT_SIZE = 20
+        const val DEFAULT_CHAPTER_HEADER_FONT_SIZE = 23
         const val MIN_CHAPTER_HEADER_FONT_SIZE = 14
         const val MAX_CHAPTER_HEADER_FONT_SIZE = 32
-        val DEFAULT_LINE_RULE_STYLE = EditorLineRuleStyle.Solid
+        val DEFAULT_LINE_RULE_STYLE = EditorLineRuleStyle.Dashed
     }
 }
 

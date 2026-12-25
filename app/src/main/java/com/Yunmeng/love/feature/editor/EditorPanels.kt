@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
@@ -465,6 +466,8 @@ fun EditorStyleSheet(
     onDismiss: () -> Unit,
 ) {
     var customMarks by rememberSaveable { mutableStateOf("") }
+    // 排版随其它底部面板统一形态：贴在底部，最大高度取屏幕 68%，小屏内滚不溢出。
+    val styleSheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.68f).dp
     ExpressiveMenuSheet(
         expanded = true,
         onDismissRequest = onDismiss,
@@ -473,7 +476,7 @@ fun EditorStyleSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 480.dp)
+                .heightIn(max = styleSheetMaxHeight)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 8.dp),
         ) {
@@ -531,25 +534,6 @@ fun EditorStyleSheet(
                 onDecrease = { scope.launch { preferences.stepTextColor() } },
                 onIncrease = { scope.launch { preferences.stepTextColor() } },
             )
-            StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_indent),
-                value = "${style.firstLineIndentChars}",
-                onDecrease = { scope.launch { preferences.stepIndentChars(-1) } },
-                onIncrease = { scope.launch { preferences.stepIndentChars(1) } },
-            )
-            StyleSwitchRow(
-                label = stringResource(R.string.editor_style_row_paragraph_gap),
-                checked = style.paragraphGapEnabled,
-                onCheckedChange = { scope.launch { preferences.setParagraphGapEnabled(it) } },
-            )
-            if (style.paragraphGapEnabled) {
-                StyleStepperRow(
-                    label = stringResource(R.string.editor_style_row_paragraph_gap_size),
-                    value = "${style.paragraphGapSp}",
-                    onDecrease = { scope.launch { preferences.stepParagraphGap(-1) } },
-                    onIncrease = { scope.launch { preferences.stepParagraphGap(1) } },
-                )
-            }
             StyleSwitchRow(
                 label = stringResource(R.string.editor_style_row_sentence_lead),
                 checked = style.sentenceLeadEnabled,

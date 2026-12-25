@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 /** 段落整理设置：断行标点与段落排版规则。 */
 data class ParagraphFormatSettings(
     val breakMarks: List<Char> = ParagraphFormatter.DEFAULT_BREAK_MARKS,
-    val indent: Boolean = true,
+    val indent: Boolean = false,
     val blankLine: Boolean = false,
 ) {
     companion object {
@@ -38,7 +38,7 @@ class ParagraphFormatPreferences(private val context: Context) {
         }
         ParagraphFormatSettings(
             breakMarks = marks,
-            indent = prefs[KEY_INDENT] ?: true,
+            indent = prefs[KEY_INDENT] ?: false,
             blankLine = prefs[KEY_BLANK_LINE] ?: false,
         )
     }
