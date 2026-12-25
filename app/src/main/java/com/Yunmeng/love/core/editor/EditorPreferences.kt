@@ -199,8 +199,8 @@ data class EditorStyle(
         /** 线条配色缺省跟随正文，保持与文字同一视觉层级。 */
         val DEFAULT_LINE_RULE_COLOR = EditorLineRuleColor.Body
 
-        /** 对话高亮缺省跟随主题主色，用户可在样式面板逐档换色。 */
-        val DEFAULT_DIALOGUE_HIGHLIGHT_COLOR = EditorDialogueColor.Theme
+        /** 对话高亮缺省用绿色，用户可在样式面板逐档换色或改回跟随主题。 */
+        val DEFAULT_DIALOGUE_HIGHLIGHT_COLOR = EditorDialogueColor.Green
 
         /** 正文字体缺省用系统字体，导入字体以 file: 前缀记录。 */
         const val DEFAULT_FONT_ID = EditorFontCatalog.SYSTEM_FONT_ID

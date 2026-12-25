@@ -65,14 +65,14 @@ enum class ThemePalette(val storageKey: String) {
     ;
 
     companion object {
-        fun fromKey(key: String?): ThemePalette = entries.firstOrNull { it.storageKey == key } ?: Cloud
+        fun fromKey(key: String?): ThemePalette = entries.firstOrNull { it.storageKey == key } ?: Fern
     }
 }
 
 /** 外观设置：深浅模式 + 内置主题配色。 */
 data class AppearanceSettings(
     val mode: ThemeMode = ThemeMode.System,
-    val palette: ThemePalette = ThemePalette.Cloud,
+    val palette: ThemePalette = ThemePalette.Fern,
 ) {
     companion object {
         val Default = AppearanceSettings()

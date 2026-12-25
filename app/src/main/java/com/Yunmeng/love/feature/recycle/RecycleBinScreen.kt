@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -127,11 +130,20 @@ fun RecycleBinScreen(
                 onBack = onBack,
                 actions = {
                         if (!batchMode && (books.isNotEmpty() || chapters.isNotEmpty())) {
-                            TextButton(onClick = { batchMode = true }) {
-                                Text(stringResource(R.string.recycle_batch))
+                            // 顶栏标题行只有 34dp 高，文字按钮的内容会被上下裁掉一半，统一改成与全站顶栏一致的图标按钮。
+                            IconButton(onClick = { batchMode = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Checklist,
+                                    contentDescription = stringResource(R.string.recycle_batch),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
-                            TextButton(onClick = { confirmEmpty = true }) {
-                                Text(stringResource(R.string.recycle_empty_action))
+                            IconButton(onClick = { confirmEmpty = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteSweep,
+                                    contentDescription = stringResource(R.string.recycle_empty_action),
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
                 },

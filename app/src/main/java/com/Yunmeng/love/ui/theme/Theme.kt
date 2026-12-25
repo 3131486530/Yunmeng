@@ -123,7 +123,7 @@ private fun darkSchemeOf(seed: PaletteSeed): ColorScheme {
 @Composable
 fun YunmengTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    palette: ThemePalette = ThemePalette.Cloud,
+    palette: ThemePalette = ThemePalette.Fern,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = remember(palette, darkTheme) {
