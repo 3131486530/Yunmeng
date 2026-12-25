@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
  * - 查找高亮：按源坐标换算到显示坐标后加背景色，当前命中使用更醒目的颜色。
  */
 /**
- * 可增长的 Int 数组，用来替代 ArrayList<Int> 与 ArrayList<IntRange>。
+ * 可增长的 Int 数组，用来替代 ArrayList&lt;Int&gt; 与 ArrayList&lt;IntRange&gt;。
  *
  * 显示层变换在每次输入都会重跑一遍，原来用列表收集段落位置、句首与对话区间，
  * 长篇密集标点的正文每按键要装箱上千个对象，是长文输入发涩的次要来源。
@@ -51,7 +51,7 @@ class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
     private val paragraphGapEnabled: Boolean = false,
     private val paragraphGap: TextUnit = TextUnit.Unspecified,
-    private val matches: List = emptyList(),
+    private val matches: List<FindMatch> = emptyList(),
     private val activeMatch: FindMatch? = null,
     private val matchColor: Color = Color.Unspecified,
     private val activeMatchColor: Color = Color.Unspecified,
@@ -69,11 +69,6 @@ class EditorDisplayTransformation(
     private val gapAndIndentText: String = GAP_MARKER + indentText
 
     override fun TextFieldBuffer.transformOutput() {
-        transformOutputBody()
-    }
-
-    /** 真正的输出变换实现。 */
-    private fun TextFieldBuffer.transformOutputBody() {
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
         // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。
@@ -259,9 +254,7 @@ class EditorDisplayTransformation(
             }
         }
 
-        if (matches.isEmpty()) {
-            return
-        }
+        if (matches.isEmpty()) return
 
         var drawn = 0
         for (match in matches) {
@@ -279,11 +272,10 @@ class EditorDisplayTransformation(
         }
     }
 
-
     /**
      * 找出成对引号包住的对话区间，返回平坦数组，每两个元素为一组的源下标（两端含引号）。
      *
-     * 原来返回 List，长篇对话密集的章节每按键最多装箱五百个区间对象；
+     * 原来返回 List<IntRange>，长篇对话密集的章节每按键最多装箱五百个区间对象；
      * 显示变换每次输入都会重跑，这里改成平坦 IntArray，读取时按下标取，不再产生对象。
      *
      * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
@@ -330,7 +322,7 @@ class EditorDisplayTransformation(
     /**
      * 找出每个句子的第一个字，返回这些字的源下标。
      *
-     * 原来返回 List，长篇密集标点时每按键最多装箱三千个区间对象；
+     * 原来返回 List<IntRange>，长篇密集标点时每按键最多装箱三千个区间对象；
      * 句首必然是单字，直接用下标数组表示，省掉全部装箱。
      *
      * 句子边界为分句标点（，。；：！？…）与换行；章节开头、换行后、标点后都算新句子。
@@ -501,16 +493,16 @@ class EditorDisplayTransformation(
         const val MAX_SENTENCE_LEADS = 3_000
 
         /** 分句标点：中文逗号句号到省略号，英文只留 ,;:!? 以免把小数点当成句末。 */
-        val SENTENCE_TERMINATORS: Set =
+        val SENTENCE_TERMINATORS: Set<Char> =
             setOf('，', '。', '；', '：', '！', '？', '…', ',', ';', ':', '!', '?')
 
         /** 引号与括号：本身不放大，取它们后面第一个正文字作为句首。 */
-        val QUOTE_BRACKETS: Set = setOf(
+        val QUOTE_BRACKETS: Set<Char> = setOf(
             '「', '」', '『', '』', '“', '”', '‘', '’', '"', '【', '】', '《', '》', '（', '）',
         )
 
         /** 左引号到右引号的映射，英文直引号左右同形。 */
-        val LEFT_TO_RIGHT: Map = mapOf(
+        val LEFT_TO_RIGHT: Map<Char, Char> = mapOf(
             '「' to '」',
             '『' to '』',
             '“' to '”',
@@ -522,7 +514,7 @@ class EditorDisplayTransformation(
         )
 
         /** 右引号到左引号的反查表，用于闭合时找回起点。 */
-        val RIGHT_TO_LEFT: Map = LEFT_TO_RIGHT.entries
+        val RIGHT_TO_LEFT: Map<Char, Char> = LEFT_TO_RIGHT.entries
             .filter { it.key != it.value }
             .associate { it.value to it.key }
 
@@ -537,7 +529,14 @@ class EditorDisplayTransformation(
 
         val DIALOGUE_CLOSE_CHARS: CharArray = LEFT_TO_RIGHT.values.toCharArray()
 
-        val DIALOGUE_SLOT: Map = buildMap {
-            LEFT_TO_RI
+        val DIALOGUE_SLOT: Map<Char, Int> = buildMap {
+            LEFT_TO_RIGHT.entries.forEachIndexed { slot, entry ->
+                put(entry.key, slot)
+                put(entry.value, slot)
+            }
+        }
 
-...（内容已截断，共 20246 字符）
+        /** 空的位置数组常量，避免「没有任何插入点」时反复新建空数组。 */
+        val EMPTY_INTS: IntArray = IntArray(0)
+    }
+}
