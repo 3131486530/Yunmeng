@@ -84,6 +84,7 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPaginator
+import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
@@ -246,11 +247,18 @@ fun ReadingScreen(
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
 
     val palette = readerPalette()
-    val bodyStyle = remember(style.fontSizeSp, style.lineHeightMultiplier, style.serifEnabled) {
+    val bodyStyle = remember(
+        style.fontSizeSp,
+        style.lineHeightMultiplier,
+        style.serifEnabled,
+        style.fontId,
+    ) {
         TextStyle(
             fontSize = style.fontSizeSp.sp,
             lineHeight = (style.fontSizeSp * style.lineHeightMultiplier).sp,
-            fontFamily = if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
+            // 设置里指定了全局字体时优先用它，未指定（系统字体）再沿用衬线开关。
+            fontFamily = EditorFontCatalog.familyOf(application, style.fontId)
+                ?: if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
         )
     }
     val measurer = rememberTextMeasurer()

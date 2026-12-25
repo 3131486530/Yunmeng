@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
+import com.Yunmeng.love.core.editor.EditorFontCatalog
+
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -69,10 +71,12 @@ enum class ThemePalette(val storageKey: String) {
     }
 }
 
-/** 外观设置：深浅模式 + 内置主题配色。 */
+/** 外观设置：深浅模式 + 内置主题配色 + 全局字体。 */
 data class AppearanceSettings(
     val mode: ThemeMode = ThemeMode.System,
     val palette: ThemePalette = ThemePalette.Fern,
+    /** 全局字体：内置字体族 id 或 file:导入文件名，写作与阅读共用。 */
+    val fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
 ) {
     companion object {
         val Default = AppearanceSettings()
@@ -86,12 +90,14 @@ class ThemePreferences(private val context: Context) {
     private object Keys {
         val mode = stringPreferencesKey("theme_mode")
         val palette = stringPreferencesKey("theme_palette")
+        val fontId = stringPreferencesKey("global_font_id")
     }
 
     val settings: Flow<AppearanceSettings> = context.themeDataStore.data.map { prefs ->
         AppearanceSettings(
             mode = ThemeMode.fromKey(prefs[Keys.mode]),
             palette = ThemePalette.fromKey(prefs[Keys.palette]),
+            fontId = prefs[Keys.fontId] ?: EditorFontCatalog.SYSTEM_FONT_ID,
         )
     }
 
@@ -101,5 +107,10 @@ class ThemePreferences(private val context: Context) {
 
     suspend fun setPalette(palette: ThemePalette) {
         context.themeDataStore.edit { prefs -> prefs[Keys.palette] = palette.storageKey }
+    }
+
+    /** 记录全局字体；实际生效由写作台与阅读页各自读取同一份偏好。 */
+    suspend fun setFontId(fontId: String) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.fontId] = fontId }
     }
 }

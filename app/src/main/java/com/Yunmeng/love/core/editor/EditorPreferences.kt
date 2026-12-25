@@ -42,27 +42,29 @@ enum class EditorLineRuleColor {
     }
 }
 
-/** 正文字色，对应旧版格式卡片里的字体颜色档位；Theme 表示跟随日间夜间主题。 */
+/** 正文字色，对应旧版格式卡片里的字体颜色档位；Theme 表示跟随日间夜间主题，Custom 取用户自选色值。 */
 enum class EditorTextColor {
     Theme,
     Ink,
     Sepia,
     Green,
     Navy,
+    Custom,
     ;
 
-    /** 按跟随主题、墨黑、暖褐、墨绿、深蓝的顺序循环切换。 */
+    /** 按跟随主题、墨黑、暖褐、墨绿、深蓝、自定义的顺序循环切换。 */
     fun next(): EditorTextColor = when (this) {
         Theme -> Ink
         Ink -> Sepia
         Sepia -> Green
         Green -> Navy
-        Navy -> Theme
+        Navy -> Custom
+        Custom -> Theme
     }
 }
 
 /**
- * 对话高亮配色：引号内文字可单独着色，Theme 表示跟随主题主色。
+ * 对话高亮配色：引号内文字可单独着色，Theme 表示跟随主题主色，Custom 取用户自选色值。
  */
 enum class EditorDialogueColor {
     Theme,
@@ -73,6 +75,7 @@ enum class EditorDialogueColor {
     Rose,
     Teal,
     Gray,
+    Custom,
     ;
 
     fun next(): EditorDialogueColor = entries[(ordinal + 1) % entries.size]
@@ -96,16 +99,19 @@ data class EditorStyle(
     val horizontalPaddingDp: Int = DEFAULT_HORIZONTAL_PADDING,
     val bottomPaddingDp: Int = DEFAULT_BOTTOM_PADDING,
     val textColor: EditorTextColor = DEFAULT_TEXT_COLOR,
+    val textColorCustomArgb: Int = DEFAULT_CUSTOM_TEXT_COLOR,
     val dialogueHighlightEnabled: Boolean = DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
     val focusModeEnabled: Boolean = DEFAULT_FOCUS_MODE_ENABLED,
     val chapterHeaderVisible: Boolean = DEFAULT_CHAPTER_HEADER_VISIBLE,
     val chapterHeaderColor: EditorTextColor = DEFAULT_CHAPTER_HEADER_COLOR,
+    val chapterHeaderCustomColorArgb: Int = DEFAULT_CUSTOM_CHAPTER_HEADER_COLOR,
     val sentenceLeadEnabled: Boolean = DEFAULT_SENTENCE_LEAD_ENABLED,
     val sentenceLeadScale: Float = DEFAULT_SENTENCE_LEAD_SCALE,
     val lineRuleEnabled: Boolean = DEFAULT_LINE_RULE_ENABLED,
     val lineRulePercent: Int = DEFAULT_LINE_RULE_PERCENT,
     val lineRuleColor: EditorLineRuleColor = DEFAULT_LINE_RULE_COLOR,
     val dialogueHighlightColor: EditorDialogueColor = DEFAULT_DIALOGUE_HIGHLIGHT_COLOR,
+    val dialogueCustomColorArgb: Int = DEFAULT_CUSTOM_DIALOGUE_COLOR,
     val fontId: String = DEFAULT_FONT_ID,
     val chapterHeaderFontId: String = DEFAULT_CHAPTER_HEADER_FONT_ID,
     val chapterHeaderFontSizeSp: Int = DEFAULT_CHAPTER_HEADER_FONT_SIZE,
@@ -182,6 +188,14 @@ data class EditorStyle(
         /** 标题配色缺省取主题主色，与正文形成层级差。 */
         val DEFAULT_CHAPTER_HEADER_COLOR = EditorTextColor.Theme
 
+        /**
+         * 自定义色的初始值：正文墨黑、标题墨绿、对话绿，
+         * 与各自最常用的预设档位观感一致，切到自定义时不会突然跳成刺眼的纯色。
+         */
+        val DEFAULT_CUSTOM_TEXT_COLOR = 0xFF1A1A1A.toInt()
+        val DEFAULT_CUSTOM_CHAPTER_HEADER_COLOR = 0xFF1F4D3A.toInt()
+        val DEFAULT_CUSTOM_DIALOGUE_COLOR = 0xFF2E7D4F.toInt()
+
         /** 句首加粗放大缺省关闭，不打扰偏好纯净正文的读者。 */
         const val DEFAULT_SENTENCE_LEAD_ENABLED = true
         const val DEFAULT_SENTENCE_LEAD_SCALE = 1.3f
@@ -224,10 +238,16 @@ private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
 private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_padding_dp")
 private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
+
+/** 正文字色选自定义时记下的色值（ARGB）。 */
+private val KEY_TEXT_COLOR_CUSTOM = intPreferencesKey("editor_text_color_custom_argb")
 private val KEY_DIALOGUE_HIGHLIGHT = booleanPreferencesKey("editor_dialogue_highlight_enabled")
 
 /** 对话高亮配色档位。 */
 private val KEY_DIALOGUE_HIGHLIGHT_COLOR = stringPreferencesKey("editor_dialogue_highlight_color")
+
+/** 对话色选自定义时记下的色值（ARGB）。 */
+private val KEY_DIALOGUE_HIGHLIGHT_COLOR_CUSTOM = intPreferencesKey("editor_dialogue_highlight_color_custom_argb")
 
 /** 正文字体：内置字体族 id 或 file:导入文件名。 */
 private val KEY_FONT_ID = stringPreferencesKey("editor_font_id")
@@ -249,6 +269,9 @@ private val KEY_SYMBOL_BAR = booleanPreferencesKey("editor_symbol_bar_visible")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_visible")
 private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
+
+/** 标题色选自定义时记下的色值（ARGB）。 */
+private val KEY_CHAPTER_HEADER_COLOR_CUSTOM = intPreferencesKey("editor_chapter_header_color_custom_argb")
 private val KEY_SENTENCE_LEAD = booleanPreferencesKey("editor_sentence_lead_enabled")
 private val KEY_SENTENCE_LEAD_SCALE = floatPreferencesKey("editor_sentence_lead_scale")
 private val KEY_LINE_RULE = booleanPreferencesKey("editor_line_rule_enabled")
@@ -297,9 +320,12 @@ class EditorPreferences(private val context: Context) {
             bottomPaddingDp = (prefs[KEY_BOTTOM_PADDING] ?: EditorStyle.DEFAULT_BOTTOM_PADDING)
                 .coerceIn(EditorStyle.MIN_BOTTOM_PADDING, EditorStyle.MAX_BOTTOM_PADDING),
             textColor = parseTextColor(prefs[KEY_TEXT_COLOR]),
+            textColorCustomArgb = prefs[KEY_TEXT_COLOR_CUSTOM] ?: EditorStyle.DEFAULT_CUSTOM_TEXT_COLOR,
             dialogueHighlightEnabled = prefs[KEY_DIALOGUE_HIGHLIGHT]
                 ?: EditorStyle.DEFAULT_DIALOGUE_HIGHLIGHT_ENABLED,
             dialogueHighlightColor = parseDialogueColor(prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR]),
+            dialogueCustomColorArgb = prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR_CUSTOM]
+                ?: EditorStyle.DEFAULT_CUSTOM_DIALOGUE_COLOR,
             fontId = prefs[KEY_FONT_ID] ?: EditorStyle.DEFAULT_FONT_ID,
             chapterHeaderFontId = prefs[KEY_CHAPTER_HEADER_FONT_ID] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_ID,
             chapterHeaderFontSizeSp = prefs[KEY_CHAPTER_HEADER_FONT_SIZE] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_FONT_SIZE,
@@ -307,6 +333,8 @@ class EditorPreferences(private val context: Context) {
             focusModeEnabled = prefs[KEY_FOCUS_MODE] ?: EditorStyle.DEFAULT_FOCUS_MODE_ENABLED,
             chapterHeaderVisible = prefs[KEY_CHAPTER_HEADER] ?: EditorStyle.DEFAULT_CHAPTER_HEADER_VISIBLE,
             chapterHeaderColor = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]),
+            chapterHeaderCustomColorArgb = prefs[KEY_CHAPTER_HEADER_COLOR_CUSTOM]
+                ?: EditorStyle.DEFAULT_CUSTOM_CHAPTER_HEADER_COLOR,
             sentenceLeadEnabled = prefs[KEY_SENTENCE_LEAD] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_ENABLED,
             sentenceLeadScale = (prefs[KEY_SENTENCE_LEAD_SCALE] ?: EditorStyle.DEFAULT_SENTENCE_LEAD_SCALE)
                 .coerceIn(EditorStyle.MIN_SENTENCE_LEAD_SCALE, EditorStyle.MAX_SENTENCE_LEAD_SCALE),
@@ -407,6 +435,21 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
+    /** 直接选中某个预设对话色。 */
+    suspend fun setDialogueHighlightColor(color: EditorDialogueColor) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR] = color.name
+        }
+    }
+
+    /** 对话色改用自选色：记下色值并把档位切到自定义。 */
+    suspend fun setDialogueCustomColor(argb: Int) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR_CUSTOM] = argb
+            prefs[KEY_DIALOGUE_HIGHLIGHT_COLOR] = EditorDialogueColor.Custom.name
+        }
+    }
+
     /** 切换正文字体；字体文件被删除时由显示层回落默认字体。 */
     suspend fun setFontId(fontId: String) {
         context.editorDataStore.edit { prefs ->
@@ -445,6 +488,29 @@ class EditorPreferences(private val context: Context) {
     suspend fun stepChapterHeaderColor() {
         context.editorDataStore.edit { prefs ->
             prefs[KEY_CHAPTER_HEADER_COLOR] = parseTextColor(prefs[KEY_CHAPTER_HEADER_COLOR]).next().name
+        }
+    }
+
+    /** 直接选中某个预设标题色。 */
+    suspend fun setChapterHeaderColor(color: EditorTextColor) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_CHAPTER_HEADER_COLOR] = color.name
+        }
+    }
+
+    /** 标题色改用自选色：记下色值并把档位切到自定义。 */
+    suspend fun setChapterHeaderCustomColor(argb: Int) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_CHAPTER_HEADER_COLOR_CUSTOM] = argb
+            prefs[KEY_CHAPTER_HEADER_COLOR] = EditorTextColor.Custom.name
+        }
+    }
+
+    /** 正文字色改用自选色。 */
+    suspend fun setTextCustomColor(argb: Int) {
+        context.editorDataStore.edit { prefs ->
+            prefs[KEY_TEXT_COLOR_CUSTOM] = argb
+            prefs[KEY_TEXT_COLOR] = EditorTextColor.Custom.name
         }
     }
 

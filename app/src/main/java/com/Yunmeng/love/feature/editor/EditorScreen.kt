@@ -303,8 +303,14 @@ fun EditorScreen(
 
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
-    val dialogueColor = editorStyle.dialogueHighlightColor.toColor(MaterialTheme.colorScheme.primary)
-    val bodyColor = editorStyle.textColor.toColor(MaterialTheme.colorScheme.onSurface)
+    val dialogueColor = editorStyle.dialogueHighlightColor.toColor(
+        MaterialTheme.colorScheme.primary,
+        editorStyle.dialogueCustomColorArgb,
+    )
+    val bodyColor = editorStyle.textColor.toColor(
+        MaterialTheme.colorScheme.onSurface,
+        editorStyle.textColorCustomArgb,
+    )
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
@@ -400,7 +406,10 @@ fun EditorScreen(
         fontFamily = chapterHeaderFontFamily,
         fontSize = editorStyle.chapterHeaderFontSizeSp.sp,
         fontWeight = FontWeight.SemiBold,
-        color = editorStyle.chapterHeaderColor.toColor(MaterialTheme.colorScheme.primary),
+        color = editorStyle.chapterHeaderColor.toColor(
+            MaterialTheme.colorScheme.primary,
+            editorStyle.chapterHeaderCustomColorArgb,
+        ),
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = cursorLineHeightStyle,
     )
@@ -1081,13 +1090,17 @@ internal fun EditorTextAlign.labelRes(): Int = when (this) {
     EditorTextAlign.Justify -> R.string.editor_style_align_justify
 }
 
-/** 字色偏好转成实际写进正文样式的颜色，跟随主题时直接使用主题前景色。 */
-internal fun EditorTextColor.toColor(themeColor: Color): Color = when (this) {
+/**
+ * 字色偏好转成实际写进正文样式的颜色：跟随主题时用主题前景色，
+ * 自定义档位取用户自选色值 [customArgb]。
+ */
+internal fun EditorTextColor.toColor(themeColor: Color, customArgb: Int): Color = when (this) {
     EditorTextColor.Theme -> themeColor
     EditorTextColor.Ink -> Color(0xFF1A1A1A)
     EditorTextColor.Sepia -> Color(0xFF5B4636)
     EditorTextColor.Green -> Color(0xFF1F4D3A)
     EditorTextColor.Navy -> Color(0xFF1B2A4A)
+    EditorTextColor.Custom -> Color(customArgb)
 }
 
 /** 字色偏好对应的文案资源。 */
@@ -1097,6 +1110,7 @@ internal fun EditorTextColor.labelRes(): Int = when (this) {
     EditorTextColor.Sepia -> R.string.editor_style_text_color_sepia
     EditorTextColor.Green -> R.string.editor_style_text_color_green
     EditorTextColor.Navy -> R.string.editor_style_text_color_navy
+    EditorTextColor.Custom -> R.string.editor_color_custom
 }
 
 /** 行间线条配色对应的实际颜色。 */
@@ -1174,7 +1188,7 @@ internal fun EditorScrollBar(
  * 样式面板里的字体选择段：内置字体族 + 已导入字体，尾部提供导入入口。
  */
 /** 对话高亮配色，全部取中低饱和度的可读色，夜间模式下也不刺眼。 */
-internal fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this) {
+internal fun EditorDialogueColor.toColor(themeColor: Color, customArgb: Int): Color = when (this) {
     EditorDialogueColor.Theme -> themeColor
     EditorDialogueColor.Blue -> Color(0xFF1D6FB8)
     EditorDialogueColor.Amber -> Color(0xFFB07D1A)
@@ -1183,6 +1197,7 @@ internal fun EditorDialogueColor.toColor(themeColor: Color): Color = when (this)
     EditorDialogueColor.Rose -> Color(0xFFB3456A)
     EditorDialogueColor.Teal -> Color(0xFF1C7E7A)
     EditorDialogueColor.Gray -> Color(0xFF6B6B6B)
+    EditorDialogueColor.Custom -> Color(customArgb)
 }
 
 internal fun EditorDialogueColor.labelRes(): Int = when (this) {
@@ -1194,4 +1209,5 @@ internal fun EditorDialogueColor.labelRes(): Int = when (this) {
     EditorDialogueColor.Rose -> R.string.editor_dialogue_color_rose
     EditorDialogueColor.Teal -> R.string.editor_dialogue_color_teal
     EditorDialogueColor.Gray -> R.string.editor_dialogue_color_gray
+    EditorDialogueColor.Custom -> R.string.editor_color_custom
 }

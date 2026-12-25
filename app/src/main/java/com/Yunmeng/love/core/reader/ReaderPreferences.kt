@@ -5,7 +5,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.Yunmeng.love.core.editor.EditorFontCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -14,6 +16,8 @@ data class ReaderStyle(
     val fontSizeSp: Int = DEFAULT_FONT_SIZE,
     val lineHeightMultiplier: Float = DEFAULT_LINE_HEIGHT,
     val serifEnabled: Boolean = false,
+    /** 正文全局字体：内置字体族 id 或 file:导入文件名，system 表示跟随衬线开关。 */
+    val fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
 ) {
     companion object {
         const val DEFAULT_FONT_SIZE = 18
@@ -31,6 +35,7 @@ private val Context.readerDataStore by preferencesDataStore(name = "reader_prefe
 private val KEY_FONT_SIZE = intPreferencesKey("font_size_sp")
 private val KEY_LINE_HEIGHT = floatPreferencesKey("line_height_multiplier")
 private val KEY_SERIF = booleanPreferencesKey("serif_enabled")
+private val KEY_FONT_ID = stringPreferencesKey("reader_font_id")
 
 class ReaderPreferences(private val context: Context) {
 
@@ -39,6 +44,7 @@ class ReaderPreferences(private val context: Context) {
             fontSizeSp = prefs[KEY_FONT_SIZE] ?: ReaderStyle.DEFAULT_FONT_SIZE,
             lineHeightMultiplier = prefs[KEY_LINE_HEIGHT] ?: ReaderStyle.DEFAULT_LINE_HEIGHT,
             serifEnabled = prefs[KEY_SERIF] ?: false,
+            fontId = prefs[KEY_FONT_ID] ?: EditorFontCatalog.SYSTEM_FONT_ID,
         )
     }
 
@@ -59,5 +65,10 @@ class ReaderPreferences(private val context: Context) {
 
     suspend fun setSerifEnabled(enabled: Boolean) {
         context.readerDataStore.edit { prefs -> prefs[KEY_SERIF] = enabled }
+    }
+
+    /** 记录正文全局字体；文件丢失时由显示层回落默认字体。 */
+    suspend fun setFontId(fontId: String) {
+        context.readerDataStore.edit { prefs -> prefs[KEY_FONT_ID] = fontId }
     }
 }

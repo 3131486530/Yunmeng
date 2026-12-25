@@ -1,5 +1,7 @@
 package com.Yunmeng.love.feature.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,9 +58,11 @@ import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
+import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.theme.ThemePalette
 import com.Yunmeng.love.core.update.UpdateInstaller
+import com.Yunmeng.love.feature.editor.EditorFontSelector
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -65,6 +71,9 @@ import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 
@@ -92,12 +101,37 @@ fun SettingsScreen(
     val appearanceViewModel: AppearanceViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
-                AppearanceViewModel(preferences = application.container.themePreferences)
+                AppearanceViewModel(
+                    preferences = application.container.themePreferences,
+                    editorPreferences = application.container.editorPreferences,
+                    readerPreferences = application.container.readerPreferences,
+                )
             }
         },
     )
     val appearance by appearanceViewModel.settings.collectAsStateWithLifecycle()
     var showThemeSheet by remember { mutableStateOf(false) }
+    var showFontSheet by remember { mutableStateOf(false) }
+    // 导入/删除字体后刷新已导入列表，与写作台字体选择器保持同一份目录。
+    var fontLibraryVersion by remember { mutableStateOf(0) }
+    val importedFonts = remember(context, fontLibraryVersion) {
+        EditorFontCatalog.importedFonts(context)
+    }
+    val fontScope = rememberCoroutineScope()
+    val fontImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        fontScope.launch(Dispatchers.IO) {
+            val imported = EditorFontCatalog.importFont(context, uri)
+            withContext(Dispatchers.Main) {
+                if (imported != null) {
+                    fontLibraryVersion++
+                    appearanceViewModel.setGlobalFont(EditorFontCatalog.idOf(imported))
+                }
+            }
+        }
+    }
     val syncViewModel: SyncSettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -272,6 +306,32 @@ fun SettingsScreen(
                                         text = stringResource(modeLabelRes(appearance.mode)) +
                                             " · " +
                                             stringResource(paletteLabelRes(appearance.palette)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showFontSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_global_font),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = globalFontName(context, appearance.fontId),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -695,6 +755,38 @@ fun SettingsScreen(
                     )
                 }
             }
+            ExpressiveMenuSheet(
+                expanded = showFontSheet,
+                onDismissRequest = { showFontSheet = false },
+                title = stringResource(R.string.settings_global_font),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_global_font_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                )
+                EditorFontSelector(
+                    fontId = appearance.fontId,
+                    importedFonts = importedFonts,
+                    onSelect = { appearanceViewModel.setGlobalFont(it) },
+                    onImportFont = {
+                        fontImportLauncher.launch(
+                            arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                        )
+                    },
+                    onDeleteFont = { file ->
+                        val id = EditorFontCatalog.idOf(file)
+                        if (appearance.fontId == id) {
+                            appearanceViewModel.setGlobalFont(EditorFontCatalog.SYSTEM_FONT_ID)
+                        }
+                        fontScope.launch(Dispatchers.IO) {
+                            EditorFontCatalog.deleteFont(context, id)
+                            withContext(Dispatchers.Main) { fontLibraryVersion++ }
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -741,3 +833,8 @@ private fun paletteLabelRes(palette: ThemePalette): Int = when (palette) {
     ThemePalette.Quartz -> R.string.settings_theme_palette_quartz
     ThemePalette.Sandalwood -> R.string.settings_theme_palette_sandalwood
 }
+
+/** 全局字体的展示名：系统字体走字符串资源，导入字体显示文件名。 */
+private fun globalFontName(context: android.content.Context, fontId: String): String =
+    EditorFontCatalog.fileForId(context, fontId)?.nameWithoutExtension
+        ?: context.getString(R.string.editor_style_font_system)

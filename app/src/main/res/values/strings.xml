@@ -713,4 +713,19 @@
     <string name="editor_quick_format_paragraph">整理段落</string>
     <string name="editor_quick_configure_footer">从左到右就是功能栏的显示顺序，改完立即生效，功能栏仍固定在符号栏右侧。</string>
     <string name="editor_symbol_insert">插入「%1$s」</string>
+
+    <!-- 编辑器取色面板 -->
+    <string name="editor_color_custom">自定义</string>
+    <string name="editor_color_title_chapter">章节标题颜色</string>
+    <string name="editor_color_title_dialogue">对话颜色</string>
+    <string name="editor_color_sec_preset">预设颜色</string>
+    <string name="editor_color_sec_custom">自定义颜色</string>
+    <string name="editor_color_hue">色相</string>
+    <string name="editor_color_saturation">饱和度</string>
+    <string name="editor_color_brightness">明度</string>
+    <string name="editor_color_preview">示例文字 Aa</string>
+    <string name="editor_color_back">返回排版设置</string>
+    <!-- 设置页全局字体 -->
+    <string name="settings_global_font">全局字体</string>
+    <string name="settings_global_font_hint">同时作用于写作台正文与阅读页正文</string>
 </resources>

@@ -8,9 +8,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -38,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,7 +57,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
@@ -116,6 +123,45 @@ fun StyleSwitchRow(
             modifier = Modifier.weight(1f),
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
+
+/**
+ * 颜色行：展示当前色值与色块，点击进入取色面板。
+ * 颜色可自定义后不再适合「−/+」三列步进，改为点开面板选择。
+ */
+@Composable
+fun StyleColorRow(
+    label: String,
+    value: String,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -466,13 +512,19 @@ fun EditorStyleSheet(
     onDismiss: () -> Unit,
 ) {
     var customMarks by rememberSaveable { mutableStateOf("") }
+    // 取色面板与排版列表共用一个底部面板：选中目标时整块内容换成取色界面，
+    // 「返回排版设置」再切回来，避免弹窗套弹窗。
+    var colorTarget by rememberSaveable { mutableStateOf(EDITOR_COLOR_TARGET_NONE) }
+    val res = LocalContext.current.resources
+    val themePrimary = MaterialTheme.colorScheme.primary
     // 排版随其它底部面板统一形态：贴在底部，最大高度取屏幕 68%，小屏内滚不溢出。
     val styleSheetMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.68f).dp
-    ExpressiveMenuSheet(
-        expanded = true,
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.editor_style_title),
-    ) {
+    if (colorTarget == EDITOR_COLOR_TARGET_NONE) {
+        ExpressiveMenuSheet(
+            expanded = true,
+            onDismissRequest = onDismiss,
+            title = stringResource(R.string.editor_style_title),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -633,11 +685,11 @@ fun EditorStyleSheet(
                     onDecrease = { scope.launch { preferences.stepChapterHeaderFontSize(-1) } },
                     onIncrease = { scope.launch { preferences.stepChapterHeaderFontSize(1) } },
                 )
-                StyleStepperRow(
+                StyleColorRow(
                     label = stringResource(R.string.editor_style_row_chapter_title_color),
                     value = stringResource(style.chapterHeaderColor.labelRes()),
-                    onDecrease = { scope.launch { preferences.stepChapterHeaderColor() } },
-                    onIncrease = { scope.launch { preferences.stepChapterHeaderColor() } },
+                    color = style.chapterHeaderColor.toColor(themePrimary, style.chapterHeaderCustomColorArgb),
+                    onClick = { colorTarget = EDITOR_COLOR_TARGET_CHAPTER },
                 )
             }
 
@@ -647,11 +699,11 @@ fun EditorStyleSheet(
                 checked = style.dialogueHighlightEnabled,
                 onCheckedChange = { scope.launch { preferences.setDialogueHighlight(it) } },
             )
-            StyleStepperRow(
+            StyleColorRow(
                 label = stringResource(R.string.editor_style_row_dialogue_color),
                 value = stringResource(style.dialogueHighlightColor.labelRes()),
-                onDecrease = { scope.launch { preferences.stepDialogueHighlightColor() } },
-                onIncrease = { scope.launch { preferences.stepDialogueHighlightColor() } },
+                color = style.dialogueHighlightColor.toColor(themePrimary, style.dialogueCustomColorArgb),
+                onClick = { colorTarget = EDITOR_COLOR_TARGET_DIALOGUE },
             )
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_line_rule))
@@ -704,9 +756,98 @@ fun EditorStyleSheet(
                     Text(stringResource(R.string.editor_style_close))
                 }
             }
+            }
+        }
+    } else {
+        ExpressiveMenuSheet(
+            expanded = true,
+            onDismissRequest = onDismiss,
+            title = if (colorTarget == EDITOR_COLOR_TARGET_CHAPTER) {
+                stringResource(R.string.editor_color_title_chapter)
+            } else {
+                stringResource(R.string.editor_color_title_dialogue)
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = styleSheetMaxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+            ) {
+                // 换目标时重建面板内部状态，取色器从新的当前色重新起步。
+                key(colorTarget) {
+                    if (colorTarget == EDITOR_COLOR_TARGET_CHAPTER) {
+                        EditorColorPanel(
+                            swatches = EditorTextColor.entries
+                                .filter { it != EditorTextColor.Custom }
+                                .map { entry ->
+                                    EditorColorSwatch(
+                                        label = res.getString(entry.labelRes()),
+                                        argb = entry.toColor(themePrimary, style.chapterHeaderCustomColorArgb).toArgb(),
+                                        selected = style.chapterHeaderColor == entry,
+                                    )
+                                },
+                            argb = style.chapterHeaderColor
+                                .toColor(themePrimary, style.chapterHeaderCustomColorArgb)
+                                .toArgb(),
+                            onPickSwatch = { swatch ->
+                                val picked = EditorTextColor.entries.firstOrNull { entry ->
+                                    entry != EditorTextColor.Custom &&
+                                        entry.toColor(themePrimary, style.chapterHeaderCustomColorArgb)
+                                            .toArgb() == swatch.argb
+                                }
+                                if (picked != null) {
+                                    scope.launch { preferences.setChapterHeaderColor(picked) }
+                                }
+                            },
+                            onApplyCustom = { argb ->
+                                scope.launch { preferences.setChapterHeaderCustomColor(argb) }
+                            },
+                            onBack = { colorTarget = EDITOR_COLOR_TARGET_NONE },
+                        )
+                    } else {
+                        EditorColorPanel(
+                            swatches = EditorDialogueColor.entries
+                                .filter { it != EditorDialogueColor.Custom }
+                                .map { entry ->
+                                    EditorColorSwatch(
+                                        label = res.getString(entry.labelRes()),
+                                        argb = entry.toColor(themePrimary, style.dialogueCustomColorArgb).toArgb(),
+                                        selected = style.dialogueHighlightColor == entry,
+                                    )
+                                },
+                            argb = style.dialogueHighlightColor
+                                .toColor(themePrimary, style.dialogueCustomColorArgb)
+                                .toArgb(),
+                            onPickSwatch = { swatch ->
+                                val picked = EditorDialogueColor.entries.firstOrNull { entry ->
+                                    entry != EditorDialogueColor.Custom &&
+                                        entry.toColor(themePrimary, style.dialogueCustomColorArgb)
+                                            .toArgb() == swatch.argb
+                                }
+                                if (picked != null) {
+                                    scope.launch { preferences.setDialogueHighlightColor(picked) }
+                                }
+                            },
+                            onApplyCustom = { argb ->
+                                scope.launch { preferences.setDialogueCustomColor(argb) }
+                            },
+                            onBack = { colorTarget = EDITOR_COLOR_TARGET_NONE },
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
+/** 排版面板的取色目标：空、章节标题、对话。 */
+private const val EDITOR_COLOR_TARGET_NONE = ""
+
+private const val EDITOR_COLOR_TARGET_CHAPTER = "chapter"
+
+private const val EDITOR_COLOR_TARGET_DIALOGUE = "dialogue"
 
 private fun EditorLineRuleStyle.cycle(delta: Int): EditorLineRuleStyle {
     val values = EditorLineRuleStyle.entries

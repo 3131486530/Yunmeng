@@ -11,6 +11,7 @@ import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
+import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.sync.SyncEngine
 import com.Yunmeng.love.core.sync.SyncPreferences
@@ -47,6 +48,9 @@ class AppContainer(context: Context) {
     val graphDao: GraphDao by lazy { database.graphDao() }
 
     val readerPreferences: ReaderPreferences by lazy { ReaderPreferences(appContext) }
+
+    /** 写作台排版偏好：设置页的全局字体也会写进这里，两处正文保持一致。 */
+    val editorPreferences: EditorPreferences by lazy { EditorPreferences(appContext) }
 
     /** 作品封面文件仓库，数据库只存文件名，文件本体由它管理。 */
     val coverStore: CoverStore by lazy { CoverStore(appContext) }
