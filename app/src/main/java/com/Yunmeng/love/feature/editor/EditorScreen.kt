@@ -1148,10 +1148,9 @@ private fun ColumnScope.EditorBodyArea(
         !editorStyle.sentenceLeadEnabled -> null
         editorStyle.sentenceLeadWeightOnly -> SpanStyle(
             fontWeight = FontWeight.Bold,
-            // 字间距跟随正文，避免句首字与后文出现字距突变。
+            // 字间距跟随正文，避免句首字与后文出现字距突变；
+            // 字体度量开关不在这里指定，直接继承正文 textStyle 的 includeFontPadding。
             letterSpacing = editorStyle.letterSpacingEm.em,
-            // 与正文使用同一套字体度量开关，避免字重不同导致行内垂直度量出现差异。
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
         editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE -> SpanStyle(
             fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
@@ -1168,7 +1167,6 @@ private fun ColumnScope.EditorBodyArea(
                 alignment = LineHeightStyle.Alignment.Center,
                 trim = LineHeightStyle.Trim.None,
             ),
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
         else -> null
     }
