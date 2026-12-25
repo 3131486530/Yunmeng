@@ -25,24 +25,54 @@ class EditorInputTransformation(
     private val settings: EditorInputSettings = EditorInputSettings(),
 ) : InputTransformation {
 
+    /**
+     * 记住的段落缩进：用户在哪一段写下的缩进，后面连续回车都沿用，
+     * 不再依赖上一物理行是否还留着前导空白。
+     */
+    private var rememberedIndent: String = settings.indentUnit
+
     override fun TextFieldBuffer.transformInput() {
         val lengthDelta = length - originalText.length
-        // 只有插入一个或两个字符时才需要定位编辑区间，长文本下避免每次按键都全量比对
-        val current = if (lengthDelta in 1..2) asCharSequence() else originalText
-        val delta = if (lengthDelta in 1..2) deltaOf(originalText, current) else null
+        // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
+        val current = if (lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT) asCharSequence() else originalText
+        val delta = if (lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT) deltaOf(originalText, current) else null
         // 输入法自动补全成对符号时，光标收回两符号中间
         if (delta != null && delta.removedLength == 0 && centerCaretInPair(delta)) return
-        // 只处理"插入一个字符"的编辑，粘贴与删除交给框架原生逻辑
-        if (lengthDelta == 1 && delta != null &&
-            delta.removedLength == 0 && delta.inserted == NEWLINE
-        ) {
-            val caret = delta.start + 1
-            if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, delta.start, caret)) return
-            if (settings.smartIndentEnabled) applySmartIndent(current, delta.start)
+        // 本次编辑以换行结尾（含输入法替换组合区后提交的换行，inserted 可能不止一个字符）
+        val newlineIndex = delta?.newlineInsertStart() ?: -1
+        if (newlineIndex >= 0) {
+            val caret = newlineIndex + 1
+            if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, newlineIndex, caret)) return
+            if (settings.smartIndentEnabled) applySmartIndent(current, newlineIndex)
             return
         }
-        // 输入法不用"插入一个字符"的方式提交换行时，再走一次后置判定
-        if (settings.bracketEnterExitEnabled) retryBracketExit()
+        // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
+        if (settings.bracketEnterExitEnabled && retryBracketExit()) return
+        if (settings.smartIndentEnabled) retrySmartIndent()
+    }
+
+    /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */
+    private fun EditorInputDelta.newlineInsertStart(): Int {
+        if (removedLength != 0 || inserted.isEmpty()) return -1
+        if (inserted.last() != NEWLINE_CHAR) return -1
+        return start + inserted.lastIndex
+    }
+
+    /**
+     * 兜底路径：部分输入法提交换行时长度变化不止一，或走了替换组合区的写法，
+     * 上面按 delta 判定的分支会放过。这里以光标左侧是否出现新换行判定。
+     */
+    private fun TextFieldBuffer.retrySmartIndent(): Boolean {
+        if (length <= originalText.length) return false
+        val caret = selection.end
+        if (caret <= 0 || caret > length) return false
+        val newlineIndex = caret - 1
+        val content = asCharSequence()
+        if (content[newlineIndex] != NEWLINE_CHAR) return false
+        // 换行在编辑前就存在（撤销、重做、光标移动）时不再补缩进
+        if (newlineIndex < originalText.length && originalText[newlineIndex] == NEWLINE_CHAR) return false
+        applySmartIndent(content, newlineIndex)
+        return true
     }
 
     /**
@@ -100,19 +130,29 @@ class EditorInputTransformation(
      */
     private fun TextFieldBuffer.applySmartIndent(current: CharSequence, newlineIndex: Int) {
         val caret = newlineIndex + 1
-        val previousIndent = indentBefore(current, newlineIndex) ?: return
+        // 上一段落（跳过段间空行）的前导空白；上一段落存在缩进时以它为准
+        val paragraphIndent = paragraphIndentBefore(current, newlineIndex)
+        if (paragraphIndent.isNotEmpty()) rememberedIndent = paragraphIndent
         val nextChar = current.getOrNull(caret)
-        val indent = previousIndent.ifEmpty {
-            // 上一行顶格时，只有光标后面还有内容（在段落中间另起一行）才补默认缩进单位；
-            // 行尾新建空行保持干净，不写入尾随空白
-            if (nextChar == null || nextChar == NEWLINE_CHAR) return
-            settings.indentUnit
+        val indent = when {
+            paragraphIndent.isNotEmpty() -> paragraphIndent
+            // 上一段落顶格时用记住的段落缩进，保证连续回车后仍延续同一缩进
+            rememberedIndent.isNotEmpty() -> rememberedIndent
+            // 首行缩进已在显示层生效时不再写入空白，避免一段两份缩进
+            settings.displayFirstLineIndent -> return
+            // 光标后面没有内容（行尾新建段落）时也不留尾随空白
+            nextChar == null || nextChar == NEWLINE_CHAR -> return
+            else -> settings.indentUnit
         }
         if (indent.isEmpty()) return
         // 下一行已经带相同缩进时不重复叠加
-        if (startsWithAt(current, caret, indent)) return
+        if (startsWithAt(current, caret, indent)) {
+            rememberedIndent = indent
+            return
+        }
         replace(caret, caret, indent)
         selection = TextRange(caret + indent.length)
+        rememberedIndent = indent
     }
 
     /**
@@ -120,18 +160,24 @@ class EditorInputTransformation(
      *
      * 返回 null 表示上一行是空行；返回空串表示上一行顶格。
      */
-    private fun indentBefore(current: CharSequence, newlineIndex: Int): String? {
-        var lineStart = newlineIndex - 1
-        while (lineStart >= 0 && current[lineStart] != NEWLINE_CHAR) lineStart--
-        lineStart++
-        if (lineStart >= newlineIndex) return null
-        val builder = StringBuilder()
-        var index = lineStart
-        while (index < newlineIndex && current[index] in EditorInputSettings.INDENT_CHARS) {
-            builder.append(current[index])
-            index++
+    private fun paragraphIndentBefore(current: CharSequence, newlineIndex: Int): String {
+        var end = newlineIndex
+        while (end > 0) {
+            var lineStart = end - 1
+            while (lineStart >= 0 && current[lineStart] != NEWLINE_CHAR) lineStart--
+            lineStart++
+            val builder = StringBuilder()
+            var index = lineStart
+            while (index < end && current[index] in EditorInputSettings.INDENT_CHARS) {
+                builder.append(current[index])
+                index++
+            }
+            // 找到有实际内容的上一行，直接返回它的前导空白
+            if (index < end) return builder.toString()
+            // 空行没有缩进可言，继续向上找上一段落
+            end = lineStart - 1
         }
-        return builder.toString()
+        return ""
     }
 
     /** 判断 [start] 起是否正好是 [target]。 */
@@ -166,7 +212,9 @@ class EditorInputTransformation(
     }
 
     private companion object {
-        const val NEWLINE = "\n"
         const val NEWLINE_CHAR = '\n'
+
+        /** 允许做前后缀比对的最大字符增量，超出视为整段粘贴。 */
+        const val SMALL_EDIT_LIMIT = 4
     }
 }

@@ -128,9 +128,9 @@ data class EditorStyle(
         const val MIN_FONT_SIZE = 12
         const val MAX_FONT_SIZE = 28
         const val DEFAULT_LINE_HEIGHT = 1.8f
-        const val MIN_LINE_HEIGHT = 1.0f
+        const val MIN_LINE_HEIGHT = 0f
         const val MAX_LINE_HEIGHT = 2.4f
-        const val LINE_HEIGHT_STEP = 0.2f
+        const val LINE_HEIGHT_STEP = 0.05f
 
         const val DEFAULT_LETTER_SPACING = 0f
         const val MIN_LETTER_SPACING = 0f
@@ -256,6 +256,8 @@ class EditorPreferences(private val context: Context) {
             smartIndentEnabled = prefs[KEY_INPUT_SMART_INDENT]
                 ?: EditorInputSettings.DEFAULT_SMART_INDENT_ENABLED,
             indentUnit = indentUnitOf(prefs[KEY_INPUT_INDENT_UNIT]),
+            displayFirstLineIndent =
+                (prefs[KEY_INDENT_CHARS] ?: EditorStyle.DEFAULT_INDENT_CHARS) > 0,
             bracketEnterExitEnabled = prefs[KEY_INPUT_BRACKET_EXIT]
                 ?: EditorInputSettings.DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
             symbolBarVisible = prefs[KEY_SYMBOL_BAR]
@@ -319,7 +321,8 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs ->
             val current = prefs[KEY_LINE_HEIGHT] ?: EditorStyle.DEFAULT_LINE_HEIGHT
             val next = current + delta
-            val rounded = Math.round(next * 10f) / 10f
+            // 面板按 0.05 步进，取两位小数后再夹取，避免被四舍五入卡在原值上
+            val rounded = Math.round(next * 100f) / 100f
             prefs[KEY_LINE_HEIGHT] = rounded
                 .coerceIn(EditorStyle.MIN_LINE_HEIGHT, EditorStyle.MAX_LINE_HEIGHT)
         }

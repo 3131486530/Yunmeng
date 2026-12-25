@@ -12,6 +12,13 @@ data class EditorInputSettings(
     val smartIndentEnabled: Boolean = DEFAULT_SMART_INDENT_ENABLED,
     /** 上一行没有缩进时，新段落默认补上的缩进单位。 */
     val indentUnit: String = DEFAULT_INDENT_UNIT,
+    /**
+     * 排版面板的首行缩进是否已在显示层生效。
+     *
+     * 开启时新段落由 [EditorDisplayTransformation] 的 ParagraphStyle 自动缩进，
+     * 输入层不再重复写入空白，避免一段缩进两份。
+     */
+    val displayFirstLineIndent: Boolean = DEFAULT_DISPLAY_FIRST_LINE_INDENT,
     /** 在成对符号之间换行时，直接跳出到闭合符号之后另起一行。 */
     val bracketEnterExitEnabled: Boolean = DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
     /** 正文下方是否常驻插入符号栏。 */
@@ -23,6 +30,7 @@ data class EditorInputSettings(
     companion object {
         const val DEFAULT_SMART_INDENT_ENABLED = true
         const val DEFAULT_BRACKET_ENTER_EXIT_ENABLED = true
+        const val DEFAULT_DISPLAY_FIRST_LINE_INDENT = false
         const val DEFAULT_SYMBOL_BAR_VISIBLE = false
 
         /** 中文写作的首行缩进习惯是两个全角空格。 */

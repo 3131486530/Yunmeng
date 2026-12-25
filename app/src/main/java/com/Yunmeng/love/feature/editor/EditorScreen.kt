@@ -379,7 +379,12 @@ fun EditorScreen(
         color = bodyColor,
         fontFamily = editorFontFamily,
         fontSize = editorStyle.fontSizeSp.sp,
-        lineHeight = (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp,
+        // 行高为 0 表示交给字体自身行高，不作为倍率参与计算
+        lineHeight = if (editorStyle.lineHeightMultiplier > 0f) {
+            (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp
+        } else {
+            TextUnit.Unspecified
+        },
         letterSpacing = editorStyle.letterSpacingEm.em,
         textAlign = editorStyle.textAlign.toTextAlign(),
         platformStyle = PlatformTextStyle(includeFontPadding = false),

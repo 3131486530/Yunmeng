@@ -477,7 +477,11 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_line_height),
-                value = "${(style.lineHeightMultiplier * 100).toInt()}%",
+                value = if (style.lineHeightMultiplier <= 0f) {
+                    stringResource(R.string.editor_style_close)
+                } else {
+                    "${(style.lineHeightMultiplier * 100).toInt()}%"
+                },
                 onDecrease = { scope.launch { preferences.stepLineHeight(-0.05f) } },
                 onIncrease = { scope.launch { preferences.stepLineHeight(0.05f) } },
             )
