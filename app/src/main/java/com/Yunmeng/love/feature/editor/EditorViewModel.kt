@@ -125,6 +125,57 @@ class EditorViewModel(
     private var loaded = false
     private val writeMutex = Mutex()
 
+    /** 上一轮已处理过的正文文本，用于判断换行是不是这次编辑新插入的。 */
+    private var lastObservedText: String? = null
+
+    private val _contentLoaded = MutableStateFlow(false)
+
+    /**
+     * 正文是否已经整章装完。
+     *
+     * 大章节是分批装进 [textState] 的，装的过程中光标会被反复置零、滚动范围也在变，
+     * 光标与滚动位置的恢复必须等这一项为 true 再做，否则恢复出来的位置会被后续批次冲掉。
+     */
+    val contentLoaded: StateFlow<Boolean> = _contentLoaded.asStateFlow()
+
+    /**
+     * 把章节正文分批装进 [textState]。
+     *
+     * 单字段 BasicTextField 一次性装入整章时，第一次显示变换与整篇排版都压在同一帧里，
+     * 四五千字实测最长帧六百多毫秒，万字直接进不了界面。这里先只装第一小批让首屏立刻出字，
+     * 剩余部分按批追加，批与批之间让出一帧给绘制，单帧工作量被摊平，用户看到的是文字快速补齐，
+     * 而不是整页黑着卡住。
+     *
+     * 追加用「从上一批末尾替换到当前末尾」的局部插入，不是每次整篇重写，变更粒度与真实输入一致。
+     * 分批期间 loaded 仍为 false，自动保存、字数统计、查找刷新都不会跑。
+     */
+    private suspend fun streamChapterContent(content: String) {
+        if (content.length <= STREAM_FIRST_BATCH_CHARS) {
+            textState.edit {
+                replace(0, length, content)
+                selection = TextRange(0)
+            }
+            return
+        }
+        var applied = 0
+        var batchSize = STREAM_FIRST_BATCH_CHARS
+        while (applied < content.length) {
+            val end = minOf(content.length, applied + batchSize)
+            val from = applied
+            val chunk = content.substring(from, end)
+            textState.edit {
+                replace(from, length, chunk)
+                selection = TextRange(0)
+            }
+            applied = end
+            if (applied < content.length) {
+                // 让出主线程一帧，排版与绘制才有机会把这一批画出来
+                delay(STREAM_BATCH_INTERVAL_MS)
+                batchSize = STREAM_BATCH_CHARS
+            }
+        }
+    }
+
     init {
         viewModelScope.launch {
             val chapter = chapterDao.findById(chapterId)
@@ -132,22 +183,25 @@ class EditorViewModel(
                 _chapter.value = chapter
                 _wordCount.value = chapter.wordCount
                 savedSnapshot = chapter.content
-                textState.edit {
-                    replace(0, length, chapter.content)
-                    selection = TextRange(0)
-                }
-                // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
-                textState.undoState.clearHistory()
+                // 标题排版成本极低，先落标题，进页面时顶栏不会空着等正文
                 titleState.edit {
                     replace(0, length, chapter.title)
                     selection = TextRange(chapter.title.length)
                 }
                 titleState.undoState.clearHistory()
+                streamChapterContent(chapter.content)
+                // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
+                // 分批写入会留下多条历史，这里一并清掉
+                textState.undoState.clearHistory()
+                // 分批期间正文变化不参与下游逻辑，装完之后把基准对齐到全文，
+                // 否则第一次用户输入会拿 null 当上一次正文去判断换行是不是新插入的
+                lastObservedText = chapter.content
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle
             }
             loaded = true
+            _contentLoaded.value = true
             observeTextChanges()
             observeTitleChanges()
         }
@@ -164,9 +218,6 @@ class EditorViewModel(
                 }
         }
     }
-
-    /** 上一轮已处理过的正文文本，用于判断换行是不是这次编辑新插入的。 */
-    private var lastObservedText: String? = null
 
     private fun observeTextChanges() {
         viewModelScope.launch {
@@ -589,5 +640,11 @@ class EditorViewModel(
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L
+        /** 首屏先装这么多字，保证一进页面就有正文可看。 */
+        const val STREAM_FIRST_BATCH_CHARS = 400
+        /** 首屏之后每批追加的字数。 */
+        const val STREAM_BATCH_CHARS = 1500
+        /** 批与批之间让出的时间，约一帧，让这批文字的排版与绘制先落地。 */
+        const val STREAM_BATCH_INTERVAL_MS = 16L
     }
 }

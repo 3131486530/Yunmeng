@@ -13,10 +13,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.Yunmeng.love.core.text.TextLayoutPrewarm
 import com.Yunmeng.love.core.theme.AppearanceSettings
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.ui.YunmengApp
 import com.Yunmeng.love.ui.theme.YunmengTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** 启动后等首屏绘制稳定再预热，避免和启动本身抢 CPU。 */
+private const val TEXT_PREWARM_DELAY_MS = 400L
 
 class MainActivity : ComponentActivity() {
 
@@ -55,6 +62,15 @@ class MainActivity : ComponentActivity() {
                 interfaceFontScale = appearance.interfaceFontScale,
                 interfaceTextColorArgb = appearance.interfaceTextColorArgb,
             ) {
+                // 启动稳定后抽空把正文排版链路预热一次：字体首次加载、带可变字号的行内拆分、
+                // 行布局类加载这些一次性成本放在这里付，进长章节那一帧就不会再卡住整页。
+                // 放在后台线程跑，不占主线程绘制时间；失败也只是少一次预热，不影响功能。
+                LaunchedEffect(Unit) {
+                    delay(TEXT_PREWARM_DELAY_MS)
+                    withContext(Dispatchers.Default) {
+                        runCatching { TextLayoutPrewarm.warmUp() }
+                    }
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,

@@ -254,10 +254,13 @@ fun EditorScreen(
     }
     BackHandler(onBack = leaveEditor)
 
-    // 章节内容就绪后恢复上次退出时的光标与滚动位置，只恢复一次
+    // 章节内容就绪后恢复上次退出时的光标与滚动位置，只恢复一次。
+    // 长章节正文是分批装进去的，必须等整章装完再恢复，否则光标会被后续批次置零。
     var positionRestored by remember(chapterId) { mutableStateOf(false) }
-    LaunchedEffect(chapter?.id) {
+    val bodyLoaded by viewModel.contentLoaded.collectAsStateWithLifecycle()
+    LaunchedEffect(chapter?.id, bodyLoaded) {
         val loadedChapter = chapter ?: return@LaunchedEffect
+        if (!bodyLoaded) return@LaunchedEffect
         if (positionRestored) return@LaunchedEffect
         val saved = cursorStore.positionOf(loadedChapter.id).first()
         if (saved.cursor > 0) viewModel.restoreCursor(saved.cursor)
@@ -277,6 +280,9 @@ fun EditorScreen(
         snapshotFlow { viewModel.textState.selection.end to scrollState.value }
             .debounce(400L)
             .collect { (cursor, scroll) ->
+                // 正文还在分批装载时正文长度一直在变，此时记下的位置没有意义，
+                // 更不能把上一章节记下的位置覆盖成 0
+                if (!viewModel.contentLoaded.value) return@collect
                 cursorStore.save(chapterId, cursor, scroll)
             }
     }
