@@ -457,13 +457,10 @@ fun ReadingScreen(
 
 }
 
-/**
- * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
- */
-@Composable
 private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
 private const val READER_SWIPE_THRESHOLD_DP = 48
 
+@Composable
 private fun TocRow(
     chapter: ChapterEntity,
     index: Int,
@@ -483,6 +480,10 @@ private fun TocRow(
     )
 }
 
+/**
+ * 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
+ */
+@Composable
 private fun ReaderTocPanel(
     chapters: List<ChapterEntity>,
     currentChapterId: Long?,
