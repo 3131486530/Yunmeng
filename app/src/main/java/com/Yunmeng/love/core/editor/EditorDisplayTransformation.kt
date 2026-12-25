@@ -69,6 +69,12 @@ class EditorDisplayTransformation(
     private val gapAndIndentText: String = GAP_MARKER + indentText
 
     override fun TextFieldBuffer.transformOutput() {
+        // 外面只套一层耗时探针，真正的输出变换逐字节不变，诊断角标读到的就是这一层的代价
+        EditorPerfMonitor.measureTransform { this.transformOutputBody() }
+    }
+
+    /** 真正的输出变换实现。 */
+    private fun TextFieldBuffer.transformOutputBody() {
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
         // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。

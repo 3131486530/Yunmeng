@@ -98,6 +98,12 @@ class EditorViewModel(
 
     private var wordCountJob: Job? = null
 
+    /** 查找命中刷新的去抖任务。 */
+    private var matchJob: Job? = null
+
+    /** 查找面板是否展开，未展开时正文变化完全不跑全文检索。 */
+    private var findPanelVisible = false
+
     val canUndo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canUndo }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -181,7 +187,9 @@ class EditorViewModel(
                     if (repairBracketExit(previous, text, caret)) return@collect
                     scheduleAutoSave(text)
                     scheduleWordCount(text)
-                    refreshMatches()
+                    // 查找面板没展开时正文变化不需要任何全文检索；
+                    // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
+                    if (findPanelVisible) scheduleMatchRefresh()
                 }
         }
     }
@@ -223,7 +231,8 @@ class EditorViewModel(
     }
 
     private fun scheduleAutoSave(text: String) {
-        if (text == savedSnapshot) {
+        // 先比长度：绝大多数按键长度都会变，可以直接跳过整篇逐字比较
+        if (text.length == savedSnapshot.length && text == savedSnapshot) {
             saveJob?.cancel()
             _saveState.value = SaveState.Saved
             return
@@ -370,12 +379,39 @@ class EditorViewModel(
 
     fun setFindQuery(query: String) {
         _findQuery.value = query
-        refreshMatches()
+        scheduleMatchRefresh()
     }
 
     fun setCaseSensitive(caseSensitive: Boolean) {
         _caseSensitive.value = caseSensitive
-        refreshMatches()
+        scheduleMatchRefresh()
+    }
+
+    /**
+     * 查找面板开合。
+     *
+     * 面板没展开时正文里敲字不该付任何全文检索成本，命中列表与当前命中一并清空；
+     * 展开时立刻算一次，之后随输入去抖刷新。
+     */
+    fun setFindPanelVisible(visible: Boolean) {
+        if (findPanelVisible == visible) return
+        findPanelVisible = visible
+        matchJob?.cancel()
+        if (visible) {
+            refreshMatches()
+        } else {
+            _matches.value = FindMatches.Empty
+            _activeMatchIndex.value = -1
+        }
+    }
+
+    /** 去抖刷新命中：连打时只按最后一次文本检索一遍。 */
+    private fun scheduleMatchRefresh() {
+        matchJob?.cancel()
+        matchJob = viewModelScope.launch {
+            delay(MATCH_REFRESH_DELAY_MS)
+            refreshMatches()
+        }
     }
 
     fun refreshMatches() {
@@ -552,5 +588,6 @@ class EditorViewModel(
         const val WORD_COUNT_DELAY_MS = 250L
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
+        const val MATCH_REFRESH_DELAY_MS = 200L
     }
 }

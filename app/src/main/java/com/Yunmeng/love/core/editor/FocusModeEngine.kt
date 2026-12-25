@@ -31,7 +31,8 @@ object FocusModeEngine {
         if (!enabled || source.isEmpty()) return null
         val index = TextLineIndex(source)
         val anchor = anchorLine(index, index.lineIndexOf(caret))
-        if (!hasParagraphBoundary(index)) return lineRange(index, anchor)
+        // 段落边界与最后一个正文行都在 TextLineIndex 构造时算好了，这里直接取，不再扫全文
+        if (!index.hasParagraphBoundary()) return lineRange(index, anchor)
         var start = anchor
         // 向上扩展到段首即止：上一行是空行或缩进行时，当前行本来就是段首，
         // 不能把作为分界的空行算进高亮范围。
@@ -51,13 +52,6 @@ object FocusModeEngine {
 
     private fun lineRange(index: TextLineIndex, line: Int): ParagraphRange =
         ParagraphRange(index.startOf(line), index.endOf(line))
-
-    private fun hasParagraphBoundary(index: TextLineIndex): Boolean {
-        for (line in 1 until index.count) {
-            if (index.isParagraphBoundary(line)) return true
-        }
-        return false
-    }
 
     /** 光标停在空行时向下锚定到相邻正文段，已经到末尾则向上回退。 */
     private fun anchorLine(index: TextLineIndex, line: Int): Int {

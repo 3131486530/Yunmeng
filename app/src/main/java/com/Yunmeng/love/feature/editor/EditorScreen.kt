@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -121,15 +125,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.Yunmeng.love.BuildConfig
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
+import com.Yunmeng.love.core.editor.EditorFrameStats
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorInputSettings
 import com.Yunmeng.love.core.editor.EditorInputTransformation
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
+import com.Yunmeng.love.core.editor.EditorPerfMonitor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorStyle
@@ -160,6 +167,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
@@ -274,93 +282,18 @@ fun EditorScreen(
             }
     }
 
-    // 专注模式段落范围随光标与正文长度重算：只在光标移动或增删字符时算一次，
-    // 段首标志只认空行与行首缩进，同长度替换不会改变段落结构。
-    val focusRange by produceState<ParagraphRange?>(null, editorStyle.focusModeEnabled) {
-        if (!editorStyle.focusModeEnabled) {
-            value = null
-            return@produceState
-        }
-        value = FocusModeEngine.computeParagraphRange(
-            source = viewModel.textState.text,
-            caret = viewModel.textState.selection.end,
-            enabled = true,
-        )
-        snapshotFlow {
-            viewModel.textState.selection.end to viewModel.textState.text.length
-        }.collect { (caret, _) ->
-            value = FocusModeEngine.computeParagraphRange(
-                source = viewModel.textState.text,
-                caret = caret,
-                enabled = true,
-            )
-        }
-    }
-    val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
-
-    val matchColor = MaterialTheme.colorScheme.tertiaryContainer
-    val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
-    val dialogueColor = editorStyle.dialogueHighlightColor.toColor(
-        MaterialTheme.colorScheme.primary,
-        editorStyle.dialogueCustomColorArgb,
-    )
+    // 专注模式段落范围、句首放大、查找与对话高亮这些只服务正文显示变换的状态，
+    // 全部收进下面的 EditorBodyArea 内部：编辑器这一层不再读正文与光标，
+    // 敲字时不会把顶栏、底栏、各面板一起拖着重组。
     val bodyColor = editorStyle.textColor.toColor(
         MaterialTheme.colorScheme.onSurface,
         editorStyle.textColorCustomArgb,
     )
-    val activeMatch = remember(findMatches, activeMatchIndex) {
-        findMatches.matches.getOrNull(activeMatchIndex)
-    }
-    // 句首放大只放大字号与字重，行高仍由 bodyStyle 统一控制，避免每行高度跳动。
-    val sentenceLeadStyle = if (
-        editorStyle.sentenceLeadEnabled &&
-        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE
-    ) {
-        SpanStyle(
-            fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
-            fontWeight = FontWeight.SemiBold,
-            // SpanStyle 没有 lineHeight 参数，行高交给 bodyStyle 统一控制，字间距跟随正文。
-            letterSpacing = editorStyle.letterSpacingEm.em,
-        )
-    } else {
-        null
-    }
     // 输入与快捷栏设置先订阅，段落缩进的字数额要跟着它走
     val inputSettings by editorPreferences.inputSettings
         .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
     val quickActions by editorPreferences.quickActions
         .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
-    // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
-    // 所以缩进物理删不掉，也不进字数统计与保存内容。
-    val effectiveIndentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
-    val transformation = remember(
-        editorStyle,
-        effectiveIndentChars,
-        paragraphSettings,
-        findMatches,
-        activeMatch,
-        matchColor,
-        activeMatchColor,
-        dialogueColor,
-        focusRange,
-        dimColor,
-    ) {
-        EditorDisplayTransformation(
-            firstLineIndentChars = effectiveIndentChars,
-            paragraphGapEnabled = false,
-            paragraphGap = TextUnit.Unspecified,
-            matches = findMatches.matches,
-            activeMatch = activeMatch,
-            matchColor = matchColor,
-            activeMatchColor = activeMatchColor,
-            sentenceLeadStyle = sentenceLeadStyle,
-            dialogueHighlight = editorStyle.dialogueHighlightEnabled,
-            dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
-            focusRange = focusRange,
-            dimColor = if (editorStyle.focusModeEnabled) dimColor else Color.Unspecified,
-        )
-    }
-
     val appContext = LocalContext.current
     var fontLibraryVersion by remember { mutableStateOf(0) }
     val importedFonts = remember(appContext, fontLibraryVersion) {
@@ -410,14 +343,8 @@ fun EditorScreen(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = cursorLineHeightStyle,
     )
+    // 标题与正文共用同一套左右内边距，标题留在本层，正文编辑区自带内边距
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
-    val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
-    // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
-    var bodyFocused by remember { mutableStateOf(false) }
-    // 自绘光标高度：按字号略放宽一点，贴住文字而不是撑满整行
-    val caretHeight = with(LocalDensity.current) {
-        (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
-    }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -718,6 +645,11 @@ fun EditorScreen(
                     }
                 },
             )
+        // 查找面板是否展开要同步给 ViewModel：面板没开时正文输入不再跑全文检索，
+        // 打开时立刻刷一次匹配，关闭时清空命中，省掉长章节每键一次的全篇扫描。
+        LaunchedEffect(showFind) {
+            viewModel.setFindPanelVisible(showFind)
+        }
         FindReplaceSheet(
             show = showFind,
             matches = findMatches,
@@ -782,104 +714,22 @@ fun EditorScreen(
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
             }
-            // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
-            val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
-            Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
-                val bodyTextPadding = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = bodyHorizontalPadding,
-                        end = bodyHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 16.dp + bodyBottomPadding,
-                    )
-                BasicTextField(
-                    state = viewModel.textState,
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .fillMaxSize()
-                        // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
-                        .padding(
-                            start = bodyHorizontalPadding,
-                            end = bodyHorizontalPadding,
-                            top = 4.dp,
-                            bottom = 16.dp + bodyBottomPadding,
-                        )
-                        .onFocusChanged { focus -> bodyFocused = focus.isFocused },
-                    textStyle = bodyStyle,
-                    // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
-                    cursorBrush = SolidColor(Color.Transparent),
-                    lineLimits = TextFieldLineLimits.MultiLine(),
-                    outputTransformation = transformation,
-                    inputTransformation = inputTransformation,
-                    onTextLayout = { getResult -> lineLayoutState.value = getResult() },
-                    scrollState = scrollState,
-                )
-                if (bodyFocused) {
-                    EditorCaret(
-                        layoutState = lineLayoutState,
-                        caretOffset = viewModel.textState.selection.end,
-                        source = viewModel.textState.text,
-                        paragraphGapEnabled = false,
-                        indentChars = effectiveIndentChars,
-                        scrollState = scrollState,
-                        color = MaterialTheme.colorScheme.primary,
-                        caretHeight = caretHeight,
-                        visible = true,
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .then(bodyTextPadding),
-                    )
-                }
-                if (editorStyle.lineRuleEnabled) {
-                    EditorLineRules(
-                        layoutState = lineLayoutState,
-                        scrollState = scrollState,
-                        color = editorStyle.lineRuleColor.toColor(
-                            bodyColor = bodyColor,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                            mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        alpha = editorStyle.lineRuleAlpha,
-                        style = editorStyle.lineRuleStyle,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .fillMaxSize()
-                            // 与正文完全同一套内边距，任何排版调整都不会让线条整体偏移
-                            .padding(
-                                start = bodyHorizontalPadding,
-                                end = bodyHorizontalPadding,
-                                top = 4.dp,
-                                bottom = 16.dp + bodyBottomPadding,
-                            ),
-                    )
-                }
-                if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
-                    // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
-                    // 左侧插入符号栏，右侧固定占屏宽三分之一的自定义快捷功能栏
-                    EditorBottomToolBar(
-                        symbolBarVisible = inputSettings.symbolBarVisible,
-                        symbols = EditorSymbols.all,
-                        onSymbol = { symbol -> viewModel.insertSymbol(symbol) },
-                        quickActions = quickActions,
-                        onQuickAction = handleQuickAction,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(innerPadding)
-                            .fillMaxWidth(),
-                    )
-                }
-                EditorScrollBar(
-                    scrollState = scrollState,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(innerPadding)
-                        .fillMaxHeight()
-                        .width(SCROLL_BAR_WIDTH_DP.dp),
-                )
-            }
+            // 正文编辑区整块下沉成独立组件：正文输入法、自绘光标、行间线条、底栏与滚动条
+            // 都收在里面，只在正文结构变化时重组；顶栏、查找面板、样式面板不再被敲字拖着刷新。
+            EditorBodyArea(
+                viewModel = viewModel,
+                editorStyle = editorStyle,
+                paragraphSettings = paragraphSettings,
+                bodyStyle = bodyStyle,
+                inputTransformation = inputTransformation,
+                findMatches = findMatches,
+                activeMatchIndex = activeMatchIndex,
+                inputSettings = inputSettings,
+                quickActions = quickActions,
+                onQuickAction = handleQuickAction,
+                innerPadding = innerPadding,
+                scrollState = scrollState,
+            )
         }
     }
 
@@ -1207,4 +1057,277 @@ internal fun EditorDialogueColor.labelRes(): Int = when (this) {
     EditorDialogueColor.Teal -> R.string.editor_dialogue_color_teal
     EditorDialogueColor.Gray -> R.string.editor_dialogue_color_gray
     EditorDialogueColor.Custom -> R.string.editor_color_custom
+}
+
+/**
+ * 正文编辑区。
+ *
+ * 原来正文、自绘光标、行间线条、底栏和滚动条都直接铺在 [EditorScreen] 里，而 [EditorScreen]
+ * 顶层要读正文与光标（自绘光标得算显示偏移），于是每敲一个字整个屏幕的顶栏、面板一起重建，
+ * 长章节里一个按键的重组成本被放大成整屏。
+ *
+ * 现在正文相关的状态和组件全收在这里：专注模式范围改成 derivedStateOf 按读取惰性计算，
+ * 光标位置与正文快照以 lambda 交给自绘光标层，重组范围被限制在这一块。
+ * 显示变换的局部插入形态、样式应用顺序、坐标映射一律保持原样，不碰交互。
+ */
+@Composable
+private fun ColumnScope.EditorBodyArea(
+    viewModel: EditorViewModel,
+    editorStyle: EditorStyle,
+    paragraphSettings: ParagraphFormatSettings,
+    bodyStyle: TextStyle,
+    inputTransformation: EditorInputTransformation,
+    findMatches: FindMatches,
+    activeMatchIndex: Int,
+    inputSettings: EditorInputSettings,
+    quickActions: List<EditorQuickAction>,
+    onQuickAction: (EditorQuickAction) -> Unit,
+    innerPadding: PaddingValues,
+    scrollState: ScrollState,
+) {
+    // 探针角标只统计本区块重组次数：拆组件后按键若还整屏重组，这个数字会暴露出来。
+    EditorPerfMonitor.recordRecompose()
+
+    val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
+    val matchColor = MaterialTheme.colorScheme.tertiaryContainer
+    val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
+    val dialogueColor = editorStyle.dialogueHighlightColor.toColor(
+        MaterialTheme.colorScheme.primary,
+        editorStyle.dialogueCustomColorArgb,
+    )
+    val bodyColor = editorStyle.textColor.toColor(
+        MaterialTheme.colorScheme.onSurface,
+        editorStyle.textColorCustomArgb,
+    )
+    val activeMatch = remember(findMatches, activeMatchIndex) {
+        findMatches.matches.getOrNull(activeMatchIndex)
+    }
+    // 句首放大只放大字号与字重，行高仍由 bodyStyle 统一控制，避免每行高度跳动。
+    val sentenceLeadStyle = if (
+        editorStyle.sentenceLeadEnabled &&
+        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE
+    ) {
+        SpanStyle(
+            fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
+            fontWeight = FontWeight.SemiBold,
+            // SpanStyle 没有 lineHeight 参数，行高交给 bodyStyle 统一控制，字间距跟随正文。
+            letterSpacing = editorStyle.letterSpacingEm.em,
+        )
+    } else {
+        null
+    }
+    // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
+    // 所以缩进物理删不掉，也不进字数统计与保存内容。
+    val effectiveIndentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
+    // 专注模式段落范围：原来用 produceState 起协程，正文一变就排队跑一遍行索引，
+    // 没人看也要算；改成 derivedStateOf 后按读取惰性计算，只在本区块真正重组时付成本。
+    val focusRange by remember(editorStyle.focusModeEnabled) {
+        derivedStateOf {
+            if (!editorStyle.focusModeEnabled) {
+                null
+            } else {
+                FocusModeEngine.computeParagraphRange(
+                    source = viewModel.textState.text,
+                    caret = viewModel.textState.selection.end,
+                    enabled = true,
+                )
+            }
+        }
+    }
+    val transformation = remember(
+        editorStyle,
+        effectiveIndentChars,
+        paragraphSettings,
+        findMatches,
+        activeMatch,
+        matchColor,
+        activeMatchColor,
+        dialogueColor,
+        focusRange,
+        dimColor,
+    ) {
+        EditorDisplayTransformation(
+            firstLineIndentChars = effectiveIndentChars,
+            paragraphGapEnabled = false,
+            paragraphGap = TextUnit.Unspecified,
+            matches = findMatches.matches,
+            activeMatch = activeMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+            sentenceLeadStyle = sentenceLeadStyle,
+            dialogueHighlight = editorStyle.dialogueHighlightEnabled,
+            dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
+            focusRange = focusRange,
+            dimColor = if (editorStyle.focusModeEnabled) dimColor else Color.Unspecified,
+        )
+    }
+    // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
+    val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
+    val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
+    val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
+    // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
+    var bodyFocused by remember { mutableStateOf(false) }
+    // 自绘光标高度：按字号略放宽一点，贴住文字而不是撑满整行
+    val caretHeight = with(LocalDensity.current) {
+        (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
+    }
+
+    Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
+        val bodyTextPadding = Modifier
+            .fillMaxSize()
+            .padding(
+                start = bodyHorizontalPadding,
+                end = bodyHorizontalPadding,
+                top = 4.dp,
+                bottom = 16.dp + bodyBottomPadding,
+            )
+        BasicTextField(
+            state = viewModel.textState,
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize()
+                // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
+                .padding(
+                    start = bodyHorizontalPadding,
+                    end = bodyHorizontalPadding,
+                    top = 4.dp,
+                    bottom = 16.dp + bodyBottomPadding,
+                )
+                .onFocusChanged { focus -> bodyFocused = focus.isFocused },
+            textStyle = bodyStyle,
+            // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
+            cursorBrush = SolidColor(Color.Transparent),
+            lineLimits = TextFieldLineLimits.MultiLine(),
+            outputTransformation = transformation,
+            inputTransformation = inputTransformation,
+            // 排版完成后取一次结果：顺带把「变换结束到排版落地」的延迟记进探针，
+            // 这个数就是一次按键要等多久才看到字。
+            onTextLayout = { getResult ->
+                lineLayoutState.value = getResult()
+                EditorPerfMonitor.recordLayoutSinceLastTransform()
+            },
+            scrollState = scrollState,
+        )
+        if (bodyFocused) {
+            EditorCaret(
+                layoutState = lineLayoutState,
+                // 光标位置与正文改成 lambda，在光标层内部才真正读取：
+                // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己。
+                caretOffset = { viewModel.textState.selection.end },
+                sourceText = { viewModel.textState.text.toString() },
+                paragraphGapEnabled = false,
+                indentChars = effectiveIndentChars,
+                scrollState = scrollState,
+                color = MaterialTheme.colorScheme.primary,
+                caretHeight = caretHeight,
+                visible = true,
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .then(bodyTextPadding),
+            )
+        }
+        if (editorStyle.lineRuleEnabled) {
+            EditorLineRules(
+                layoutState = lineLayoutState,
+                scrollState = scrollState,
+                color = editorStyle.lineRuleColor.toColor(
+                    bodyColor = bodyColor,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                alpha = editorStyle.lineRuleAlpha,
+                style = editorStyle.lineRuleStyle,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .fillMaxSize()
+                    // 与正文完全同一套内边距，任何排版调整都不会让线条整体偏移
+                    .padding(
+                        start = bodyHorizontalPadding,
+                        end = bodyHorizontalPadding,
+                        top = 4.dp,
+                        bottom = 16.dp + bodyBottomPadding,
+                    ),
+            )
+        }
+        if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
+            // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
+            // 左侧插入符号栏，右侧固定占屏宽三分之一的自定义快捷功能栏
+            EditorBottomToolBar(
+                symbolBarVisible = inputSettings.symbolBarVisible,
+                symbols = EditorSymbols.all,
+                onSymbol = { symbol -> viewModel.insertSymbol(symbol) },
+                quickActions = quickActions,
+                onQuickAction = onQuickAction,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(innerPadding)
+                    .fillMaxWidth(),
+            )
+        }
+        // 帧耗时只在调试包里采，release 不注册监听；角标点一下可以收起。
+        EditorFrameStats(enabled = BuildConfig.DEBUG)
+        EditorPerfHud(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(innerPadding)
+                .padding(end = 8.dp, top = 4.dp),
+        )
+        EditorScrollBar(
+            scrollState = scrollState,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(innerPadding)
+                .fillMaxHeight()
+                .width(SCROLL_BAR_WIDTH_DP.dp),
+        )
+    }
+}
+
+/** 角标读数刷新间隔：比一个按键慢得多，只用来读数字，不参与输入路径。 */
+private const val HUD_REFRESH_MS = 500L
+
+/**
+ * 输入链路诊断角标。
+ *
+ * 读数含义：
+ * - 变换：显示变换把正文重新拼一遍的耗时（段首缩进、句首放大、高亮、专注模式淡化都在里面）；
+ * - 排版：从变换结束到 onTextLayout 回调的延迟，等于一次按键多久看到字；
+ * - 重组：正文区这一块的重组次数，用来确认拆组件后顶栏与面板不再跟着敲字重建；
+ * - 帧/掉帧/最长：窗口帧统计，直接反映手上感受到的卡顿频率。
+ *
+ * 数字每 [HUD_REFRESH_MS] 取一次快照，只有读数真的变了才重组这一小块；点一下收起。
+ */
+@Composable
+private fun EditorPerfHud(modifier: Modifier = Modifier) {
+    var expanded by remember { mutableStateOf(true) }
+    var snapshot by remember { mutableStateOf(EditorPerfMonitor.snapshot()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(HUD_REFRESH_MS)
+            val next = EditorPerfMonitor.snapshot()
+            if (next != snapshot) snapshot = next
+        }
+    }
+    if (!expanded) return
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(6.dp),
+        modifier = modifier.clickable { expanded = false },
+    ) {
+        Text(
+            text = "变换 %.2fms · 排版 %.2fms · 重组 %d · 帧 %d · 掉帧 %d · 最长 %.1fms".format(
+                snapshot.transformMillis,
+                snapshot.layoutMillis,
+                snapshot.recomposeCount,
+                snapshot.frameCount,
+                snapshot.jankCount,
+                snapshot.maxFrameMillis,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+        )
+    }
 }

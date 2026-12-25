@@ -1066,8 +1066,8 @@ private val CARET_BAR_WIDTH = 2.dp
 @Composable
 internal fun EditorCaret(
     layoutState: State<TextLayoutResult?>,
-    caretOffset: Int,
-    source: CharSequence,
+    caretOffset: () -> Int,
+    sourceText: () -> String,
     paragraphGapEnabled: Boolean,
     indentChars: Int = 0,
     scrollState: ScrollState,
@@ -1090,10 +1090,16 @@ internal fun EditorCaret(
     // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
     // 光标闪烁动画每帧都会触发重绘，等于每秒六十次整篇扫描，长章节里光标输入会明显发涩。
     // 这里把它提到绘制块外，只在正文或光标位置变化时重算，闪烁只改透明度。
-    val displayOffset = remember(source, caretOffset, paragraphGapEnabled, indentChars) {
+    //
+    // 正文与光标改为在光标图层内部读取：原来由编辑器整屏把 textState.text 与 selection.end
+    // 当作参数算好再传进来，等于每敲一个字都让整屏订阅正文变化、连带顶栏底栏一起重组；
+    // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
+    val caretPosition = caretOffset()
+    val source = sourceText()
+    val displayOffset = remember(source, caretPosition, paragraphGapEnabled, indentChars) {
         EditorDisplayTransformation.displayOffset(
             source = source,
-            position = caretOffset,
+            position = caretPosition,
             paragraphGapEnabled = paragraphGapEnabled,
             indentChars = indentChars,
         )
