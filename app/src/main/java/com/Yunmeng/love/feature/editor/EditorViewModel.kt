@@ -133,61 +133,19 @@ class EditorViewModel(
     /**
      * 正文是否已经整章装完。
      *
-     * 大章节是分批装进 [textState] 的，装的过程中光标会被反复置零、滚动范围也在变，
-     * 光标与滚动位置的恢复必须等这一项为 true 再做，否则恢复出来的位置会被后续批次冲掉。
+     * 整章一次性装进 [textState]，装完即为 true，光标与滚动位置的恢复都以此为准。
      */
     val contentLoaded: StateFlow<Boolean> = _contentLoaded.asStateFlow()
 
     /**
-     * 把章节正文分批装进 [textState]。
+     * 把章节正文一次性装进 [textState]。
      *
-     * 单字段 BasicTextField 一次性装入整章时，第一次显示变换与整篇排版都压在同一帧里，
-     * 四五千字实测最长帧六百多毫秒，万字直接进不了界面。这里先只装第一小批让首屏立刻出字，
-     * 剩余部分按批追加，批与批之间让出一帧给绘制，单帧工作量被摊平，用户看到的是文字快速补齐，
-     * 而不是整页黑着卡住。
-     *
-     * 追加用「从上一批末尾替换到当前末尾」的局部插入，不是每次整篇重写，变更粒度与真实输入一致。
-     * 分批期间 loaded 仍为 false，自动保存、字数统计、查找刷新都不会跑。
+     * 不分批、不延时、不让帧：进页面即全文，整篇排版只走一次。
      */
-    private suspend fun streamChapterContent(content: String) {
-        if (content.length <= STREAM_FIRST_BATCH_CHARS) {
-            textState.edit {
-                replace(0, length, content)
-                selection = TextRange(0)
-            }
-            return
-        }
-        var applied = 0
-        var batchIndex = 0
-        var firstBatch = true
-        while (applied < content.length) {
-            // 每追加一批都会让整篇重新排版一次，批数越多总排版量越大：k 批大约要排 k/2 遍全文。
-            // 5.5.35 是「首批 220 + 每批 3000」的匀速小步，万字要排四到五遍全文，进页定位被拖到一秒上下。
-            // 这里只切三刀：首批先出字、第二批铺满首屏以下、剩下的直接补齐，
-            // 整篇只排约一遍半，既不把万字压在单帧里，也不再一排就是好几遍。
-            val batchSize = when (batchIndex) {
-                0 -> STREAM_FIRST_BATCH_CHARS
-                1 -> STREAM_BATCH_CHARS
-                else -> content.length
-            }
-            val end = minOf(content.length, applied + batchSize)
-            val from = applied
-            val chunk = content.substring(from, end)
-            // firstBatch 在 edit 块里读取，先落成局部不可变值
-            val resetSelection = firstBatch
-            firstBatch = false
-            textState.edit {
-                replace(from, length, chunk)
-                // 只有首批要显式把光标放回开头；后续批次是往末尾追加，光标本来就在 0，
-                // 每批都写一遍只是让光标层与滚动状态多一次无谓重算
-                if (resetSelection) selection = TextRange(0)
-            }
-            applied = end
-            batchIndex++
-            if (applied < content.length) {
-                // 让出主线程一帧，排版与绘制才有机会把这一批画出来
-                delay(STREAM_BATCH_INTERVAL_MS)
-            }
+    private fun loadChapterContent(content: String) {
+        textState.edit {
+            replace(0, length, content)
+            selection = TextRange(0)
         }
     }
 
@@ -204,11 +162,10 @@ class EditorViewModel(
                     selection = TextRange(chapter.title.length)
                 }
                 titleState.undoState.clearHistory()
-                streamChapterContent(chapter.content)
+                loadChapterContent(chapter.content)
                 // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
-                // 分批写入会留下多条历史，这里一并清掉
                 textState.undoState.clearHistory()
-                // 分批期间正文变化不参与下游逻辑，装完之后把基准对齐到全文，
+                // 装完之后把基准对齐到全文，
                 // 否则第一次用户输入会拿 null 当上一次正文去判断换行是不是新插入的
                 lastObservedText = chapter.content
                 _saveState.value = SaveState.Saved
@@ -655,21 +612,5 @@ class EditorViewModel(
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L
-        /**
-         * 首批先装这么多字。
-         *
-         * 这一批要付字体首次加载、行布局类加载、句首放大可变字号行内分段的全部一次性成本，
-         * 实测 400 字时最长帧仍有 262ms，所以不给它加码：首批只出大半屏字，先把一次性成本吃掉。
-         */
-        const val STREAM_FIRST_BATCH_CHARS = 400
-        /** 第二批（以及之后唯一一批）追加的字数。 */
-        const val STREAM_BATCH_CHARS = 3000
-        /**
-         * 批与批之间让出的时间。
-         *
-         * 一批文字的排版本身就要十几到几十毫秒，同帧塞进去等于没摊平，
-         * 这里固定让出一帧，保证每批都真的落地上屏。
-         */
-        const val STREAM_BATCH_INTERVAL_MS = 16L
     }
 }
