@@ -65,6 +65,8 @@ class EditorDisplayTransformation(
     /** 段首缩进文本。缩进字数在整个章节里固定，构造时拼一次即可，不必每次显示变换都新建。 */
     private val indentText: String =
         if (firstLineIndentChars > 0) INDENT_CHAR.toString().repeat(firstLineIndentChars) else ""
+    /** 空行与缩进在同一位置的合并文本，先补段间空行再补缩进，与逐次插入的顺序一致。 */
+    private val gapAndIndentText: String = GAP_MARKER + indentText
 
     override fun TextFieldBuffer.transformOutput() {
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
@@ -165,23 +167,24 @@ class EditorDisplayTransformation(
             return result
         }
 
-        // 一次性重建显示文本，而不是逐点插入。
-        // replace(position, position, text) 每次都要把插入点之后的全部内容往后搬一次，
-        // 三百段的十万字章节就是三百次、累计上千万字符的搬移，每敲一个字都跑一遍；
-        // 这里一次拼接后整体替换，搬移量降到整篇一遍，输出文本与逐点插入逐字节一致。
-        if (merged > 0) {
-            val builder = StringBuilder(sourceLength + cumulative[merged])
-            var copiedUpTo = 0
-            for (index in 0 until merged) {
-                val position = insertPositions[index]
-                builder.append(source, copiedUpTo, position)
-                // 同一位置上先补段间空行再补缩进，与原来的插入顺序保持一致
-                if (insertHasGap[index]) builder.append(GAP_MARKER)
-                if (insertHasIndent[index]) builder.append(indentText)
-                copiedUpTo = position
+        // 倒序逐点插入，同一位置上先补段间空行再补缩进。
+        // 这里不能为了省搬移量改成「拼接全文后 replace(0, length, ...)」：整篇一次性替换会让
+        // 框架记录的变更是「全文一段变动」，显示坐标与源坐标的映射随之退化，点击正文定位、
+        // 长按选词、选区拖动全部错乱（点击后光标不动、长按直接全选）。
+        // 逐点插入虽然每次要搬移插入点之后的内容，但每次都是一处明确的局部插入，映射才能精确。
+        // 同一位置的空行与缩进合并成一次插入，插入次数减半，但每一次仍是明确的局部插入，
+        // 不会像整篇替换那样把坐标映射压成一段。
+        for (index in merged - 1 downTo 0) {
+            val hasGap = insertHasGap[index]
+            val hasIndent = insertHasIndent[index]
+            if (!hasGap && !hasIndent) continue
+            val position = insertPositions[index]
+            val insert = when {
+                hasGap && hasIndent -> gapAndIndentText
+                hasGap -> GAP_MARKER.toString()
+                else -> indentText
             }
-            builder.append(source, copiedUpTo, sourceLength)
-            replace(0, length, builder.toString())
+            replace(position, position, insert)
         }
 
         if (paragraphGap.isSpecified) {
