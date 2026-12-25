@@ -182,8 +182,6 @@
     <string name="kakuyomu_order_asc">最早在前</string>
     <string name="kakuyomu_order_desc">最新在前</string>
     <string name="kakuyomu_start_reading">开始阅读</string>
-    <string name="kakuyomu_prev_episode">上一话</string>
-    <string name="kakuyomu_next_episode">下一话</string>
     <string name="kakuyomu_back">返回</string>
     <string name="kakuyomu_favorite">收藏</string>
     <string name="kakuyomu_unfavorite">取消收藏</string>
@@ -590,10 +588,6 @@
     <string name="settings_sync_last">上次同步：%1$s</string>
     <string name="reader_speak">朗读</string>
     <string name="reader_speak_stop">停止朗读</string>
-    <string name="reader_translate">翻译</string>
-    <string name="reader_translate_title">译为%1$s</string>
-    <string name="reader_translate_running">正在翻译，长页面需要几秒</string>
-    <string name="reader_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
     <string name="settings_section_translate">翻译</string>
     <string name="settings_translate_hint">阅读页的翻译走大模型接口，不做离线翻译。默认填的是 Agnes：接口地址 https://api.agnes-ai.cn/v1，模型 ID agnes-3.0-flash（要和文档一致，不能填显示名 Agnes 3.0 Flash）。换别的 OpenAI 兼容服务也可以，地址只填到 /v1 会自动补全路径。Key 只存在本机。</string>
     <string name="settings_translate_endpoint">接口地址</string>
