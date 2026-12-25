@@ -619,6 +619,87 @@ private fun ReaderTocPanel(
  * 因此显示或隐藏都不会改变正文可用高度、不会触发重新分页。
  */
 @Composable
+private fun ReaderTranslatePanel(
+    targetTitle: String,
+    translating: Boolean,
+    queuedSeconds: Int,
+    error: String?,
+    translatedText: String,
+    bodyStyle: TextStyle,
+    contentColor: Color,
+    onClose: () -> Unit,
+) {
+    ExpressiveMenuPanelScrollColumn {
+        ExpressiveMenuPanelHeader(
+            title = if (targetTitle.isBlank()) {
+                stringResource(R.string.reader_translate)
+            } else {
+                stringResource(R.string.reader_translate_title, targetTitle)
+            },
+            onClose = onClose,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        ) {
+            when {
+                translating -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = if (queuedSeconds > 0) {
+                            stringResource(R.string.reader_translate_queued, queuedSeconds)
+                        } else {
+                            stringResource(R.string.reader_translate_running)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+                error != null -> Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                else -> Text(
+                    text = translatedText,
+                    style = bodyStyle,
+                    color = contentColor,
+                )
+            }
+        }
+    }
+}
+
+private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
+private const val READER_SWIPE_THRESHOLD_DP = 48
+
+@Composable
+private fun TocRow(
+    chapter: ChapterEntity,
+    index: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val untitled = stringResource(R.string.novel_untitled)
+    ExpressiveTocRow(
+        title = stringResource(
+            R.string.reader_toc_entry,
+            index + 1,
+            chapter.title.ifBlank { untitled },
+        ),
+        subtitle = stringResource(R.string.editor_word_count, chapter.wordCount),
+        selected = selected,
+        onClick = onClick,
+    )
+}
+
+/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
+@Composable
 private fun ReaderTopBar(
     title: String,
     speaking: Boolean,
