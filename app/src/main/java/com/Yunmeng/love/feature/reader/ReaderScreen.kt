@@ -29,14 +29,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +71,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -85,16 +84,18 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPaginator
 import com.Yunmeng.love.core.editor.EditorFontCatalog
-import com.Yunmeng.love.core.reader.ReaderStyle
+import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
+import com.Yunmeng.love.feature.editor.toColor
+import com.Yunmeng.love.feature.editor.toTextAlign
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
 import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
-import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveTocRow
 import com.Yunmeng.love.ui.expressiveMenuPanelMaxHeight
+import com.Yunmeng.love.ui.theme.LocalBaseColorScheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -227,7 +228,7 @@ fun ReadingScreen(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
                     progressDao = application.container.readProgressDao,
-                    preferences = application.container.readerPreferences,
+                    preferences = application.container.editorPreferences,
                     novelId = novelId,
                     startChapterId = startChapterId,
                 )
@@ -241,31 +242,32 @@ fun ReadingScreen(
     val restoreIndex by viewModel.restoreParagraphIndex.collectAsStateWithLifecycle()
 
     var showToc by rememberSaveable { mutableStateOf(false) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
     // 顶栏为浮层，默认隐藏；点击屏幕中间切换显示。正文始终按满高排版并预留顶栏高度的空白，
     // 因此顶栏显隐不改变可用高度，不会触发重新分页，也不遮挡正文。
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
 
     val palette = readerPalette()
+    // 阅读正文排版完全复用写作台章节编辑器的偏好：字体、字号、行高、字间距、对齐与字色都跟它走，
+    // 阅读页不再维护自己的设置项，也不再有自己的设置入口。
+    val baseColorScheme = LocalBaseColorScheme.current ?: MaterialTheme.colorScheme
     val bodyStyle = remember(
+        style.fontId,
         style.fontSizeSp,
         style.lineHeightMultiplier,
-        style.serifEnabled,
-        style.fontId,
-        style.fontColorArgb,
+        style.letterSpacingEm,
+        style.textAlign,
+        style.textColor,
+        style.textColorCustomArgb,
+        baseColorScheme,
     ) {
         TextStyle(
             fontSize = style.fontSizeSp.sp,
             lineHeight = (style.fontSizeSp * style.lineHeightMultiplier).sp,
-            // 设置里指定了全局字体时优先用它，未指定（系统字体）再沿用衬线开关。
-            fontFamily = EditorFontCatalog.familyOf(application, style.fontId)
-                ?: if (style.serifEnabled) FontFamily.Serif else FontFamily.Default,
-            // 全局字体颜色选了自定义色就照它渲染，跟随主题时交给外层内容色。
-            color = if (style.fontColorArgb == ReaderStyle.COLOR_FOLLOW_THEME) {
-                Color.Unspecified
-            } else {
-                Color(style.fontColorArgb)
-            },
+            letterSpacing = style.letterSpacingEm.em,
+            textAlign = style.textAlign.toTextAlign(),
+            fontFamily = EditorFontCatalog.familyOf(application, style.fontId) ?: FontFamily.Default,
+            // 「跟随主题」取未染界面文字色的正文前景色，避免界面字体颜色串到阅读正文。
+            color = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb),
         )
     }
     val measurer = rememberTextMeasurer()
@@ -506,7 +508,8 @@ fun ReadingScreen(
                             Text(
                                 text = highlightedPage,
                                 style = bodyStyle,
-                                color = palette.content,
+                                // 字色由编辑器排版决定，这里不再用阅读页配色覆盖。
+                                color = Color.Unspecified,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clipToBounds(),
@@ -537,7 +540,6 @@ fun ReadingScreen(
                         title = headerReaderTitle,
                         speaking = speechState.speaking,
                         tocExpanded = showToc,
-                        settingsExpanded = showSettings,
                         translateExpanded = translateOpen,
                         tocPanel = {
                             ReaderTocPanel(
@@ -551,15 +553,6 @@ fun ReadingScreen(
                                 },
                             )
                         },
-                        settingsPanel = {
-                            ReaderSettingsPanel(
-                                style = style,
-                                onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
-                                onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
-                                onFontChange = { fontId -> viewModel.setFontId(fontId) },
-                                onClose = { showSettings = false },
-                            )
-                        },
                         translatePanel = {
                             ReaderTranslatePanel(
                                 targetTitle = translateTarget,
@@ -568,12 +561,12 @@ fun ReadingScreen(
                                 error = translateError,
                                 translatedText = translatedText,
                                 bodyStyle = bodyStyle,
-                                contentColor = palette.content,
+                                // 译文沿用编辑器字色，与正文保持一致。
+                                contentColor = bodyStyle.color,
                                 onClose = { translateOpen = false },
                             )
                         },
                         onTocDismiss = { showToc = false },
-                        onSettingsDismiss = { showSettings = false },
                         onTranslateDismiss = { translateOpen = false },
                         modifier = Modifier.align(Alignment.TopCenter),
                         onBack = { leaveReader() },
@@ -586,7 +579,6 @@ fun ReadingScreen(
                         },
                         onTranslate = { runTranslate() },
                         onToc = { showToc = true },
-                        onSettings = { showSettings = true },
                     )
                 }
             }
@@ -622,147 +614,6 @@ private fun ReaderTocPanel(
     }
 }
 
-/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
-@Composable
-private fun ReaderTranslatePanel(
-    targetTitle: String,
-    translating: Boolean,
-    queuedSeconds: Int,
-    error: String?,
-    translatedText: String,
-    bodyStyle: TextStyle,
-    contentColor: Color,
-    onClose: () -> Unit,
-) {
-    ExpressiveMenuPanelScrollColumn {
-        ExpressiveMenuPanelHeader(
-            title = if (targetTitle.isBlank()) {
-                stringResource(R.string.reader_translate)
-            } else {
-                stringResource(R.string.reader_translate_title, targetTitle)
-            },
-            onClose = onClose,
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        ) {
-            when {
-                translating -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = if (queuedSeconds > 0) {
-                            stringResource(R.string.reader_translate_queued, queuedSeconds)
-                        } else {
-                            stringResource(R.string.reader_translate_running)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
-                error != null -> Text(
-                    text = error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                else -> Text(
-                    text = translatedText,
-                    style = bodyStyle,
-                    color = contentColor,
-                )
-            }
-        }
-    }
-}
-
-private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L
-private const val READER_SWIPE_THRESHOLD_DP = 48
-
-@Composable
-private fun TocRow(
-    chapter: ChapterEntity,
-    index: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val untitled = stringResource(R.string.novel_untitled)
-    ExpressiveTocRow(
-        title = stringResource(
-            R.string.reader_toc_entry,
-            index + 1,
-            chapter.title.ifBlank { untitled },
-        ),
-        subtitle = stringResource(R.string.editor_word_count, chapter.wordCount),
-        selected = selected,
-        onClick = onClick,
-    )
-}
-
-/* 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。 */
-@Composable
-private fun ReaderSettingsPanel(
-    style: ReaderStyle,
-    onFontSizeChange: (Int) -> Unit,
-    onLineHeightChange: (Float) -> Unit,
-    onFontChange: (String) -> Unit,
-    onClose: () -> Unit,
-) {
-    ExpressiveMenuPanelScrollColumn {
-        ExpressiveMenuPanelHeader(
-            title = stringResource(R.string.reader_settings),
-            onClose = onClose,
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            StepperRow(
-                label = stringResource(R.string.reader_font_size),
-                value = stringResource(R.string.reader_font_size_value, style.fontSizeSp),
-                onDecrease = { onFontSizeChange(-1) },
-                onIncrease = { onFontSizeChange(1) },
-            )
-
-            StepperRow(
-                label = stringResource(R.string.reader_line_height),
-                value = stringResource(R.string.reader_line_height_value, style.lineHeightMultiplier),
-                onDecrease = { onLineHeightChange(-ReaderStyle.LINE_HEIGHT_STEP) },
-                onIncrease = { onLineHeightChange(ReaderStyle.LINE_HEIGHT_STEP) },
-            )
-
-            // 阅读页正文字体独立设置：只影响阅读正文，与设置页的全局字体互不干涉。
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        EditorFontCatalog.SYSTEM_FONT_ID to R.string.editor_style_font_system,
-                        EditorFontCatalog.SANS_FONT_ID to R.string.editor_style_font_sans,
-                        EditorFontCatalog.SERIF_FONT_ID to R.string.editor_style_font_serif,
-                        EditorFontCatalog.MONO_FONT_ID to R.string.editor_style_font_mono,
-                    ).forEach { (id, labelRes) ->
-                        FilterChip(
-                            selected = style.fontId == id ||
-                                (id == EditorFontCatalog.SERIF_FONT_ID &&
-                                    style.fontId == EditorFontCatalog.SYSTEM_FONT_ID &&
-                                    style.serifEnabled),
-                            onClick = { onFontChange(id) },
-                            label = { Text(text = stringResource(labelRes)) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
  * 阅读页浮层顶栏：覆盖在正文上方的固定留白区域，不参与正文布局计量，
  * 因此显示或隐藏都不会改变正文可用高度、不会触发重新分页。
@@ -772,20 +623,16 @@ private fun ReaderTopBar(
     title: String,
     speaking: Boolean,
     tocExpanded: Boolean,
-    settingsExpanded: Boolean,
     translateExpanded: Boolean,
     tocPanel: @Composable ColumnScope.() -> Unit,
-    settingsPanel: @Composable ColumnScope.() -> Unit,
     translatePanel: @Composable ColumnScope.() -> Unit,
     onTocDismiss: () -> Unit,
-    onSettingsDismiss: () -> Unit,
     onTranslateDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onSpeak: () -> Unit,
     onTranslate: () -> Unit,
     onToc: () -> Unit,
-    onSettings: () -> Unit,
 ) {
     KakuyomuCompactTopBar(
         title = title,
@@ -831,35 +678,7 @@ private fun ReaderTopBar(
                     content = tocPanel,
                 )
             }
-            Box {
-                IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = stringResource(R.string.reader_settings),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                ExpressiveMenuSheet(
-                    expanded = settingsExpanded,
-                    onDismissRequest = onSettingsDismiss,
-                    content = settingsPanel,
-                )
-            }
         },
     )
 }
 
-@Composable
-private fun StepperRow(
-    label: String,
-    value: String,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-) {
-    ExpressiveStepperRow(
-        label = label,
-        onDecrease = onDecrease,
-        onIncrease = onIncrease,
-        value = value,
-    )
-}

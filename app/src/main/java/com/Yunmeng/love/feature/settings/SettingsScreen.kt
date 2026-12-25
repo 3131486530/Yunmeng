@@ -2,6 +2,7 @@ package com.Yunmeng.love.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -60,19 +65,28 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.editor.EditorFontCatalog
-import com.Yunmeng.love.core.reader.ReaderStyle
+import com.Yunmeng.love.core.theme.INTERFACE_FONT_SCALE_MAX
+import com.Yunmeng.love.core.theme.INTERFACE_FONT_SCALE_MIN
+import com.Yunmeng.love.core.theme.INTERFACE_FONT_SCALE_STEP
+import com.Yunmeng.love.core.theme.INTERFACE_TEXT_COLOR_FOLLOW_THEME
+import com.Yunmeng.love.core.theme.InterfaceTextColor
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.theme.ThemePalette
 import com.Yunmeng.love.core.update.UpdateInstaller
+import com.Yunmeng.love.feature.editor.EditorColorPanel
+import com.Yunmeng.love.feature.editor.EditorColorSwatch
 import com.Yunmeng.love.feature.editor.EditorFontSelector
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
+import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
+import com.Yunmeng.love.ui.theme.LocalBaseColorScheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,6 +126,8 @@ fun SettingsScreen(
     val appearance by appearanceViewModel.settings.collectAsStateWithLifecycle()
     var showThemeSheet by remember { mutableStateOf(false) }
     var showFontSheet by remember { mutableStateOf(false) }
+    // 界面字体颜色在同一个底部面板里切换成取色内容，不叠第二层面板
+    var showInterfaceColor by remember { mutableStateOf(false) }
     // 导入/删除字体后刷新已导入列表，与写作台字体选择器保持同一份目录。
     var fontLibraryVersion by remember { mutableStateOf(0) }
     val importedFonts = remember(context, fontLibraryVersion) {
@@ -127,7 +143,7 @@ fun SettingsScreen(
             withContext(Dispatchers.Main) {
                 if (imported != null) {
                     fontLibraryVersion++
-                    appearanceViewModel.setGlobalFont(EditorFontCatalog.idOf(imported))
+                    appearanceViewModel.setInterfaceFont(EditorFontCatalog.idOf(imported))
                 }
             }
         }
@@ -326,12 +342,16 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = stringResource(R.string.settings_global_font),
+                                        text = stringResource(R.string.settings_interface_font),
                                         style = MaterialTheme.typography.bodyLarge,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = globalFontName(context, appearance.fontId),
+                                        text = globalFontName(context, appearance.fontId) +
+                                            " · " +
+                                            interfaceFontScaleLabel(appearance.interfaceFontScale) +
+                                            " · " +
+                                            interfaceColorName(appearance.interfaceTextColorArgb),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -757,36 +777,121 @@ fun SettingsScreen(
             }
             ExpressiveMenuSheet(
                 expanded = showFontSheet,
-                onDismissRequest = { showFontSheet = false },
-                title = stringResource(R.string.settings_global_font),
+                onDismissRequest = {
+                    showFontSheet = false
+                    showInterfaceColor = false
+                },
+                title = stringResource(
+                    if (showInterfaceColor) {
+                        R.string.settings_interface_font_color
+                    } else {
+                        R.string.settings_interface_font
+                    },
+                ),
             ) {
-                Text(
-                    text = stringResource(R.string.settings_global_font_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                )
-                // 全局字体只换界面文字，正文、章节标题、阅读页正文各自在排版面板里独立选字体。
-                EditorFontSelector(
-                    fontId = appearance.fontId,
-                    importedFonts = importedFonts,
-                    onSelect = { appearanceViewModel.setGlobalFont(it) },
-                    onImportFont = {
-                        fontImportLauncher.launch(
-                            arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                if (showInterfaceColor) {
+                    val currentArgb = appearance.interfaceTextColorArgb
+                    val followArgb = followingInterfaceColorArgb()
+                    val interfaceColors = InterfaceTextColor.entries
+                    val swatches = interfaceColorSwatches(currentArgb, followArgb)
+                    EditorColorPanel(
+                        swatches = swatches,
+                        argb = if (currentArgb == INTERFACE_TEXT_COLOR_FOLLOW_THEME) {
+                            followArgb
+                        } else {
+                            currentArgb
+                        },
+                        onPickSwatch = { swatch ->
+                            // 按色块在列表中的位置回查档位，「跟随主题」色块只是借用未染色前景色预览。
+                            val picked = interfaceColors.getOrNull(swatches.indexOf(swatch))
+                            if (picked != null) {
+                                appearanceViewModel.setInterfaceTextColor(picked.argb)
+                            }
+                        },
+                        onApplyCustom = { argb ->
+                            appearanceViewModel.setInterfaceTextColor(argb)
+                        },
+                        onBack = { showInterfaceColor = false },
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_interface_font_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                    // 界面字体只换界面文字，正文、章节标题、阅读页正文各自在排版面板里独立选字体。
+                    EditorFontSelector(
+                        fontId = appearance.fontId,
+                        importedFonts = importedFonts,
+                        onSelect = { appearanceViewModel.setInterfaceFont(it) },
+                        onImportFont = {
+                            fontImportLauncher.launch(
+                                arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                            )
+                        },
+                        onDeleteFont = { file ->
+                            val id = EditorFontCatalog.idOf(file)
+                            if (appearance.fontId == id) {
+                                appearanceViewModel.setInterfaceFont(EditorFontCatalog.SYSTEM_FONT_ID)
+                            }
+                            fontScope.launch(Dispatchers.IO) {
+                                EditorFontCatalog.deleteFont(context, id)
+                                withContext(Dispatchers.Main) { fontLibraryVersion++ }
+                            }
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    // 界面字号只缩放主题排版，正文与标题字号在写作台排版面板里单独调。
+                    ExpressiveStepperRow(
+                        label = stringResource(R.string.settings_interface_font_size),
+                        value = interfaceFontScaleLabel(appearance.interfaceFontScale),
+                        onDecrease = {
+                            appearanceViewModel.setInterfaceFontScale(
+                                quantizeFontScale(appearance.interfaceFontScale - INTERFACE_FONT_SCALE_STEP),
+                            )
+                        },
+                        onIncrease = {
+                            appearanceViewModel.setInterfaceFontScale(
+                                quantizeFontScale(appearance.interfaceFontScale + INTERFACE_FONT_SCALE_STEP),
+                            )
+                        },
+                        canDecrease = appearance.interfaceFontScale > INTERFACE_FONT_SCALE_MIN,
+                        canIncrease = appearance.interfaceFontScale < INTERFACE_FONT_SCALE_MAX,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showInterfaceColor = true }
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_interface_font_color),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = interfaceColorName(appearance.interfaceTextColorArgb),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(interfaceColorPreview(appearance.interfaceTextColorArgb)),
                         )
-                    },
-                    onDeleteFont = { file ->
-                        val id = EditorFontCatalog.idOf(file)
-                        if (appearance.fontId == id) {
-                            appearanceViewModel.setGlobalFont(EditorFontCatalog.SYSTEM_FONT_ID)
-                        }
-                        fontScope.launch(Dispatchers.IO) {
-                            EditorFontCatalog.deleteFont(context, id)
-                            withContext(Dispatchers.Main) { fontLibraryVersion++ }
-                        }
-                    },
-                )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }
@@ -835,7 +940,61 @@ private fun paletteLabelRes(palette: ThemePalette): Int = when (palette) {
     ThemePalette.Sandalwood -> R.string.settings_theme_palette_sandalwood
 }
 
-/** 全局字体的展示名：系统字体走字符串资源，导入字体显示文件名。 */
+/** 界面字体的展示名：系统字体走字符串资源，导入字体显示文件名。 */
 private fun globalFontName(context: android.content.Context, fontId: String): String =
     EditorFontCatalog.fileForId(context, fontId)?.nameWithoutExtension
         ?: context.getString(R.string.editor_style_font_system)
+
+/** 界面字号比例的展示文案，按百分比显示。 */
+private fun interfaceFontScaleLabel(scale: Float): String = "${(scale * 100f).roundToInt()}%"
+
+/** 把界面字号比例吸附到步进网格并夹在上下限内，避免浮点累加越界。 */
+private fun quantizeFontScale(scale: Float): Float {
+    val steps = (scale / INTERFACE_FONT_SCALE_STEP).roundToInt()
+    return (steps * INTERFACE_FONT_SCALE_STEP)
+        .coerceIn(INTERFACE_FONT_SCALE_MIN, INTERFACE_FONT_SCALE_MAX)
+}
+
+/** 未染界面文字色的正文前景色，作为「跟随主题」的预览色。 */
+@Composable
+private fun followingInterfaceColorArgb(): Int =
+    (LocalBaseColorScheme.current ?: MaterialTheme.colorScheme).onSurface.toArgb()
+
+/** 界面文字颜色的展示名：跟随主题、预设色或自定义。 */
+@Composable
+private fun interfaceColorName(argb: Int): String = when {
+    argb == INTERFACE_TEXT_COLOR_FOLLOW_THEME ->
+        stringResource(R.string.editor_style_text_color_theme)
+    else -> InterfaceTextColor.fromArgb(argb)?.let { stringResource(interfaceColorLabelRes(it)) }
+        ?: stringResource(R.string.editor_color_custom)
+}
+
+/** 界面文字颜色预览色，跟随主题时用未染色的正文前景色。 */
+@Composable
+private fun interfaceColorPreview(argb: Int): Color =
+    if (argb == INTERFACE_TEXT_COLOR_FOLLOW_THEME) {
+        Color(followingInterfaceColorArgb())
+    } else {
+        Color(argb)
+    }
+
+/** 取色面板预设色块；「跟随主题」用未染色前景色预览，回写时仍写回跟随档位。 */
+@Composable
+private fun interfaceColorSwatches(currentArgb: Int, followArgb: Int): List<EditorColorSwatch> =
+    InterfaceTextColor.entries.map { entry ->
+        val previewArgb = if (entry == InterfaceTextColor.FollowTheme) followArgb else entry.argb
+        EditorColorSwatch(
+            label = stringResource(interfaceColorLabelRes(entry)),
+            argb = previewArgb,
+            selected = entry.argb == currentArgb,
+        )
+    }
+
+@androidx.annotation.StringRes
+private fun interfaceColorLabelRes(color: InterfaceTextColor): Int = when (color) {
+    InterfaceTextColor.FollowTheme -> R.string.editor_style_text_color_theme
+    InterfaceTextColor.Ink -> R.string.editor_style_text_color_ink
+    InterfaceTextColor.Sepia -> R.string.editor_style_text_color_sepia
+    InterfaceTextColor.Green -> R.string.editor_style_text_color_green
+    InterfaceTextColor.Navy -> R.string.editor_style_text_color_navy
+}

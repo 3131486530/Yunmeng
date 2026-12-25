@@ -7,13 +7,18 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.isSpecified
 
 import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.core.theme.INTERFACE_TEXT_COLOR_FOLLOW_THEME
 import com.Yunmeng.love.core.theme.ThemePalette
 
 /** 每个内置主题的种子色；其余色调全部由种子推导，保证深浅两版同源。 */
@@ -146,22 +151,111 @@ private fun Typography.withFontFamily(family: FontFamily): Typography = copy(
     labelSmall = labelSmall.copy(fontFamily = family),
 )
 
-/** 应用主题：深浅模式 + 内置主题配色 + 全局字体，不做系统动态取色。 */
+/**
+ * 界面文字字号比例：只等比缩放主题排版里的字号与行高。
+ *
+ * 写作台正文、章节标题与阅读正文都在各自样式里写死字号，不走这里，
+ * 所以调界面字号不会把正文一起放大。
+ */
+private fun Typography.withFontScale(scale: Float): Typography {
+    if (scale == 1f) return this
+    fun TextStyle.scaled(): TextStyle = copy(
+        fontSize = if (fontSize.isSpecified) fontSize * scale else fontSize,
+        lineHeight = if (lineHeight.isSpecified) lineHeight * scale else lineHeight,
+    )
+    return copy(
+        displayLarge = displayLarge.scaled(),
+        displayMedium = displayMedium.scaled(),
+        displaySmall = displaySmall.scaled(),
+        headlineLarge = headlineLarge.scaled(),
+        headlineMedium = headlineMedium.scaled(),
+        headlineSmall = headlineSmall.scaled(),
+        titleLarge = titleLarge.scaled(),
+        titleMedium = titleMedium.scaled(),
+        titleSmall = titleSmall.scaled(),
+        bodyLarge = bodyLarge.scaled(),
+        bodyMedium = bodyMedium.scaled(),
+        bodySmall = bodySmall.scaled(),
+        labelLarge = labelLarge.scaled(),
+        labelMedium = labelMedium.scaled(),
+        labelSmall = labelSmall.scaled(),
+    )
+}
+
+/**
+ * 界面文字颜色：把颜色写进主题排版每一档样式。
+ *
+ * 只是样式里的默认色，写作台正文与阅读正文都在样式里再指定自己的颜色，
+ * 因此界面字体颜色不会流进正文。
+ */
+private fun Typography.withTextColor(color: Color): Typography = copy(
+    displayLarge = displayLarge.copy(color = color),
+    displayMedium = displayMedium.copy(color = color),
+    displaySmall = displaySmall.copy(color = color),
+    headlineLarge = headlineLarge.copy(color = color),
+    headlineMedium = headlineMedium.copy(color = color),
+    headlineSmall = headlineSmall.copy(color = color),
+    titleLarge = titleLarge.copy(color = color),
+    titleMedium = titleMedium.copy(color = color),
+    titleSmall = titleSmall.copy(color = color),
+    bodyLarge = bodyLarge.copy(color = color),
+    bodyMedium = bodyMedium.copy(color = color),
+    bodySmall = bodySmall.copy(color = color),
+    labelLarge = labelLarge.copy(color = color),
+    labelMedium = labelMedium.copy(color = color),
+    labelSmall = labelSmall.copy(color = color),
+)
+
+/**
+ * 未染界面文字色的原始配色。
+ *
+ * 写作台正文、章节标题与阅读正文取这里的 onSurface / onBackground，
+ * 所以给界面文字选了自定义颜色后，正文不会被连带染色。
+ */
+val LocalBaseColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
+
+/**
+ * 应用主题：深浅模式 + 内置主题配色 + 界面字体（字体族、字号比例、文字颜色），不做系统动态取色。
+ */
 @Composable
 fun YunmengTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: ThemePalette = ThemePalette.Fern,
     fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
+    interfaceFontScale: Float = 1f,
+    interfaceTextColorArgb: Int = INTERFACE_TEXT_COLOR_FOLLOW_THEME,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = remember(palette, darkTheme) {
+    val baseScheme = remember(palette, darkTheme) {
         val seed = seedOf(palette)
         if (darkTheme) darkSchemeOf(seed) else lightSchemeOf(seed)
     }
-    val context = LocalContext.current
-    val typography = remember(context, fontId) {
-        val family = EditorFontCatalog.familyOf(context, fontId) ?: FontFamily.Default
-        YunmengTypography.withFontFamily(family)
+    val interfaceColor = remember(interfaceTextColorArgb) {
+        if (interfaceTextColorArgb == INTERFACE_TEXT_COLOR_FOLLOW_THEME) {
+            null
+        } else {
+            Color(interfaceTextColorArgb)
+        }
     }
-    MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    // 界面文字色同时落到前景色档位，图标与未显式指定颜色的文字才会一起跟着变。
+    val colorScheme = remember(baseScheme, interfaceColor) {
+        if (interfaceColor == null) {
+            baseScheme
+        } else {
+            baseScheme.copy(
+                onBackground = interfaceColor,
+                onSurface = interfaceColor,
+                onSurfaceVariant = interfaceColor.copy(alpha = 0.75f),
+            )
+        }
+    }
+    val context = LocalContext.current
+    val typography = remember(context, fontId, interfaceFontScale, interfaceColor) {
+        val family = EditorFontCatalog.familyOf(context, fontId) ?: FontFamily.Default
+        val scaled = YunmengTypography.withFontFamily(family).withFontScale(interfaceFontScale)
+        if (interfaceColor == null) scaled else scaled.withTextColor(interfaceColor)
+    }
+    CompositionLocalProvider(LocalBaseColorScheme provides baseScheme) {
+        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    }
 }

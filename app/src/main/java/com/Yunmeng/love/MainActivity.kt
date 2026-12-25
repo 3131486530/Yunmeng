@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
                 darkTheme = darkTheme,
                 palette = appearance.palette,
                 fontId = appearance.fontId,
+                interfaceFontScale = appearance.interfaceFontScale,
+                interfaceTextColorArgb = appearance.interfaceTextColorArgb,
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),

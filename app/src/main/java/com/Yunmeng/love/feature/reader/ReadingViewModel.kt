@@ -8,8 +8,8 @@ import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
-import com.Yunmeng.love.core.reader.ReaderPreferences
-import com.Yunmeng.love.core.reader.ReaderStyle
+import com.Yunmeng.love.core.editor.EditorPreferences
+import com.Yunmeng.love.core.editor.EditorStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +22,7 @@ class ReadingViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
     private val progressDao: ReadProgressDao,
-    private val preferences: ReaderPreferences,
+    private val preferences: EditorPreferences,
     private val novelId: Long,
     private val startChapterId: Long? = null,
 ) : ViewModel() {
@@ -41,11 +41,12 @@ class ReadingViewModel(
             initialValue = emptyList(),
         )
 
-    val style: StateFlow<ReaderStyle> = preferences.style
+    /** 阅读正文排版直接取写作台章节编辑器的排版偏好，不再维护阅读页自己的一套设置。 */
+    val style: StateFlow<EditorStyle> = preferences.style
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
-            initialValue = ReaderStyle(),
+            initialValue = EditorStyle(),
         )
 
     private val _currentChapterId = MutableStateFlow<Long?>(null)
@@ -155,22 +156,5 @@ class ReadingViewModel(
                 updatedAt = System.currentTimeMillis(),
             ),
         )
-    }
-
-    fun stepFontSize(delta: Int) {
-        viewModelScope.launch { preferences.stepFontSize(delta) }
-    }
-
-    fun stepLineHeight(delta: Float) {
-        viewModelScope.launch { preferences.stepLineHeight(delta) }
-    }
-
-    fun setSerifEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferences.setSerifEnabled(enabled) }
-    }
-
-    /** 阅读页正文字体：与写作台、章节标题并列的独立项，不受设置页全局字体影响。 */
-    fun setFontId(fontId: String) {
-        viewModelScope.launch { preferences.setFontId(fontId) }
     }
 }

@@ -117,18 +117,12 @@
 
     <!-- 阅读模式 -->
     <string name="reader_toc">目录</string>
-    <string name="reader_settings">阅读设置</string>
     <string name="reader_prev_chapter">上一章</string>
     <string name="reader_next_chapter">下一章</string>
     <string name="reader_chapter_position">第 %1$d / %2$d 章</string>
     <string name="reader_page_position">第 %1$d / %2$d 页</string>
     <string name="reader_read_chapter">阅读本章</string>
     <string name="reader_toc_entry">第 %1$d 章 · %2$s</string>
-    <string name="reader_font_size">字号</string>
-    <string name="reader_font_size_value">%1$d sp</string>
-    <string name="reader_line_height">行距</string>
-    <string name="reader_line_height_value">%1$s 倍</string>
-    <string name="reader_font_family">字体</string>
     <string name="reader_theme">背景</string>
     <string name="reader_theme_paper">纸白</string>
     <string name="reader_theme_sepia">米黄</string>
@@ -729,7 +723,10 @@
     <string name="editor_color_hex_label">ARGB 色值</string>
     <string name="editor_color_hex_hint">支持 #RRGGBB 或 #AARRGGBB</string>
     <string name="editor_color_apply">应用</string>
-    <!-- 设置页全局字体 -->
-    <string name="settings_global_font">全局字体</string>
-    <string name="settings_global_font_hint">只改界面文字，写作台正文、章节标题与阅读正文各自单独设置字体</string>
+    <!-- 设置页界面字体 -->
+    <string name="settings_interface_font">界面字体</string>
+    <string name="settings_interface_font_hint">只改界面文字，写作台正文、章节标题与阅读正文各自在排版面板里设置</string>
+    <string name="settings_interface_font_size">界面字号</string>
+    <string name="settings_interface_font_color">界面字体颜色</string>
+    <string name="settings_interface_font_color_hint">只改界面文字颜色，写作台正文、章节标题与阅读正文各自单独设置</string>
 </resources>

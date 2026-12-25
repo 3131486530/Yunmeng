@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
@@ -71,12 +73,44 @@ enum class ThemePalette(val storageKey: String) {
     }
 }
 
-/** 外观设置：深浅模式 + 内置主题配色 + 全局字体。 */
+/** 界面文字字号可调范围与步进，只缩放主题排版。 */
+const val INTERFACE_FONT_SCALE_MIN = 0.8f
+const val INTERFACE_FONT_SCALE_MAX = 1.4f
+const val INTERFACE_FONT_SCALE_STEP = 0.05f
+
+/** 界面文字颜色「跟随主题」档位。 */
+const val INTERFACE_TEXT_COLOR_FOLLOW_THEME = 0
+
+/** 界面文字颜色预设，与界面字体的字号一起写进主题排版。 */
+enum class InterfaceTextColor(val argb: Int) {
+    FollowTheme(INTERFACE_TEXT_COLOR_FOLLOW_THEME),
+    Ink(0xFF1A1A1A.toInt()),
+    Sepia(0xFF5B4636.toInt()),
+    Green(0xFF1F4D3A.toInt()),
+    Navy(0xFF1B2A4A.toInt()),
+    ;
+
+    companion object {
+        fun fromArgb(argb: Int): InterfaceTextColor? =
+            entries.firstOrNull { it.argb == argb && it != FollowTheme }
+    }
+}
+
+/**
+ * 外观设置：深浅模式 + 内置主题配色 + 界面字体。
+ *
+ * [fontId]、[interfaceFontScale]、[interfaceTextColorArgb] 都只作用界面文字，
+ * 写作台正文、章节标题与阅读正文各自读编辑器偏好，不读这里的值。
+ */
 data class AppearanceSettings(
     val mode: ThemeMode = ThemeMode.System,
     val palette: ThemePalette = ThemePalette.Fern,
-    /** 全局字体：内置字体族 id 或 file:导入文件名，写作与阅读共用。 */
+    /** 界面字体：内置字体族 id 或 file:导入文件名。 */
     val fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
+    /** 界面文字字号比例，只缩放主题排版的全部字号与行高。 */
+    val interfaceFontScale: Float = 1f,
+    /** 界面文字颜色；[INTERFACE_TEXT_COLOR_FOLLOW_THEME] 表示跟随主题。 */
+    val interfaceTextColorArgb: Int = INTERFACE_TEXT_COLOR_FOLLOW_THEME,
 ) {
     companion object {
         val Default = AppearanceSettings()
@@ -91,6 +125,8 @@ class ThemePreferences(private val context: Context) {
         val mode = stringPreferencesKey("theme_mode")
         val palette = stringPreferencesKey("theme_palette")
         val fontId = stringPreferencesKey("global_font_id")
+        val interfaceFontScale = floatPreferencesKey("interface_font_scale")
+        val interfaceTextColor = intPreferencesKey("interface_text_color")
     }
 
     val settings: Flow<AppearanceSettings> = context.themeDataStore.data.map { prefs ->
@@ -98,6 +134,9 @@ class ThemePreferences(private val context: Context) {
             mode = ThemeMode.fromKey(prefs[Keys.mode]),
             palette = ThemePalette.fromKey(prefs[Keys.palette]),
             fontId = prefs[Keys.fontId] ?: EditorFontCatalog.SYSTEM_FONT_ID,
+            interfaceFontScale = (prefs[Keys.interfaceFontScale] ?: 1f)
+                .coerceIn(INTERFACE_FONT_SCALE_MIN, INTERFACE_FONT_SCALE_MAX),
+            interfaceTextColorArgb = prefs[Keys.interfaceTextColor] ?: INTERFACE_TEXT_COLOR_FOLLOW_THEME,
         )
     }
 
@@ -109,8 +148,19 @@ class ThemePreferences(private val context: Context) {
         context.themeDataStore.edit { prefs -> prefs[Keys.palette] = palette.storageKey }
     }
 
-    /** 记录全局字体；实际生效由写作台与阅读页各自读取同一份偏好。 */
+    /** 记录界面字体；只影响界面排版，不碰写作台与阅读页正文。 */
     suspend fun setFontId(fontId: String) {
         context.themeDataStore.edit { prefs -> prefs[Keys.fontId] = fontId }
+    }
+
+    /** 记录界面文字字号比例，越界值直接夹到可调区间。 */
+    suspend fun setInterfaceFontScale(scale: Float) {
+        val clamped = scale.coerceIn(INTERFACE_FONT_SCALE_MIN, INTERFACE_FONT_SCALE_MAX)
+        context.themeDataStore.edit { prefs -> prefs[Keys.interfaceFontScale] = clamped }
+    }
+
+    /** 记录界面文字颜色；[INTERFACE_TEXT_COLOR_FOLLOW_THEME] 表示回到跟随主题。 */
+    suspend fun setInterfaceTextColor(argb: Int) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.interfaceTextColor] = argb }
     }
 }
