@@ -8,6 +8,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +93,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -247,34 +249,55 @@ fun EditorScreen(
     val editorTitleLabel = stringResource(R.string.editor_title)
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
 
+    // 进页遮罩开关：正文分批装载与滚动定位全部完成之前，正文层一直盖着，
+    // 遮罩撤掉时正文已经在保存的位置上，用户看不到「先顶部、再滚过去」的过程。
+    var bodyReady by remember(chapterId) { mutableStateOf(false) }
     val leaveEditor = {
         viewModel.saveNow()
         val cursor = viewModel.textState.selection.end
-        val scroll = scrollState.value
-        scope.launch { cursorStore.save(chapterId, cursor, scroll) }
+        // 遮罩期内的滚动值是定位过程中的中间值，此时退出不能拿它覆盖上次的位置
+        if (bodyReady) {
+            val scroll = scrollState.value
+            scope.launch { cursorStore.save(chapterId, cursor, scroll) }
+        }
         onBack()
     }
     BackHandler(onBack = leaveEditor)
 
     // 章节内容就绪后恢复上次退出时的光标与滚动位置，只恢复一次。
-    // 长章节正文是分批装进去的，必须等整章装完再恢复，否则光标会被后续批次置零。
-    var positionRestored by remember(chapterId) { mutableStateOf(false) }
+    // 长章节正文是分批装进去的，必须等整章装完再恢复，否则光标会被后续批次置零；
+    // 恢复完成后才置 bodyReady 揭遮罩，所以进页看到的是已经停好的页面。
     val bodyLoaded by viewModel.contentLoaded.collectAsStateWithLifecycle()
     LaunchedEffect(chapter?.id, bodyLoaded) {
-        val loadedChapter = chapter ?: return@LaunchedEffect
+        val loadedChapter = chapter
         if (!bodyLoaded) return@LaunchedEffect
-        if (positionRestored) return@LaunchedEffect
+        if (bodyReady) return@LaunchedEffect
+        // 章节没取到（被删或读失败）时不能一直盖着遮罩，直接放开空态
+        if (loadedChapter == null) {
+            bodyReady = true
+            return@LaunchedEffect
+        }
         val saved = cursorStore.positionOf(loadedChapter.id).first()
         if (saved.cursor > 0) viewModel.restoreCursor(saved.cursor)
         if (saved.scroll > 0) {
-            val reachable = withTimeoutOrNull(600L) {
-                snapshotFlow { scrollState.maxValue }.first { it > 0 }
+            // 整章装完后 maxValue 才是真实全文高度：等它够到保存位置再一次性跳过去。
+            // 之前只等「能滚一点」，按当时很小的 maxValue 裁剪会把位置停在半路，
+            // 后面对齐到的又是另一个值，看起来就是进页在滚。
+            withTimeoutOrNull(POSITION_RESTORE_TIMEOUT_MS) {
+                snapshotFlow { scrollState.maxValue }.first { it >= saved.scroll }
             }
-            if (reachable != null) {
-                scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
-            }
+            scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
+            // 光标落地与行布局可能在同一帧里再把滚动位置推一下，落一帧后校正一遍再揭遮罩
+            withFrameNanos { }
+            scrollState.scrollTo(saved.scroll.coerceAtMost(scrollState.maxValue))
         }
-        positionRestored = true
+        bodyReady = true
+    }
+
+    // 兜底：正文加载万一停在异常分支上，遮罩也不能一直盖着，超时直接放开
+    LaunchedEffect(chapterId) {
+        delay(BODY_MASK_TIMEOUT_MS)
+        if (!bodyReady) bodyReady = true
     }
 
     // 光标与滚动位置随手写随手记，避免退出时协程被取消导致丢失
@@ -285,6 +308,8 @@ fun EditorScreen(
                 // 正文还在分批装载时正文长度一直在变，此时记下的位置没有意义，
                 // 更不能把上一章节记下的位置覆盖成 0
                 if (!viewModel.contentLoaded.value) return@collect
+                // 遮罩期间的滚动位置是定位过程中的中间值，记下来会把正确的目标位置冲掉
+                if (!bodyReady) return@collect
                 cursorStore.save(chapterId, cursor, scroll)
             }
     }
@@ -769,6 +794,7 @@ fun EditorScreen(
                 onQuickAction = handleQuickAction,
                 innerPadding = innerPadding,
                 scrollState = scrollState,
+                bodyReady = bodyReady,
             )
         }
     }
@@ -1124,6 +1150,8 @@ private fun ColumnScope.EditorBodyArea(
     onQuickAction: (EditorQuickAction) -> Unit,
     innerPadding: PaddingValues,
     scrollState: ScrollState,
+    /** 进页位置是否已恢复完成：false 时正文层被遮罩盖住，避免露出装载与定位过程。 */
+    bodyReady: Boolean,
 ) {
     // 探针角标只统计本区块重组次数：拆组件后按键若还整屏重组，这个数字会暴露出来。
     EditorPerfMonitor.recordRecompose()
@@ -1296,6 +1324,33 @@ private fun ColumnScope.EditorBodyArea(
                     ),
             )
         }
+        // 进页遮罩：正文分批装载、光标与滚动定位都在它后面完成，遮罩撤掉时正文已经在最终位置，
+        // 不会出现「先看到顶部、再被滚到上次的位置」。底栏与顶栏不遮，避免整块空窗。
+        if (!bodyReady) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(innerPadding)
+                    // 吃掉这一小段时间里的点击与长按：否则会点进正文、拉起键盘，
+                    // 视口高度一变目标位置就不作数了
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center,
+            ) {
+                // 静态细条只表示页面在准备，不做动画，也不牵动正文布局
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                )
+            }
+        }
         if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
             // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
             // 左侧插入符号栏，右侧固定占屏宽三分之一的自定义快捷功能栏
@@ -1319,20 +1374,34 @@ private fun ColumnScope.EditorBodyArea(
                 .padding(innerPadding)
                 .padding(end = 8.dp, top = 4.dp),
         )
-        EditorScrollBar(
-            scrollState = scrollState,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(innerPadding)
-                .fillMaxHeight()
-                .width(SCROLL_BAR_WIDTH_DP.dp),
-        )
+        // 遮罩期间不画滚动条：它的滑块位置直接跟着 scrollState 走，
+        // 定位过程中会看到滑块先跳到半路再滑到目标，正是要消掉的晃动
+        if (bodyReady) {
+            EditorScrollBar(
+                scrollState = scrollState,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(innerPadding)
+                    .fillMaxHeight()
+                    .width(SCROLL_BAR_WIDTH_DP.dp),
+            )
+        }
     }
 }
 
 /** 角标读数刷新间隔：比一个按键慢得多，只用来读数字，不参与输入路径。 */
 private const val HUD_REFRESH_MS = 500L
+
+/**
+ * 进页恢复滚动位置时等正文排版够到目标位置的上限。
+ * 遮罩要在这段时间里一直盖着，所以不能太长：内容比上次保存时短（改了字号或行高）时
+ * 永远等不到目标位置，超时就按当前最大可滚距离落下并揭遮罩。
+ */
+private const val POSITION_RESTORE_TIMEOUT_MS = 600L
+
+/** 进页遮罩的兜底放开时间：正文加载异常时也必须揭遮罩，不能把用户锁在空屏上。 */
+private const val BODY_MASK_TIMEOUT_MS = 2500L
 
 /** 正文装载完成后再等这么久才开始排版预热，避开首屏排版与首次输入。 */
 private const val EDITOR_PREWARM_DELAY_MS = 1800L

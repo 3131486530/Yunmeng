@@ -213,8 +213,13 @@ data class EditorStyle(
          */
         const val DEFAULT_SENTENCE_LEAD_WEIGHT_ONLY = true
 
-        /** 进页排版预热缺省开启，只在正文装载完成后的空闲窗口跑一次。 */
-        const val DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED = true
+        /**
+         * 进页排版预热缺省关闭。
+         *
+         * 5.5.33 真机反馈预热对进页卡顿「作用不大」：字体与行布局类加载在首批装载里已经完成，
+         * 预热没有可省的首次成本，只是多跑一遍后台排版。开关保留，便于需要时自行打开对照。
+         */
+        const val DEFAULT_TEXT_LAYOUT_PREWARM_ENABLED = false
 
         /** 行间线条缺省关闭，避免一开始就干扰纯文本观感。 */
         const val DEFAULT_LINE_RULE_ENABLED = false
