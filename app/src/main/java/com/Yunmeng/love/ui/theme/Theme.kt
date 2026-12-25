@@ -3,13 +3,17 @@ package com.Yunmeng.love.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 
+import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.theme.ThemePalette
 
 /** 每个内置主题的种子色；其余色调全部由种子推导，保证深浅两版同源。 */
@@ -119,16 +123,45 @@ private fun darkSchemeOf(seed: PaletteSeed): ColorScheme {
     )
 }
 
-/** 应用主题：深浅模式 + 内置主题配色，不做系统动态取色。 */
+/**
+ * 全局字体只落在主题排版上：界面文字、菜单、弹窗等所有走 [MaterialTheme.typography] 的文本都跟它走。
+ * 写作台正文与章节标题、阅读页正文各自在排版偏好里显式指定字体族，不读这里的值，
+ * 因此全局字体不会影响这三处正文与标题。
+ */
+private fun Typography.withFontFamily(family: FontFamily): Typography = copy(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family),
+)
+
+/** 应用主题：深浅模式 + 内置主题配色 + 全局字体，不做系统动态取色。 */
 @Composable
 fun YunmengTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: ThemePalette = ThemePalette.Fern,
+    fontId: String = EditorFontCatalog.SYSTEM_FONT_ID,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = remember(palette, darkTheme) {
         val seed = seedOf(palette)
         if (darkTheme) darkSchemeOf(seed) else lightSchemeOf(seed)
     }
-    MaterialTheme(colorScheme = colorScheme, typography = YunmengTypography, content = content)
+    val context = LocalContext.current
+    val typography = remember(context, fontId) {
+        val family = EditorFontCatalog.familyOf(context, fontId) ?: FontFamily.Default
+        YunmengTypography.withFontFamily(family)
+    }
+    MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
 }

@@ -3,11 +3,6 @@ package com.Yunmeng.love.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 
-import com.Yunmeng.love.core.editor.EditorPreferences
-import com.Yunmeng.love.core.editor.EditorStyle
-import com.Yunmeng.love.core.editor.EditorTextColor
-import com.Yunmeng.love.core.reader.ReaderPreferences
-import com.Yunmeng.love.core.reader.ReaderStyle
 import com.Yunmeng.love.core.theme.AppearanceSettings
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.theme.ThemePalette
@@ -20,20 +15,10 @@ import kotlinx.coroutines.launch
 
 class AppearanceViewModel(
     private val preferences: ThemePreferences,
-    private val editorPreferences: EditorPreferences,
-    private val readerPreferences: ReaderPreferences,
 ) : ViewModel() {
 
     val settings: StateFlow<AppearanceSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppearanceSettings.Default)
-
-    /** 写作台排版，用于在全局字体卡片里回显当前字号与正文颜色。 */
-    val editorStyle: StateFlow<EditorStyle> = editorPreferences.style
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EditorStyle())
-
-    /** 阅读页排版，同上。 */
-    val readerStyle: StateFlow<ReaderStyle> = readerPreferences.style
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReaderStyle())
 
     fun setMode(mode: ThemeMode) {
         viewModelScope.launch { preferences.setMode(mode) }
@@ -44,38 +29,11 @@ class AppearanceViewModel(
     }
 
     /**
-     * 全局字体：同时写进主题、写作台排版与阅读页三份偏好，
-     * 让写作与阅读两处正文跟着一起换，不必分别设置。
+     * 全局字体：只写主题偏好，通过 [com.Yunmeng.love.ui.theme.YunmengTheme] 落到界面排版上，
+     * 影响除写作台正文、章节标题与阅读页正文以外的所有文字。
+     * 这三处字体各自在排版偏好里独立设置，这里不碰，避免全局设置把正文覆盖掉。
      */
     fun setGlobalFont(fontId: String) {
-        viewModelScope.launch {
-            preferences.setFontId(fontId)
-            editorPreferences.setFontId(fontId)
-            readerPreferences.setFontId(fontId)
-        }
-    }
-
-    /** 全局字号：写作台与阅读页共用同一个值。 */
-    fun setGlobalFontSize(sp: Int) {
-        viewModelScope.launch {
-            editorPreferences.setFontSize(sp)
-            readerPreferences.setFontSize(sp)
-        }
-    }
-
-    /** 全局字体颜色：写作台切到自定义档位，阅读页记同一个自定义色。 */
-    fun setGlobalFontColor(argb: Int) {
-        viewModelScope.launch {
-            editorPreferences.setTextCustomColor(argb)
-            readerPreferences.setFontColor(argb)
-        }
-    }
-
-    /** 全局字体颜色恢复跟随主题。 */
-    fun resetGlobalFontColor() {
-        viewModelScope.launch {
-            editorPreferences.setTextColor(EditorTextColor.Theme)
-            readerPreferences.setFontColor(ReaderStyle.COLOR_FOLLOW_THEME)
-        }
+        viewModelScope.launch { preferences.setFontId(fontId) }
     }
 }

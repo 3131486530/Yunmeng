@@ -556,7 +556,7 @@ fun ReadingScreen(
                                 style = style,
                                 onFontSizeChange = { delta -> viewModel.stepFontSize(delta) },
                                 onLineHeightChange = { delta -> viewModel.stepLineHeight(delta) },
-                                onSerifChange = { enabled -> viewModel.setSerifEnabled(enabled) },
+                                onFontChange = { fontId -> viewModel.setFontId(fontId) },
                                 onClose = { showSettings = false },
                             )
                         },
@@ -709,7 +709,7 @@ private fun ReaderSettingsPanel(
     style: ReaderStyle,
     onFontSizeChange: (Int) -> Unit,
     onLineHeightChange: (Float) -> Unit,
-    onSerifChange: (Boolean) -> Unit,
+    onFontChange: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     ExpressiveMenuPanelScrollColumn {
@@ -738,19 +738,25 @@ private fun ReaderSettingsPanel(
                 onIncrease = { onLineHeightChange(ReaderStyle.LINE_HEIGHT_STEP) },
             )
 
+            // 阅读页正文字体独立设置：只影响阅读正文，与设置页的全局字体互不干涉。
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !style.serifEnabled,
-                        onClick = { onSerifChange(false) },
-                        label = { Text(text = stringResource(R.string.reader_font_sans)) },
-                    )
-                    FilterChip(
-                        selected = style.serifEnabled,
-                        onClick = { onSerifChange(true) },
-                        label = { Text(text = stringResource(R.string.reader_font_serif)) },
-                    )
+                    listOf(
+                        EditorFontCatalog.SYSTEM_FONT_ID to R.string.editor_style_font_system,
+                        EditorFontCatalog.SANS_FONT_ID to R.string.editor_style_font_sans,
+                        EditorFontCatalog.SERIF_FONT_ID to R.string.editor_style_font_serif,
+                        EditorFontCatalog.MONO_FONT_ID to R.string.editor_style_font_mono,
+                    ).forEach { (id, labelRes) ->
+                        FilterChip(
+                            selected = style.fontId == id ||
+                                (id == EditorFontCatalog.SERIF_FONT_ID &&
+                                    style.fontId == EditorFontCatalog.SYSTEM_FONT_ID &&
+                                    style.serifEnabled),
+                            onClick = { onFontChange(id) },
+                            label = { Text(text = stringResource(labelRes)) },
+                        )
+                    }
                 }
             }
         }

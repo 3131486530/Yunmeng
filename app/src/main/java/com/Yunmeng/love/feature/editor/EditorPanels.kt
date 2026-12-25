@@ -534,6 +534,11 @@ fun EditorStyleSheet(
                 .padding(bottom = 8.dp),
         ) {
             PanelSectionTitle(stringResource(R.string.editor_style_sec_body))
+            Text(
+                text = stringResource(R.string.editor_style_row_body_font),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
             EditorFontSelector(
                 fontId = style.fontId,
                 importedFonts = importedFonts,
@@ -673,6 +678,11 @@ fun EditorStyleSheet(
                 onCheckedChange = { scope.launch { preferences.setChapterHeader(it) } },
             )
             if (style.chapterHeaderVisible) {
+                Text(
+                    text = stringResource(R.string.editor_style_row_chapter_title_font),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+                )
                 EditorFontSelector(
                     fontId = style.chapterHeaderFontId,
                     importedFonts = importedFonts,

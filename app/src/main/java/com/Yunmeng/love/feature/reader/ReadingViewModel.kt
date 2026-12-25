@@ -168,4 +168,9 @@ class ReadingViewModel(
     fun setSerifEnabled(enabled: Boolean) {
         viewModelScope.launch { preferences.setSerifEnabled(enabled) }
     }
+
+    /** 阅读页正文字体：与写作台、章节标题并列的独立项，不受设置页全局字体影响。 */
+    fun setFontId(fontId: String) {
+        viewModelScope.launch { preferences.setFontId(fontId) }
+    }
 }

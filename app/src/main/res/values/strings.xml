@@ -129,8 +129,6 @@
     <string name="reader_line_height">行距</string>
     <string name="reader_line_height_value">%1$s 倍</string>
     <string name="reader_font_family">字体</string>
-    <string name="reader_font_serif">宋体</string>
-    <string name="reader_font_sans">黑体</string>
     <string name="reader_theme">背景</string>
     <string name="reader_theme_paper">纸白</string>
     <string name="reader_theme_sepia">米黄</string>
@@ -482,6 +480,8 @@
     <string name="editor_title_redo">重做标题修改</string>
     <string name="editor_title_commit">保存标题</string>
     <string name="editor_style_font">字体</string>
+    <string name="editor_style_row_body_font">正文字体</string>
+    <string name="editor_style_row_chapter_title_font">章节标题字体</string>
     <string name="editor_style_font_system">默认</string>
     <string name="editor_style_font_sans">黑体</string>
     <string name="editor_style_font_serif">宋体</string>
@@ -731,9 +731,5 @@
     <string name="editor_color_apply">应用</string>
     <!-- 设置页全局字体 -->
     <string name="settings_global_font">全局字体</string>
-    <string name="settings_global_font_hint">同时作用于写作台正文与阅读页正文</string>
-    <string name="settings_global_font_size">字号</string>
-    <string name="settings_global_font_size_value">%1$d sp</string>
-    <string name="settings_global_font_color">字体颜色</string>
-    <string name="settings_font_color_follow_theme">跟随主题</string>
+    <string name="settings_global_font_hint">只改界面文字，写作台正文、章节标题与阅读正文各自单独设置字体</string>
 </resources>
