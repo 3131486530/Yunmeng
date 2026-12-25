@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -149,6 +150,7 @@ import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
+import com.Yunmeng.love.core.text.TextLayoutPrewarm
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -350,6 +352,39 @@ fun EditorScreen(
     )
     // 标题与正文共用同一套左右内边距，标题留在本层，正文编辑区自带内边距
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
+    // 进页排版预热：等正文装载完、用户已经在看字但还没开始打字时再跑，
+    // 拆成若干分片、片间让出一帧，避免像 5.5.30 那样和首批装载、首次输入抢主线程。
+    // 只构造本地排版对象，不碰正文状态；进程内只跑一次，反复进出章节不重复投入。
+    val prewarmEnabled = editorStyle.textLayoutPrewarmEnabled
+    val prewarmDensity = LocalDensity.current
+    val prewarmScreenWidthDp = LocalConfiguration.current.screenWidthDp
+    LaunchedEffect(bodyLoaded, prewarmEnabled) {
+        if (!bodyLoaded || !prewarmEnabled || TextLayoutPrewarm.warmedUp) return@LaunchedEffect
+        delay(EDITOR_PREWARM_DELAY_MS)
+        if (TextLayoutPrewarm.warmedUp) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            val sampleTextSizePx = with(prewarmDensity) { editorStyle.fontSizeSp.sp.toPx() }
+            val sampleWidthPx = with(prewarmDensity) {
+                (prewarmScreenWidthDp.dp - bodyHorizontalPadding * 2f).toPx().toInt()
+            }
+            val spacing = if (editorStyle.lineHeightMultiplier > 0f) {
+                editorStyle.lineHeightMultiplier
+            } else {
+                EDITOR_PREWARM_DEFAULT_LINE_SPACING
+            }
+            repeat(TextLayoutPrewarm.STAGES) { stage ->
+                runCatching {
+                    TextLayoutPrewarm.warmUpStage(
+                        stage = stage,
+                        textSizePx = sampleTextSizePx,
+                        lineSpacingMultiplier = spacing,
+                        widthPx = sampleWidthPx,
+                    )
+                }
+                delay(EDITOR_PREWARM_STAGE_GAP_MS)
+            }
+        }
+    }
     val importFontLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -1107,19 +1142,35 @@ private fun ColumnScope.EditorBodyArea(
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
-    // 句首放大只放大字号与字重，行高仍由 bodyStyle 统一控制，避免每行高度跳动。
-    val sentenceLeadStyle = if (
-        editorStyle.sentenceLeadEnabled &&
-        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE
-    ) {
-        SpanStyle(
+    // 句首强调样式：默认只加字重，字号与正文一致，同一行里不再出现不同字高的 run，
+    // 每次按键不必重算行高与基线；放大形态保留为可选项，供切回旧观感或做 A/B 对照。
+    val sentenceLeadStyle = when {
+        !editorStyle.sentenceLeadEnabled -> null
+        editorStyle.sentenceLeadWeightOnly -> SpanStyle(
+            fontWeight = FontWeight.Bold,
+            // 字间距跟随正文，避免句首字与后文出现字距突变。
+            letterSpacing = editorStyle.letterSpacingEm.em,
+            // 与正文使用同一套字体度量开关，避免字重不同导致行内垂直度量出现差异。
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE -> SpanStyle(
             fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
             fontWeight = FontWeight.SemiBold,
-            // SpanStyle 没有 lineHeight 参数，行高交给 bodyStyle 统一控制，字间距跟随正文。
             letterSpacing = editorStyle.letterSpacingEm.em,
+            // 放大形态显式带正文行高与行高样式：不显式指定时行高会按放大字号重算，
+            // 行内分段再叠一层垂直度量成本；与正文同值后视觉不变、开销更小。
+            lineHeight = if (editorStyle.lineHeightMultiplier > 0f) {
+                (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp
+            } else {
+                TextUnit.Unspecified
+            },
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.None,
+            ),
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
-    } else {
-        null
+        else -> null
     }
     // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
     // 所以缩进物理删不掉，也不进字数统计与保存内容。
@@ -1292,6 +1343,15 @@ private fun ColumnScope.EditorBodyArea(
 
 /** 角标读数刷新间隔：比一个按键慢得多，只用来读数字，不参与输入路径。 */
 private const val HUD_REFRESH_MS = 500L
+
+/** 正文装载完成后再等这么久才开始排版预热，避开首屏排版与首次输入。 */
+private const val EDITOR_PREWARM_DELAY_MS = 1800L
+
+/** 预热分片之间的间隔，让出一帧给主线程处理输入与绘制。 */
+private const val EDITOR_PREWARM_STAGE_GAP_MS = 48L
+
+/** 行高倍数未设置时预热样本用的缺省行高倍数。 */
+private const val EDITOR_PREWARM_DEFAULT_LINE_SPACING = 1.6f
 
 /**
  * 输入链路诊断角标。

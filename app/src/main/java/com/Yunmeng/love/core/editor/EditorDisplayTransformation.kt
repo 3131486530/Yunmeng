@@ -215,7 +215,8 @@ class EditorDisplayTransformation(
             return clamped + cumulative[upperBound(clamped)]
         }
 
-        // 句首放大：每个句子的第一个字加粗放大，先于对话高亮与专注模式淡化应用，
+        // 句首强调：每个句子的第一个字按传入样式强调（默认只加字重、不改字号），
+        // 先于对话高亮与专注模式淡化应用，
         // 因此非当前段落的句首仍会被淡化，不会抢走专注模式的视觉焦点。
         sentenceLeadStyle?.let { leadStyle ->
             var leadApplied = 0
