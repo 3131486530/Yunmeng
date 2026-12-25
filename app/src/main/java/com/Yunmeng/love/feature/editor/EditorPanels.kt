@@ -177,19 +177,35 @@ fun EditorLineRules(
         val scrollTop = scrollState.value
         val visibleBottom = scrollTop + size.height
         val lineCount = layout.lineCount
+        // 段间空行是显示层插入的零宽占位行，行高极小，跳过不画，避免段间多出一条假线
+        val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
         var index = 0
         while (index < lineCount && layout.getLineBottom(index) <= scrollTop) {
             index++
         }
         while (index < lineCount) {
+            val top = layout.getLineTop(index)
             val bottom = layout.getLineBottom(index)
             if (bottom > visibleBottom + strokeWidth) break
-            val y = bottom - scrollTop - strokeWidth / 2f
-            drawRule(ruleColor = ruleColor, style = style, strokeWidth = strokeWidth, y = y, width = size.width)
+            if (bottom - top >= minLineHeight) {
+                // 线条落在该行内容底部之内（文字下方），不再压在字形下缘或飘到行外；
+                // 内边距与正文一致，调字号、行高、段距都只跟着这一行移动
+                val y = bottom - scrollTop - strokeWidth
+                drawRule(
+                    ruleColor = ruleColor,
+                    style = style,
+                    strokeWidth = strokeWidth,
+                    y = y,
+                    width = size.width,
+                )
+            }
             index++
         }
     }
 }
+
+/** 低于该行高的行（段间空行占位）不画行间线条。 */
+private val LINE_RULE_MIN_LINE_HEIGHT = 4.dp
 
 private fun DrawScope.drawRule(
     ruleColor: Color,
@@ -860,6 +876,7 @@ internal fun EditorCaret(
     caretOffset: Int,
     source: CharSequence,
     paragraphGapEnabled: Boolean,
+    indentChars: Int = 0,
     scrollState: ScrollState,
     color: Color,
     caretHeight: Dp,
@@ -883,6 +900,7 @@ internal fun EditorCaret(
             source = source,
             position = caretOffset,
             paragraphGapEnabled = paragraphGapEnabled,
+            indentChars = indentChars,
         )
         val maxOffset = layout.layoutInput.text.length
         val caretRect = layout.getCursorRect(displayOffset.coerceIn(0, maxOffset))

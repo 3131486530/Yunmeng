@@ -322,8 +322,18 @@ fun EditorScreen(
     } else {
         null
     }
+    // 输入与快捷栏设置先订阅，段落缩进的字数额要跟着它走
+    val inputSettings by editorPreferences.inputSettings
+        .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
+    val quickActions by editorPreferences.quickActions
+        .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
+    // 段落缩进全部交给显示层：排版面板的首行缩进与输入设置里的智能缩进取较大值，
+    // 正文不写任何空白，所以缩进物理删不掉，也不进字数统计与保存内容。
+    val autoIndentChars = if (inputSettings.smartIndentEnabled) inputSettings.indentUnit.length else 0
+    val effectiveIndentChars = maxOf(editorStyle.firstLineIndentChars, autoIndentChars)
     val transformation = remember(
         editorStyle,
+        effectiveIndentChars,
         paragraphSettings,
         findMatches,
         activeMatch,
@@ -334,7 +344,7 @@ fun EditorScreen(
         dimColor,
     ) {
         EditorDisplayTransformation(
-            firstLineIndentChars = editorStyle.firstLineIndentChars,
+            firstLineIndentChars = effectiveIndentChars,
             paragraphGapEnabled = editorStyle.paragraphGapEnabled,
             paragraphGap = if (editorStyle.paragraphGapEnabled) {
                 editorStyle.paragraphGapSp.sp
@@ -422,10 +432,6 @@ fun EditorScreen(
             }
         }
     }
-    val inputSettings by editorPreferences.inputSettings
-        .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
-    val quickActions by editorPreferences.quickActions
-        .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
     val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
     val copyDoneMessage = stringResource(R.string.editor_copy_all_done)
     val copyEmptyMessage = stringResource(R.string.editor_copy_all_empty)
@@ -789,6 +795,7 @@ fun EditorScreen(
                         caretOffset = viewModel.textState.selection.end,
                         source = viewModel.textState.text,
                         paragraphGapEnabled = editorStyle.paragraphGapEnabled,
+                        indentChars = effectiveIndentChars,
                         scrollState = scrollState,
                         color = MaterialTheme.colorScheme.primary,
                         caretHeight = caretHeight,
@@ -813,10 +820,11 @@ fun EditorScreen(
                             .fillMaxSize()
                             .padding(innerPadding)
                             .fillMaxSize()
+                            // 与正文完全同一套内边距，任何排版调整都不会让线条整体偏移
                             .padding(
                                 start = bodyHorizontalPadding,
                                 end = bodyHorizontalPadding,
-                                top = 16.dp,
+                                top = 4.dp,
                                 bottom = 16.dp + bodyBottomPadding,
                             ),
                     )

@@ -477,7 +477,7 @@
     <string name="editor_line_empty">当前行没有内容</string>
     <string name="editor_line_move_edge">已经到头了</string>
     <string name="editor_symbol_bar">插入符号栏</string>
-    <string name="editor_smart_indent">换行智能缩进</string>
+    <string name="editor_smart_indent">段落首行缩进</string>
     <string name="editor_bracket_exit">双符号回车跳出</string>
     <string name="editor_title_undo">撤销标题修改</string>
     <string name="editor_title_redo">重做标题修改</string>
@@ -679,6 +679,16 @@
     <string name="settings_theme_palette_moss">苔绿</string>
     <string name="settings_theme_palette_iris">鸢尾</string>
     <string name="settings_theme_palette_jade">翡翠</string>
+    <string name="settings_theme_palette_cocoa">可可</string>
+    <string name="settings_theme_palette_mint">薄荷</string>
+    <string name="settings_theme_palette_wine">酒红</string>
+    <string name="settings_theme_palette_copper">赤铜</string>
+    <string name="settings_theme_palette_slate">青灰</string>
+    <string name="settings_theme_palette_lilac">丁香</string>
+    <string name="settings_theme_palette_sepia">茶褐</string>
+    <string name="settings_theme_palette_peach">桃夭</string>
+    <string name="settings_theme_palette_indigo">靛青</string>
+    <string name="settings_theme_palette_fern">蕨绿</string>
     <string name="editor_quick_reader">阅读模式</string>
     <string name="editor_quick_outline">大纲</string>
     <string name="editor_quick_graph">白板</string>

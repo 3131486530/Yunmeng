@@ -8,15 +8,19 @@ package com.Yunmeng.love.core.editor
  * 因此撤销粒度、光标位置与输入法行为仍由框架原生逻辑托管。
  */
 data class EditorInputSettings(
-    /** 换行后自动延续段落缩进。 */
+    /**
+     * 段落首行是否自动缩进。
+     *
+     * 缩进不在正文里写字：由 [EditorDisplayTransformation] 在渲染结果中插入全角空格，
+     * 因此退格删不掉、字数统计也不算，切换设置立即还原。
+     */
     val smartIndentEnabled: Boolean = DEFAULT_SMART_INDENT_ENABLED,
-    /** 上一行没有缩进时，新段落默认补上的缩进单位。 */
+    /** 每个段落首行的缩进宽度，按该字符串的字符数折算成全角空格。 */
     val indentUnit: String = DEFAULT_INDENT_UNIT,
     /**
      * 排版面板的首行缩进是否已在显示层生效。
      *
-     * 开启时新段落由 [EditorDisplayTransformation] 的 ParagraphStyle 自动缩进，
-     * 输入层不再重复写入空白，避免一段缩进两份。
+     * 兼容旧调用保留；当前所有首行缩进都由 [EditorDisplayTransformation] 渲染，输入层不写空白。
      */
     val displayFirstLineIndent: Boolean = DEFAULT_DISPLAY_FIRST_LINE_INDENT,
     /** 在成对符号之间换行时，直接跳出到闭合符号之后另起一行。 */

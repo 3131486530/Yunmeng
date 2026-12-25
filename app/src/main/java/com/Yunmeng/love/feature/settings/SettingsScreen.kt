@@ -722,4 +722,14 @@ private fun paletteLabelRes(palette: ThemePalette): Int = when (palette) {
     ThemePalette.Moss -> R.string.settings_theme_palette_moss
     ThemePalette.Iris -> R.string.settings_theme_palette_iris
     ThemePalette.Jade -> R.string.settings_theme_palette_jade
+    ThemePalette.Cocoa -> R.string.settings_theme_palette_cocoa
+    ThemePalette.Mint -> R.string.settings_theme_palette_mint
+    ThemePalette.Wine -> R.string.settings_theme_palette_wine
+    ThemePalette.Copper -> R.string.settings_theme_palette_copper
+    ThemePalette.Slate -> R.string.settings_theme_palette_slate
+    ThemePalette.Lilac -> R.string.settings_theme_palette_lilac
+    ThemePalette.Sepia -> R.string.settings_theme_palette_sepia
+    ThemePalette.Peach -> R.string.settings_theme_palette_peach
+    ThemePalette.Indigo -> R.string.settings_theme_palette_indigo
+    ThemePalette.Fern -> R.string.settings_theme_palette_fern
 }

@@ -25,12 +25,6 @@ class EditorInputTransformation(
     private val settings: EditorInputSettings = EditorInputSettings(),
 ) : InputTransformation {
 
-    /**
-     * 记住的段落缩进：用户在哪一段写下的缩进，后面连续回车都沿用，
-     * 不再依赖上一物理行是否还留着前导空白。
-     */
-    private var rememberedIndent: String = settings.indentUnit
-
     override fun TextFieldBuffer.transformInput() {
         val lengthDelta = length - originalText.length
         // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
@@ -43,12 +37,12 @@ class EditorInputTransformation(
         if (newlineIndex >= 0) {
             val caret = newlineIndex + 1
             if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, newlineIndex, caret)) return
-            if (settings.smartIndentEnabled) applySmartIndent(current, newlineIndex)
+            // 段落缩进完全由显示层渲染，正文里不写任何空白字符，
+            // 回车后自然就是缩进后的段落，缩进也删不掉、不计入字数
             return
         }
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
-        if (settings.smartIndentEnabled) retrySmartIndent()
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */
@@ -56,23 +50,6 @@ class EditorInputTransformation(
         if (removedLength != 0 || inserted.isEmpty()) return -1
         if (inserted.last() != NEWLINE_CHAR) return -1
         return start + inserted.lastIndex
-    }
-
-    /**
-     * 兜底路径：部分输入法提交换行时长度变化不止一，或走了替换组合区的写法，
-     * 上面按 delta 判定的分支会放过。这里以光标左侧是否出现新换行判定。
-     */
-    private fun TextFieldBuffer.retrySmartIndent(): Boolean {
-        if (length <= originalText.length) return false
-        val caret = selection.end
-        if (caret <= 0 || caret > length) return false
-        val newlineIndex = caret - 1
-        val content = asCharSequence()
-        if (content[newlineIndex] != NEWLINE_CHAR) return false
-        // 换行在编辑前就存在（撤销、重做、光标移动）时不再补缩进
-        if (newlineIndex < originalText.length && originalText[newlineIndex] == NEWLINE_CHAR) return false
-        applySmartIndent(content, newlineIndex)
-        return true
     }
 
     /**
@@ -119,73 +96,6 @@ class EditorInputTransformation(
         // 撤掉这次换行，闭符号随之前移一位，光标停在它右边（即原下标处）
         replace(insertStart, caret, "")
         selection = TextRange(closeIndex)
-        return true
-    }
-
-    /**
-     * 换行后延续上一行缩进；上一行没有缩进时补默认缩进单位。
-     *
-     * 上一行有缩进就一定延续，行尾回车也照做（正文里的缩进必须落在新行行首，
-     * 否则新行顶格，看起来就像缩进没生效）。
-     */
-    private fun TextFieldBuffer.applySmartIndent(current: CharSequence, newlineIndex: Int) {
-        val caret = newlineIndex + 1
-        // 上一段落（跳过段间空行）的前导空白；上一段落存在缩进时以它为准
-        val paragraphIndent = paragraphIndentBefore(current, newlineIndex)
-        if (paragraphIndent.isNotEmpty()) rememberedIndent = paragraphIndent
-        val nextChar = current.getOrNull(caret)
-        val indent = when {
-            paragraphIndent.isNotEmpty() -> paragraphIndent
-            // 上一段落顶格时用记住的段落缩进，保证连续回车后仍延续同一缩进
-            rememberedIndent.isNotEmpty() -> rememberedIndent
-            // 首行缩进已在显示层生效时不再写入空白，避免一段两份缩进
-            settings.displayFirstLineIndent -> return
-            // 光标后面没有内容（行尾新建段落）时也不留尾随空白
-            nextChar == null || nextChar == NEWLINE_CHAR -> return
-            else -> settings.indentUnit
-        }
-        if (indent.isEmpty()) return
-        // 下一行已经带相同缩进时不重复叠加
-        if (startsWithAt(current, caret, indent)) {
-            rememberedIndent = indent
-            return
-        }
-        replace(caret, caret, indent)
-        selection = TextRange(caret + indent.length)
-        rememberedIndent = indent
-    }
-
-    /**
-     * 取 [newlineIndex] 处换行所在行（即上一行）的前导空白。
-     *
-     * 返回 null 表示上一行是空行；返回空串表示上一行顶格。
-     */
-    private fun paragraphIndentBefore(current: CharSequence, newlineIndex: Int): String {
-        var end = newlineIndex
-        while (end > 0) {
-            var lineStart = end - 1
-            while (lineStart >= 0 && current[lineStart] != NEWLINE_CHAR) lineStart--
-            lineStart++
-            val builder = StringBuilder()
-            var index = lineStart
-            while (index < end && current[index] in EditorInputSettings.INDENT_CHARS) {
-                builder.append(current[index])
-                index++
-            }
-            // 找到有实际内容的上一行，直接返回它的前导空白
-            if (index < end) return builder.toString()
-            // 空行没有缩进可言，继续向上找上一段落
-            end = lineStart - 1
-        }
-        return ""
-    }
-
-    /** 判断 [start] 起是否正好是 [target]。 */
-    private fun startsWithAt(current: CharSequence, start: Int, target: String): Boolean {
-        if (start + target.length > current.length) return false
-        for (offset in target.indices) {
-            if (current[start + offset] != target[offset]) return false
-        }
         return true
     }
 
