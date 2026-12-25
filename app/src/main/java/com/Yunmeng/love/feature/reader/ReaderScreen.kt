@@ -66,9 +66,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -82,11 +84,13 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderDisplayText
 import com.Yunmeng.love.core.reader.ReaderPaginator
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
+import com.Yunmeng.love.feature.editor.PagedLineRules
 import com.Yunmeng.love.feature.editor.toColor
 import com.Yunmeng.love.feature.editor.toTextAlign
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
@@ -270,12 +274,58 @@ fun ReadingScreen(
             color = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb),
         )
     }
+    // 正文显示层样式完全跟随写作台章节编辑器：句首放大比例、对话高亮颜色、段首缩进字数、
+    // 行间线条与正文留白都取同一份 EditorStyle，阅读页不再有自己的排版口径。
+    val accentColor = MaterialTheme.colorScheme.primary
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val bodyColor = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb)
+    val dialogueColor = style.dialogueHighlightColor.toColor(accentColor, style.dialogueCustomColorArgb)
+    // 句首强调只有放大一种形态，与编辑器保持同一条判定：关闭或放大比例为 0 时不着样式。
+    val sentenceLeadStyle = remember(style.sentenceLeadEnabled, style.sentenceLeadScale, style.fontSizeSp, style.letterSpacingEm) {
+        if (!style.sentenceLeadEnabled || style.sentenceLeadScale <= EditorStyle.MIN_SENTENCE_LEAD_SCALE) {
+            null
+        } else {
+            SpanStyle(
+                fontSize = (style.fontSizeSp * style.sentenceLeadScale).sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = style.letterSpacingEm.em,
+            )
+        }
+    }
+    val lineRuleColor = remember(style.lineRuleColor, bodyColor, accentColor, mutedColor) {
+        style.lineRuleColor.toColor(
+            bodyColor = bodyColor,
+            accentColor = accentColor,
+            mutedColor = mutedColor,
+        )
+    }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
 
     val chapterText = currentChapter?.content.orEmpty()
-    val paragraphStarts = remember(chapterText) { ReaderPaginator.paragraphStartsOf(chapterText) }
+    // 段首缩进与编辑器一样固定插入全角空格，只存在于展示文本里。
+    val indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
+    val displayText = remember(chapterText) { ReaderDisplayText.displayTextOf(chapterText, indentChars) }
+    // 整章只构建一次带样式的文本：句首放大改变字宽，分页必须按带样式的文本排版才与真实渲染一致。
+    val styledChapter = remember(
+        chapterText,
+        displayText,
+        indentChars,
+        sentenceLeadStyle,
+        style.dialogueHighlightEnabled,
+        dialogueColor,
+    ) {
+        ReaderDisplayText.styleOf(
+            source = chapterText,
+            displayText = displayText,
+            indentChars = indentChars,
+            sentenceLeadStyle = sentenceLeadStyle,
+            dialogueColor = if (style.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
+        )
+    }
+    // 段落起点按展示文本计算：缩进不增删换行符，段落索引与正文章节一致。
+    val paragraphStarts = remember(displayText) { ReaderPaginator.paragraphStartsOf(displayText) }
 
     var pages by remember(currentChapter?.id) { mutableStateOf<List<ReaderPage>>(emptyList()) }
     var pageIndex by remember(currentChapter?.id) { mutableIntStateOf(0) }
@@ -288,7 +338,22 @@ fun ReadingScreen(
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
     val context = LocalContext.current
-    val pageText = pages.getOrNull(pageIndex)?.textOf(chapterText).orEmpty()
+    // 当前页直接取整章带样式文本的切片，span 随切片一起带过来，页内不再重复判定。
+    val pageSlice: AnnotatedString = remember(pages, pageIndex, styledChapter) {
+        val page = pages.getOrNull(pageIndex)
+        if (page == null) {
+            AnnotatedString("")
+        } else {
+            styledChapter.subSequence(
+                page.startOffset.coerceIn(0, styledChapter.length),
+                page.endOffset.coerceIn(0, styledChapter.length),
+            )
+        }
+    }
+    val pageText = pageSlice.text
+    var pageLayout by remember(currentChapter?.id, pageIndex) {
+        mutableStateOf<TextLayoutResult?>(null)
+    }
 
     val speech = remember { ReaderSpeechController(context) }
     DisposableEffect(Unit) { onDispose { speech.release() } }
@@ -298,6 +363,7 @@ fun ReadingScreen(
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
     val highlightedPage: AnnotatedString = remember(
+        pageSlice,
         pageText,
         speechState.speaking,
         speechState.sentenceIndex,
@@ -307,11 +373,12 @@ fun ReadingScreen(
         val range = speechState.sentences.getOrNull(speechState.sentenceIndex)
         if (speechState.speaking && speechState.spokenText == pageText && range != null && range.last < pageText.length) {
             buildAnnotatedString {
-                append(pageText)
+                // 先带上整章样式（句首放大、对话高亮），再叠朗读背景色
+                append(pageSlice)
                 addStyle(SpanStyle(background = palette.content.copy(alpha = 0.14f)), range.first, range.last + 1)
             }
         } else {
-            AnnotatedString(pageText)
+            pageSlice
         }
     }
 
@@ -420,19 +487,22 @@ fun ReadingScreen(
                     .background(palette.background)
                     .padding(padding),
             ) {
-                val horizontalPadding = 22.dp
+                // 左右内边距与正文底部留白都取编辑器偏好，阅读页不再固定 22dp。
+                val horizontalPadding = style.horizontalPaddingDp.dp
                 val verticalPadding = 16.dp
                 val footerHeight = 26.dp
+                val bodyBottomPadding = style.bottomPaddingDp.dp
                 val textWidthPx = with(density) {
                     (maxWidth - horizontalPadding * 2).roundToPx().coerceAtLeast(0)
                 }
                 val textHeightPx = with(density) {
-                    (maxHeight - verticalPadding * 2 - footerHeight).roundToPx().coerceAtLeast(0)
+                    (maxHeight - verticalPadding * 2 - footerHeight - bodyBottomPadding).roundToPx()
+                        .coerceAtLeast(0)
                 }
 
-                val paginated = remember(chapterText, bodyStyle, textWidthPx, textHeightPx) {
+                val paginated = remember(styledChapter, bodyStyle, textWidthPx, textHeightPx) {
                     ReaderPaginator.paginate(
-                        text = chapterText,
+                        text = styledChapter,
                         measurer = measurer,
                         style = bodyStyle,
                         widthPx = textWidthPx,
@@ -510,10 +580,21 @@ fun ReadingScreen(
                                 style = bodyStyle,
                                 // 字色由编辑器排版决定，这里不再用阅读页配色覆盖。
                                 color = Color.Unspecified,
+                                onTextLayout = { result -> pageLayout = result },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clipToBounds(),
                             )
+                            // 行间线条与编辑器同源：位置取自这一页的真实排版结果。
+                            if (style.lineRuleEnabled) {
+                                PagedLineRules(
+                                    layout = pageLayout,
+                                    color = lineRuleColor,
+                                    alpha = style.lineRuleAlpha,
+                                    style = style.lineRuleStyle,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                     // 底部只保留页码，放在原先章节位置（右端）。

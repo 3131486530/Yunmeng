@@ -69,18 +69,40 @@ object ReaderPaginator {
         widthPx: Int,
         heightPx: Int,
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    ): List<ReaderPage> = paginate(
+        text = AnnotatedString(text),
+        measurer = measurer,
+        style = style,
+        widthPx = widthPx,
+        heightPx = heightPx,
+        layoutDirection = layoutDirection,
+    )
+
+    /**
+     * 带显示层样式的分页：句首放大改变了字宽，必须先带样式排版再切行，
+     * 否则切页边界会与阅读页真实排版不一致，出现半行或串行。
+     */
+    fun paginate(
+        text: AnnotatedString,
+        measurer: TextMeasurer,
+        style: TextStyle,
+        widthPx: Int,
+        heightPx: Int,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     ): List<ReaderPage> {
-        if (text.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
+        val raw = text.text
+        if (raw.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
 
         val layout: TextLayoutResult = measurer.measure(
-            text = AnnotatedString(text),
+            text = text,
             style = style,
             constraints = Constraints(maxWidth = widthPx),
             layoutDirection = layoutDirection,
+            skipCache = true,
         )
         if (layout.lineCount <= 0) return emptyList()
 
-        val starts = paragraphStartsOf(text)
+        val starts = paragraphStartsOf(raw)
         val pages = ArrayList<ReaderPage>(16)
 
         var pageStart = 0
@@ -107,12 +129,12 @@ object ReaderPaginator {
             pageFirstLine = line
         }
 
-        if (pageStart < text.length || pages.isEmpty()) {
+        if (pageStart < raw.length || pages.isEmpty()) {
             pages.add(
                 ReaderPage(
-                    startOffset = pageStart.coerceAtMost(text.length),
-                    endOffset = text.length,
-                    paragraphIndex = paragraphIndexFor(starts, pageStart.coerceAtMost(text.length)),
+                    startOffset = pageStart.coerceAtMost(raw.length),
+                    endOffset = raw.length,
+                    paragraphIndex = paragraphIndexFor(starts, pageStart.coerceAtMost(raw.length)),
                 ),
             )
         }

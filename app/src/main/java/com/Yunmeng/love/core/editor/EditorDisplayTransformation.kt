@@ -210,7 +210,7 @@ class EditorDisplayTransformation(
         sentenceLeadStyle?.let { leadStyle ->
             var leadApplied = 0
             // 句首必然是单字，收集结果直接是源下标，省掉区间对象装箱
-            val leadPositions = collectSentenceLeadRanges(source)
+            val leadPositions = sentenceLeadPositions(source)
             for (leadPosition in leadPositions) {
                 if (leadApplied >= MAX_SENTENCE_LEADS) break
                 val leadStart = map(leadPosition)
@@ -239,7 +239,7 @@ class EditorDisplayTransformation(
         // 对话高亮：放在专注模式淡化之后应用，引号内的文字始终显示对话色，
         // 不会被淡化压成与正文一样的灰黑，保证对话在任意模式下都能分辨。
         if (dialogueHighlight && dialogueColor.isSpecified) {
-            val ranges = collectDialogueRanges(source)
+            val ranges = dialoguePairs(source)
             var applied = 0
             // 平坦数组按 [open, close] 成对存放，两两前进
             var pairIndex = 0
@@ -270,117 +270,6 @@ class EditorDisplayTransformation(
             }
             drawn++
         }
-    }
-
-    /**
-     * 找出成对引号包住的对话区间，返回平坦数组，每两个元素为一组的源下标（两端含引号）。
-     *
-     * 原来返回 List<IntRange>，长篇对话密集的章节每按键最多装箱五百个区间对象；
-     * 显示变换每次输入都会重跑，这里改成平坦 IntArray，读取时按下标取，不再产生对象。
-     *
-     * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
-     * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
-     */
-    private fun collectDialogueRanges(source: CharSequence): IntArray {
-        val n = source.length
-        if (n < 3) return EMPTY_INTS
-        val result = IntList(32)
-        // 每个引号对占一个槽位，记录当前未闭合左引号的源位置。
-        // 原来每次按键都要新建一个 HashMap，这里换成定长数组，八对引号足够用。
-        val opens = IntArray(DIALOGUE_OPEN_CHARS.size) { -1 }
-        var index = 0
-        while (index < n) {
-            val char = source[index]
-            val slot = DIALOGUE_SLOT[char] ?: -1
-            if (slot >= 0) {
-                val openChar = DIALOGUE_OPEN_CHARS[slot]
-                val closeChar = DIALOGUE_CLOSE_CHARS[slot]
-                val paired = opens[slot]
-                if (char == openChar) {
-                    if (openChar == closeChar) {
-                        // 英文直引号左右同形，先出现的当左引号，配到就成区间
-                        if (paired < 0) {
-                            opens[slot] = index
-                        } else {
-                            appendDialogueRange(result, source, paired, index)
-                            opens[slot] = -1
-                        }
-                    } else if (paired < 0) {
-                        // 同类左引号重复出现时不顶掉已有起点
-                        opens[slot] = index
-                    }
-                } else if (char == closeChar && paired >= 0) {
-                    appendDialogueRange(result, source, paired, index)
-                    opens[slot] = -1
-                }
-            }
-            index++
-        }
-        return result.toArray()
-    }
-
-    /**
-     * 找出每个句子的第一个字，返回这些字的源下标。
-     *
-     * 原来返回 List<IntRange>，长篇密集标点时每按键最多装箱三千个区间对象；
-     * 句首必然是单字，直接用下标数组表示，省掉全部装箱。
-     *
-     * 句子边界为分句标点（，。；：！？…）与换行；章节开头、换行后、标点后都算新句子。
-     * 行首空白与引号括号本身不放大，标记其后的第一个正文字，例如「你好，世界！」只放大你、世。
-     */
-    private fun collectSentenceLeadRanges(source: CharSequence): IntArray {
-        val n = source.length
-        if (n == 0) return EMPTY_INTS
-        val result = IntList(64)
-        var expectLead = true
-        var index = 0
-        while (index < n && result.size < MAX_SENTENCE_LEADS) {
-            val char = source[index]
-            if (char == '\n' || char == '\r') {
-                expectLead = true
-                index++
-                continue
-            }
-            if (char in SENTENCE_TERMINATORS) {
-                expectLead = true
-                index++
-                continue
-            }
-            if (isLeadPadding(char)) {
-                index++
-                continue
-            }
-            // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上。
-            if (char in QUOTE_BRACKETS) {
-                index++
-                continue
-            }
-            if (expectLead) {
-                result.add(index)
-                expectLead = false
-            }
-            index++
-        }
-        return result.toArray()
-    }
-
-    private fun isLeadPadding(char: Char): Boolean =
-        char == ' ' || char == '\t' || char == '\u3000'
-
-    private fun appendDialogueRange(
-        result: IntList,
-        source: CharSequence,
-        open: Int,
-        close: Int,
-    ) {
-        if (result.size >= MAX_DIALOGUE_RANGES * 2) return
-        // 只有引号没有内容是空对话，不算
-        if (close <= open + 1) return
-        for (index in open..close) {
-            if (source[index] == '\n' || source[index] == '\r') return
-        }
-        result.add(open)
-        result.add(close)
     }
 
     /** 找出所有「单换行分段、且下一行非空」的位置，这些位置需要在显示层补一个空行。 */
@@ -425,6 +314,8 @@ class EditorDisplayTransformation(
          * 这样新建章节或回车换行后，还没输入任何字就已经看到缩进，不需要先打字才出现。
          * 手打过缩进的段落不再叠加，避免显示层缩进和正文空白叠成两份。
          */
+        fun paragraphIndents(source: CharSequence): IntArray = indentPositions(source)
+
         private fun indentPositions(source: CharSequence): IntArray {
             val result = IntList(16)
             val n = source.length
@@ -535,6 +426,125 @@ class EditorDisplayTransformation(
                 put(entry.value, slot)
             }
         }
+
+        /**
+         * 以下三个判定与坐标换算同时供写作台章节编辑器与阅读页正文使用。
+         *
+         * 阅读页不走 OutputTransformation，而是在整章文本上先插入段首缩进、
+         * 再按同一套句首/对话规则套 SpanStyle，因此规则必须只有这一份实现，
+         * 否则两边字号放大位置与对话着色范围会分叉。
+         */
+        /**
+         * 找出成对引号包住的对话区间，返回平坦数组，每两个元素为一组的源下标（两端含引号）。
+         *
+         * 原来返回 List<IntRange>，长篇对话密集的章节每按键最多装箱五百个区间对象；
+         * 显示变换每次输入都会重跑，这里改成平坦 IntArray，读取时按下标取，不再产生对象。
+         *
+         * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
+         * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
+         */
+        fun dialoguePairs(source: CharSequence): IntArray {
+            val n = source.length
+            if (n < 3) return EMPTY_INTS
+            val result = IntList(32)
+            // 每个引号对占一个槽位，记录当前未闭合左引号的源位置。
+            // 原来每次按键都要新建一个 HashMap，这里换成定长数组，八对引号足够用。
+            val opens = IntArray(DIALOGUE_OPEN_CHARS.size) { -1 }
+            var index = 0
+            while (index < n) {
+                val char = source[index]
+                val slot = DIALOGUE_SLOT[char] ?: -1
+                if (slot >= 0) {
+                    val openChar = DIALOGUE_OPEN_CHARS[slot]
+                    val closeChar = DIALOGUE_CLOSE_CHARS[slot]
+                    val paired = opens[slot]
+                    if (char == openChar) {
+                        if (openChar == closeChar) {
+                            // 英文直引号左右同形，先出现的当左引号，配到就成区间
+                            if (paired < 0) {
+                                opens[slot] = index
+                            } else {
+                                appendDialogueRange(result, source, paired, index)
+                                opens[slot] = -1
+                            }
+                        } else if (paired < 0) {
+                            // 同类左引号重复出现时不顶掉已有起点
+                            opens[slot] = index
+                        }
+                    } else if (char == closeChar && paired >= 0) {
+                        appendDialogueRange(result, source, paired, index)
+                        opens[slot] = -1
+                    }
+                }
+                index++
+            }
+            return result.toArray()
+        }
+
+        /**
+         * 找出每个句子的第一个字，返回这些字的源下标。
+         *
+         * 原来返回 List<IntRange>，长篇密集标点时每按键最多装箱三千个区间对象；
+         * 句首必然是单字，直接用下标数组表示，省掉全部装箱。
+         *
+         * 句子边界为分句标点（，。；：！？…）与换行；章节开头、换行后、标点后都算新句子。
+         * 行首空白与引号括号本身不放大，标记其后的第一个正文字，例如「你好，世界！」只放大你、世。
+         */
+        fun sentenceLeadPositions(source: CharSequence): IntArray {
+            val n = source.length
+            if (n == 0) return EMPTY_INTS
+            val result = IntList(64)
+            var expectLead = true
+            var index = 0
+            while (index < n && result.size < MAX_SENTENCE_LEADS) {
+                val char = source[index]
+                if (char == '\n' || char == '\r') {
+                    expectLead = true
+                    index++
+                    continue
+                }
+                if (char in SENTENCE_TERMINATORS) {
+                    expectLead = true
+                    index++
+                    continue
+                }
+                if (isLeadPadding(char)) {
+                    index++
+                    continue
+                }
+                // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上。
+                if (char in QUOTE_BRACKETS) {
+                    index++
+                    continue
+                }
+                if (expectLead) {
+                    result.add(index)
+                    expectLead = false
+                }
+                index++
+            }
+            return result.toArray()
+        }
+
+        private fun isLeadPadding(char: Char): Boolean =
+            char == ' ' || char == '\t' || char == '\u3000'
+
+        private fun appendDialogueRange(
+            result: IntList,
+            source: CharSequence,
+            open: Int,
+            close: Int,
+        ) {
+            if (result.size >= MAX_DIALOGUE_RANGES * 2) return
+            // 只有引号没有内容是空对话，不算
+            if (close <= open + 1) return
+            for (index in open..close) {
+                if (source[index] == '\n' || source[index] == '\r') return
+            }
+            result.add(open)
+            result.add(close)
+        }
+
 
         /** 空的位置数组常量，避免「没有任何插入点」时反复新建空数组。 */
         val EMPTY_INTS: IntArray = IntArray(0)

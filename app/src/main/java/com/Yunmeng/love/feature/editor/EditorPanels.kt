@@ -249,6 +249,48 @@ fun EditorLineRules(
     }
 }
 
+/**
+ * 分页阅读页的行间线条：与写作台正文同一套绘制规则，只是整页不滚动，取滚动偏移为 0。
+ *
+ * 位置同样取自真实排版结果，字号、行高、字体变化都只让线条跟着那一行走。
+ */
+@Composable
+fun PagedLineRules(
+    layout: TextLayoutResult?,
+    color: Color,
+    alpha: Float,
+    style: EditorLineRuleStyle,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.clipToBounds()) {
+        if (layout == null) return@Canvas
+        val ruleColor = color.copy(alpha = alpha)
+        val strokeWidth = LINE_RULE_STROKE_WIDTH.dp.toPx()
+        val visibleBottom = size.height
+        val lineCount = layout.lineCount
+        val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
+        var index = 0
+        while (index < lineCount) {
+            val top = layout.getLineTop(index)
+            val bottom = layout.getLineBottom(index)
+            if (top > visibleBottom) break
+            if (bottom - top >= minLineHeight) {
+                val y = bottom - strokeWidth
+                if (y >= 0f) {
+                    drawRule(
+                        ruleColor = ruleColor,
+                        style = style,
+                        strokeWidth = strokeWidth,
+                        y = y,
+                        width = size.width,
+                    )
+                }
+            }
+            index++
+        }
+    }
+}
+
 /** 低于该行高的行（段间空行占位）不画行间线条。 */
 private val LINE_RULE_MIN_LINE_HEIGHT = 4.dp
 
