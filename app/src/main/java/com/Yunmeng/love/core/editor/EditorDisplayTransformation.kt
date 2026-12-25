@@ -38,7 +38,10 @@ class EditorDisplayTransformation(
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
-        val source = asCharSequence()
+        // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
+        // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
+        // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。
+        val source: CharSequence = asCharSequence().toString()
         val sourceLength = source.length
         if (sourceLength == 0) {
             // 空章节同样要看到段首缩进：正文一个字都没有时也把缩进渲染出来。
