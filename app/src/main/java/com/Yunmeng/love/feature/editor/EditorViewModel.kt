@@ -159,13 +159,19 @@ class EditorViewModel(
         }
         var applied = 0
         var batchSize = STREAM_FIRST_BATCH_CHARS
+        var firstBatch = true
         while (applied < content.length) {
             val end = minOf(content.length, applied + batchSize)
             val from = applied
             val chunk = content.substring(from, end)
+            // firstBatch 在 edit 块里读取，先落成局部不可变值
+            val resetSelection = firstBatch
+            firstBatch = false
             textState.edit {
                 replace(from, length, chunk)
-                selection = TextRange(0)
+                // 只有首批要显式把光标放回开头；后续批次是往末尾追加，光标本来就在 0，
+                // 每批都写一遍只是让光标层与滚动状态多一次无谓重算
+                if (resetSelection) selection = TextRange(0)
             }
             applied = end
             if (applied < content.length) {
