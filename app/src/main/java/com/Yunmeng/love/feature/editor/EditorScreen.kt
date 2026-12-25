@@ -514,9 +514,9 @@ fun EditorScreen(
                             label = stringResource(R.string.editor_more),
                             onClick = { showMoreMenu = true },
                         )
-                        // Expressive 菜单：外观与功能入口 / 输入与视图开关 / 行操作 / 创作辅助各成一块，
+                        // Expressive 菜单：外观与功能入口 / 输入与视图开关 / 行操作 / 创作辅助 / 复制全文与新建章节各成一块，
                         // 排版、整理段落与快捷功能栏自定义都收进这里，顶栏只留高频入口。
-                        val menuGroupCount = 5
+                        val menuGroupCount = 6
                         ExpressiveMenuSheet(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
@@ -673,6 +673,39 @@ fun EditorScreen(
                                     },
                                     text = { Text(stringResource(R.string.editor_more_name_gen)) },
                                     shape = ExpressiveMenuItemShape(0, 1),
+                                )
+                            }
+                            ExpressiveMenuGroupGap()
+                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(5, menuGroupCount)) {
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        handleQuickAction(EditorQuickAction.NewChapter)
+                                    },
+                                    text = { Text(stringResource(R.string.editor_quick_new_chapter)) },
+                                    shape = ExpressiveMenuItemShape(0, 2),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        handleQuickAction(EditorQuickAction.CopyAll)
+                                    },
+                                    text = { Text(stringResource(R.string.editor_quick_copy_all)) },
+                                    shape = ExpressiveMenuItemShape(1, 2),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -865,8 +898,8 @@ fun EditorScreen(
 /** 底部工具栏行高，与顶部紧凑固定头保持一致。 */
 private val BOTTOM_TOOL_BAR_HEIGHT = 38.dp
 
-/** 快捷功能栏占屏宽的比例：要求固定为三分之一。 */
-private const val QUICK_BAR_WIDTH_FRACTION = 1f / 3f
+/** 快捷功能栏占屏宽的比例：与符号栏各占一半。 */
+private const val QUICK_BAR_WIDTH_FRACTION = 1f / 2f
 
 /** 长按提示的统一外壳：长按弹说明，短按行为交给内容自己处理。 */
 @OptIn(ExperimentalMaterial3Api::class)

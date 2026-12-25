@@ -123,22 +123,6 @@ class EditorDisplayTransformation(
             }
         }
 
-        // 对话高亮：把成对引号包住的文字改成对话色，先于专注模式淡化应用，
-        // 因此非当前段落里的对话仍会被淡化，不会抢走专注模式的视觉焦点。
-        if (dialogueHighlight && dialogueColor.isSpecified) {
-            val ranges = collectDialogueRanges(source)
-            var applied = 0
-            for (dialogueRange in ranges) {
-                if (applied >= MAX_DIALOGUE_RANGES) break
-                val start = map(dialogueRange.start)
-                val endExclusive = map(dialogueRange.last + 1)
-                if (endExclusive > start) {
-                    addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
-                    applied++
-                }
-            }
-        }
-
         // 专注模式：只把当前段落以外的文字颜色压暗，字号、字宽、行高一律不动，
         // 因此不会引起任何排版位移；段落范围为空或全文都属当前段落时完全不淡化。
         val range = focusRange
@@ -150,6 +134,22 @@ class EditorDisplayTransformation(
             }
             if (focusEnd < sourceLength) {
                 addStyle(SpanStyle(color = dimColor), map(focusEnd), map(sourceLength))
+            }
+        }
+
+        // 对话高亮：放在专注模式淡化之后应用，引号内的文字始终显示对话色，
+        // 不会被淡化压成与正文一样的灰黑，保证对话在任意模式下都能分辨。
+        if (dialogueHighlight && dialogueColor.isSpecified) {
+            val ranges = collectDialogueRanges(source)
+            var applied = 0
+            for (dialogueRange in ranges) {
+                if (applied >= MAX_DIALOGUE_RANGES) break
+                val start = map(dialogueRange.start)
+                val endExclusive = map(dialogueRange.last + 1)
+                if (endExclusive > start) {
+                    addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
+                    applied++
+                }
             }
         }
 
