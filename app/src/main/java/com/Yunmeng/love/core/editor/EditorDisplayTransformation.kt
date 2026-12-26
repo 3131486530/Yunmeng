@@ -126,12 +126,12 @@ class EditorDisplayLayout internal constructor(
     fun insertText(index: Int): String = if (gapFlags[index]) gapText else indentText
 
     /**
-     * 该源坐标上是否插入了段首缩进。
+     * 该源坐标上是否有插入（段首缩进或自动空一行的空行）。
      *
-     * 只认缩进点，不认空行点：空行点压在上一段末尾那个换行之前，光标本来就该停在它左边，
-     * 把光标算到空行后面会让点段末时看着像跳到了下一行。
+     * 空行与缩进都落在段落起点上，光标停在段落起点时统一挪到插入内容右侧：
+     * 缩进在前、空行在后，换算结果正好是「缩进右边、正文字符之前」。
      */
-    fun hasIndentAt(position: Int): Boolean {
+    fun hasInsertAt(position: Int): Boolean {
         var low = 0
         var high = positions.size - 1
         while (low <= high) {
@@ -140,23 +140,7 @@ class EditorDisplayLayout internal constructor(
             when {
                 value < position -> low = middle + 1
                 value > position -> high = middle - 1
-                else -> return !gapFlags[middle]
-            }
-        }
-        return false
-    }
-
-    /** 该源坐标上是否插入了自动空一行的那一个换行（压在上一段末尾换行之前）。 */
-    fun hasGapAt(position: Int): Boolean {
-        var low = 0
-        var high = positions.size - 1
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            val value = positions[middle]
-            when {
-                value < position -> low = middle + 1
-                value > position -> high = middle - 1
-                else -> return gapFlags[middle]
+                else -> return true
             }
         }
         return false
@@ -166,17 +150,6 @@ class EditorDisplayLayout internal constructor(
     fun map(position: Int): Int {
         val clamped = position.coerceIn(0, sourceLength)
         return clamped + prefixLengths[countBefore(clamped)]
-    }
-
-    /**
-     * 源坐标换算到显示坐标，但不算「这个位置自身」的插入。
-     *
-     * 光标停在上一段末尾那个换行之前时用这个：那一处插入的正是自动空一行，
-     * 算进去光标就被顶到空行上，看着像跳到了下一行。
-     */
-    fun mapBeforeInsertion(position: Int): Int {
-        val clamped = position.coerceIn(0, sourceLength)
-        return clamped + prefixLengths[countStrictlyBefore(clamped)]
     }
 
     /** 按计划把正文渲染成显示文本，阅读页（只读、没有输入缓冲区）用它。 */
@@ -192,23 +165,6 @@ class EditorDisplayLayout internal constructor(
         }
         if (cursor < sourceLength) builder.append(source, cursor, sourceLength)
         return builder.toString()
-    }
-
-    /** 严格早于该位置的插入点数量（不含该位置自身的插入）。 */
-    private fun countStrictlyBefore(position: Int): Int {
-        var low = 0
-        var high = positions.size - 1
-        var count = 0
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            if (positions[middle] < position) {
-                count = middle + 1
-                low = middle + 1
-            } else {
-                high = middle - 1
-            }
-        }
-        return count
     }
 
     /** 位置自身及其之前的插入点数量（含自身插入：光标停在段首时落在缩进右侧）。 */
@@ -278,12 +234,10 @@ class EditorDisplayTransformation(
         // 框架默认把光标留在插入字符「之前」，回车换出来的新段落会看起来停在上一段末尾、
         // 空行像是没出来，要打一个字才跳下去——这才是「回车不空行」的真身。
         if (caretBefore >= 0) {
-            // 段首：光标落到缩进右侧；段末换行之前：光标停在空行之前，不许被顶到空行上
-            val target = when {
-                layout.hasIndentAt(caretBefore) -> layout.map(caretBefore)
-                layout.hasGapAt(caretBefore) -> layout.mapBeforeInsertion(caretBefore)
-                else -> -1
-            }
+            // 光标正落在段落起点（回车后的新段落、点击段首缩进区）时，挪到插入内容右侧；
+            // 其余位置一律交给框架默认换算：段落末尾的换行之前没有任何插入，
+            // 换算结果就是上一段的行尾，不需要再额外归位。
+            val target = if (layout.hasInsertAt(caretBefore)) layout.map(caretBefore) else -1
             if (target >= 0 && selection.start != target) selection = TextRange(target)
         }
 
@@ -479,7 +433,11 @@ class EditorDisplayTransformation(
             // 正文末尾就是回车后光标所在的等待段落，插在末尾的字符会被框架的光标映射挡在
             // 光标之前，回车后看着像根本没空出一行，要打一个字才「跳下去」。
             if (autoBlankLine && needsBlankLineAt(source, position)) {
-                points.add(position - 1, gap = true, insertLength = BLANK_LINE_TEXT.length)
+                // 空行插在段落起点上，不压在上一段末尾那个换行之前：
+                // 「上一段末尾换行之前」正是点击段末时光标的源坐标，而框架按「含本位置插入」
+                // 换算会把光标顶到插入的空行之后，看起来像跳到了下一行。
+                // 插在段落起点后，点段末时光标左侧没有任何插入，换算结果正好是上一段行尾。
+                points.add(position, gap = true, insertLength = BLANK_LINE_TEXT.length)
             }
             if (indentLength > 0) {
                 points.add(position, gap = false, insertLength = indentLength)
