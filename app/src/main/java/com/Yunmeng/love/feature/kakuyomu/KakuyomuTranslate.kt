@@ -1,0 +1,224 @@
+package com.Yunmeng.love.feature.kakuyomu
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
+import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
+import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
+import com.Yunmeng.love.core.translate.AutoTranslate
+import com.Yunmeng.love.core.translate.TranslateSettings
+import kotlinx.coroutines.delay
+
+/** 等预翻译落缓存的轮询间隔。 */
+private const val PREFETCH_WAIT_MILLIS = 300L
+
+/** 最多等多久（约 18 秒），超时后自己发请求。 */
+private const val PREFETCH_WAIT_TICKS = 60
+
+/** 一话的展示文本：译文优先，没有译文就是原文。 */
+data class EpisodeDisplay(
+    val title: String,
+    val text: String,
+    /** 是否已经用上译文。 */
+    val translated: Boolean,
+    /** 翻译是否已经有了结论（译完、不需要翻、或没配置接口），可以接着预翻译下一话。 */
+    val settled: Boolean,
+)
+
+/** 作品头部的展示文本：标题、宣传语、简介。 */
+data class WorkHeaderDisplay(
+    val title: String,
+    val catchphrase: String,
+    val introduction: String,
+)
+
+/** 本话评论的加载状态。 */
+sealed interface KakuyomuCommentsState {
+    data object Loading : KakuyomuCommentsState
+
+    data class Success(val comments: List<KakuyomuEpisodeComment>) : KakuyomuCommentsState
+
+    data class Failure(val message: String) : KakuyomuCommentsState
+}
+
+/**
+ * 一话的自动翻译：标题与整章正文在同一个请求里翻完，译文直接替换原文。
+ *
+ * 只对非简体内容发起；译文按话缓存在 [AutoTranslate] 里，翻来翻去不会重复请求。
+ */
+@Composable
+fun rememberEpisodeDisplay(
+    episodeId: String,
+    title: String,
+    source: String,
+): EpisodeDisplay {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settings by application.container.translatePreferences.settings
+        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    var translated by remember(episodeId) { mutableStateOf(AutoTranslate.cachedEpisode(episodeId)) }
+    val needs = source.isNotBlank() &&
+        (AutoTranslate.needsTranslation(source) || AutoTranslate.needsShortTranslation(title))
+    LaunchedEffect(episodeId, settings, source, needs) {
+        if (source.isBlank() || !needs) return@LaunchedEffect
+        // 这一话可能正在被上一话预翻译：先等它把译文落到缓存，不再重复请求。
+        repeat(PREFETCH_WAIT_TICKS) {
+            if (translated != null) return@LaunchedEffect
+            AutoTranslate.cachedEpisode(episodeId)?.let { hit ->
+                translated = hit
+                return@LaunchedEffect
+            }
+            if (!settings.configured) return@LaunchedEffect
+            if (AutoTranslate.beginPrefetch(episodeId)) {
+                try {
+                    AutoTranslate.translateEpisode(
+                        client = application.container.translateClient,
+                        settings = settings,
+                        title = title,
+                        source = source,
+                    ).getOrNull()?.let { result ->
+                        AutoTranslate.storeEpisode(episodeId, result)
+                        translated = result
+                    }
+                } finally {
+                    AutoTranslate.endPrefetch(episodeId)
+                }
+                return@LaunchedEffect
+            }
+            delay(PREFETCH_WAIT_MILLIS)
+        }
+    }
+    val current = translated
+    return when {
+        current != null -> EpisodeDisplay(
+            title = current.title.ifBlank { title },
+            text = current.text,
+            translated = true,
+            settled = true,
+        )
+
+        else -> EpisodeDisplay(
+            title = title,
+            text = source,
+            translated = false,
+            settled = !settings.configured || source.isBlank() || !needs,
+        )
+    }
+}
+
+/**
+ * 作品标题与简介的自动翻译：三段在同一个请求里翻完。
+ *
+ * 只有非简体内容才请求；段数对不上或翻译失败时返回 null，界面继续显示原文。
+ */
+@Composable
+fun rememberWorkHeaderDisplay(
+    workId: String,
+    title: String,
+    catchphrase: String,
+    introduction: String,
+): WorkHeaderDisplay? {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settings by application.container.translatePreferences.settings
+        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    var translated by remember(workId) { mutableStateOf(AutoTranslate.cachedHeader(workId)) }
+    val needs = AutoTranslate.needsShortTranslation(title) ||
+        AutoTranslate.needsShortTranslation(catchphrase) ||
+        AutoTranslate.needsTranslation(introduction)
+    LaunchedEffect(workId, settings, title, catchphrase, introduction) {
+        if (translated != null) return@LaunchedEffect
+        if (!settings.configured || title.isBlank() || !needs) return@LaunchedEffect
+        val key = "header:$workId"
+        if (!AutoTranslate.beginPrefetch(key)) return@LaunchedEffect
+        try {
+            AutoTranslate.translateHeader(
+                client = application.container.translateClient,
+                settings = settings,
+                title = title,
+                catchphrase = catchphrase,
+                introduction = introduction,
+            ).getOrNull()?.let { result ->
+                AutoTranslate.storeHeader(workId, result)
+                translated = result
+            }
+        } finally {
+            AutoTranslate.endPrefetch(key)
+        }
+    }
+    return translated?.let {
+        WorkHeaderDisplay(
+            title = it.title.ifBlank { title },
+            catchphrase = it.catchphrase,
+            introduction = it.introduction,
+        )
+    }
+}
+
+/**
+ * 提前翻译下一话：当前话的翻译有结论后，先把下一话正文取回来整章翻好缓存。
+ *
+ * 翻到下一话时它的标题与正文直接从缓存出，同时它又会去预翻译它自己的下一话，形成循环。
+ */
+@Composable
+fun PrefetchNextEpisode(
+    workId: String,
+    next: KakuyomuEpisode?,
+    enabled: Boolean,
+) {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settings by application.container.translatePreferences.settings
+        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    LaunchedEffect(workId, next?.id, settings, enabled) {
+        val target = next ?: return@LaunchedEffect
+        if (!enabled || !settings.configured) return@LaunchedEffect
+        if (AutoTranslate.cachedEpisode(target.id) != null) return@LaunchedEffect
+        if (!AutoTranslate.beginPrefetch(target.id)) return@LaunchedEffect
+        try {
+            val text = runCatching { KakuyomuClient.fetchEpisodeText(workId, target.id) }
+                .getOrNull()
+                .orEmpty()
+            if (text.isBlank()) return@LaunchedEffect
+            if (!AutoTranslate.needsTranslation(text) && !AutoTranslate.needsShortTranslation(target.title)) {
+                return@LaunchedEffect
+            }
+            AutoTranslate.translateEpisode(
+                client = application.container.translateClient,
+                settings = settings,
+                title = target.title,
+                source = text,
+            ).getOrNull()?.let { result -> AutoTranslate.storeEpisode(target.id, result) }
+        } finally {
+            AutoTranslate.endPrefetch(target.id)
+        }
+    }
+}
+
+/** 本话读者评论：打开评论区时才请求，一次取回站点的第一页评论。 */
+@Composable
+fun rememberEpisodeComments(
+    workId: String,
+    episodeId: String,
+    enabled: Boolean,
+): KakuyomuCommentsState {
+    var state by remember(workId, episodeId) {
+        mutableStateOf<KakuyomuCommentsState>(KakuyomuCommentsState.Loading)
+    }
+    var attempt by remember(workId, episodeId) { mutableIntStateOf(0) }
+    LaunchedEffect(workId, episodeId, enabled, attempt) {
+        if (!enabled) return@LaunchedEffect
+        state = KakuyomuCommentsState.Loading
+        state = runCatching { KakuyomuClient.fetchEpisodeComments(workId, episodeId) }
+            .fold(
+                onSuccess = { KakuyomuCommentsState.Success(it) },
+                onFailure = { KakuyomuCommentsState.Failure(it.message.orEmpty()) },
+            )
+    }
+    return state
+}

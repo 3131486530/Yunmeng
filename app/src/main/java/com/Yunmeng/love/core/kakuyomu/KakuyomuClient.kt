@@ -299,6 +299,72 @@ object KakuyomuClient {
         )
     }
 
+    /**
+     * 本话的读者应援评论。
+     *
+     * 站点把评论放在章节页的 `episode_comments_panel` 片段里，单独请求这个片段即可，
+     * 一次拿到第一页（最多 20 条）；作者关闭评论时片段里没有评论，返回空列表。
+     */
+    suspend fun fetchEpisodeComments(workId: String, episodeId: String): List<KakuyomuEpisodeComment> =
+        withContext(Dispatchers.IO) {
+            if (workId.isBlank() || episodeId.isBlank()) return@withContext emptyList()
+            parseEpisodeComments(getText("/works/$workId/episodes/$episodeId/episode_comments_panel"))
+        }
+
+    private fun parseEpisodeComments(html: String): List<KakuyomuEpisodeComment> {
+        if (html.isBlank()) return emptyList()
+        val document = Jsoup.parse(html, BASE_URL)
+        return document.select("div.widget-cheerComment").mapNotNull { node ->
+            val authorLink = node.selectFirst("div.widget-cheerComment-signature a[href^='/users/']")
+            val authorName = authorLink?.text()?.trim().orEmpty().trimStart('@')
+            val body = node.selectFirst("div.widget-cheerComment-content div.widget-cheerComment-body")
+            val text = commentTextOf(body)
+            if (authorName.isEmpty() && text.isEmpty()) return@mapNotNull null
+            KakuyomuEpisodeComment(
+                id = node.id().ifBlank { authorName + text.take(8) },
+                authorName = authorName.ifBlank { "読者" },
+                authorScreenName = screenNameOf(authorLink?.attr("href")),
+                dateText = node.selectFirst("div.widget-cheerComment-datePublished")?.text()
+                    ?.replace(Regex("\\s+"), " ")?.trim().orEmpty(),
+                text = text,
+                reply = parseCommentReply(node.selectFirst("div.widget-cheerComment-reply")),
+            )
+        }
+    }
+
+    private fun parseCommentReply(node: org.jsoup.nodes.Element?): KakuyomuCommentReply? {
+        if (node == null) return null
+        val authorLink = node.selectFirst("a[href^='/users/']")
+        val text = commentTextOf(node.selectFirst("div.widget-cheerComment-body"))
+        if (text.isEmpty()) return null
+        val authorName = authorLink?.text()?.trim().orEmpty().trimStart('@')
+        val dateText = node.selectFirst("p.widget-cheerComment-buttons > span > span")?.text()
+            ?.trim().orEmpty()
+        return KakuyomuCommentReply(
+            authorName = authorName.ifBlank { "作者" },
+            authorScreenName = screenNameOf(authorLink?.attr("href")),
+            dateText = dateText,
+            text = text,
+        )
+    }
+
+    /** 评论正文：一条 <p> 一行，<br> 也按换行算，空行保留作者的语气停顿但不留首尾空白。 */
+    private fun commentTextOf(node: org.jsoup.nodes.Element?): String {
+        if (node == null) return ""
+        val paragraphs = node.select("p[itemprop=text]")
+            .map { nodeText(it).replace('\u00a0', ' ').trim() }
+            .filter { it.isNotEmpty() }
+        return if (paragraphs.isEmpty()) nodeText(node).trim() else paragraphs.joinToString("\n")
+    }
+
+    /** `/users/hoge` 取出 `hoge`，取不到返回空串。 */
+    private fun screenNameOf(href: String?): String {
+        val path = href.orEmpty().trim()
+        val mark = path.indexOf("/users/")
+        if (mark < 0) return ""
+        return path.substring(mark + "/users/".length).trimEnd('/').substringBefore('?')
+    }
+
     private fun parseWorkDetail(work: JSONObject): KakuyomuWorkDetail {
         val author = work.optJSONObject("author")
         val screenName = author?.optString("name").orEmpty().trim()

@@ -115,6 +115,15 @@ fun KakuyomuWorkScreen(
     val favoritedHint = stringResource(R.string.kakuyomu_favorited_hint)
     val unfavoritedHint = stringResource(R.string.kakuyomu_unfavorited_hint)
     val undoLabel = stringResource(R.string.kakuyomu_undo)
+    // 作品页只在这里翻译一次：标题、宣传语、简介一个请求翻完，正文区与顶栏都用译文。
+    val detailOfHeader = (state as? KakuyomuWorkUiState.Content)?.detail
+    val translatedHeader = rememberWorkHeaderDisplay(
+        workId = workId,
+        title = detailOfHeader?.title.orEmpty(),
+        catchphrase = detailOfHeader?.catchphrase.orEmpty(),
+        introduction = detailOfHeader?.introduction.orEmpty(),
+    )
+    val headerTitle = translatedHeader?.title?.ifBlank { initialTitle } ?: initialTitle
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -133,10 +142,7 @@ fun KakuyomuWorkScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize()) {
             KakuyomuCompactTopBar(
-                title = when (val headerCurrent = state) {
-                is KakuyomuWorkUiState.Content -> headerCurrent.detail.title.ifBlank { initialTitle }
-                else -> initialTitle
-            }.ifBlank { stringResource(R.string.kakuyomu_work_title) },
+                title = headerTitle.ifBlank { stringResource(R.string.kakuyomu_work_title) },
                 onBack = onBack,
                 actions = {
                         if (state is KakuyomuWorkUiState.Content) {
@@ -166,7 +172,7 @@ fun KakuyomuWorkScreen(
                         modifier = Modifier.padding(padding),
                     )
                     is KakuyomuWorkUiState.Content -> KakuyomuWorkContent(
-                        detail = current.detail,
+                        detail = current.detail.withHeader(translatedHeader),
                         initialRank = initialRank,
                         progress = progress,
                         publications = publications,
@@ -827,4 +833,14 @@ private fun computeResumeIndex(detail: KakuyomuWorkDetail, progress: KakuyomuPro
     if (total == 0) return 0
     val index = progress?.index ?: return 0
     return index.coerceIn(0, total - 1)
+}
+
+/** 标题、宣传语、简介换成译文，其它字段保持原样；没有译文时原样返回。 */
+private fun KakuyomuWorkDetail.withHeader(header: WorkHeaderDisplay?): KakuyomuWorkDetail {
+    if (header == null) return this
+    return copy(
+        title = header.title.ifBlank { title },
+        catchphrase = header.catchphrase,
+        introduction = header.introduction,
+    )
 }

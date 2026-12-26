@@ -11,14 +11,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 阅读进度：只记读到哪一话，不记页内滚动位置。
+ * 阅读进度：记到第几话的第几页。
  *
- * [index] 是该话在目录中的下标（从 0 开始），站点正文按话取回，记住话序号再进阅读页已经够用。
+ * [index] 是该话在目录中的下标（从 0 开始），[page] 是该话内的页码（从 0 开始），
+ * 再次打开同一话时直接回到上次那一页；旧版本只存「话ID|下标|时间」，读出来的 [page] 为 0。
  */
 data class KakuyomuProgress(
     val episodeId: String,
     val index: Int,
     val readAt: Long,
+    val page: Int = 0,
 )
 
 /** 收藏快照：只存列表展示要用的字段，与旧版一致，不代表站点账号的收藏状态。 */
@@ -73,10 +75,13 @@ class KakuyomuLocalStore(context: Context) {
         if (parts.size < 2) return null
         val index = parts[1].toIntOrNull()
         if (index == null || index < 0) return null
+        // 新版存「话ID|下标|页码|时间」，旧版存「话ID|下标|时间」。
+        val paged = parts.size >= 4
         return KakuyomuProgress(
             episodeId = parts[0],
             index = index,
-            readAt = parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+            readAt = (if (paged) parts.getOrNull(3) else parts.getOrNull(2))?.toLongOrNull() ?: 0L,
+            page = if (paged) (parts[2].toIntOrNull() ?: 0).coerceAtLeast(0) else 0,
         )
     }
 
@@ -86,6 +91,7 @@ class KakuyomuLocalStore(context: Context) {
         val value = listOf(
             progress.episodeId,
             progress.index.toString(),
+            progress.page.coerceAtLeast(0).toString(),
             progress.readAt.toString(),
         ).joinToString(SEPARATOR)
         data.edit { prefs -> prefs[key] = value }

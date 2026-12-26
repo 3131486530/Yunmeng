@@ -372,6 +372,15 @@ fun YunmengApp() {
                         initialTitle = "",
                         onBack = { navController.popBackStack() },
                         onOpenEpisode = { id, episode, _ -> navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) },
+                        onOpenAuthor = { screenName, authorName ->
+                            navController.navigate(
+                                Routes.kakuyomuAuthor(
+                                    screenName = screenName,
+                                    authorName = authorName,
+                                    currentWorkId = workId,
+                                ),
+                            )
+                        },
                     )
                 }
                 composable(Routes.STATS) {

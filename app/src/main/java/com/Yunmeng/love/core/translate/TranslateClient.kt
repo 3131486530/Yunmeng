@@ -43,6 +43,8 @@ class TranslateClient(
         settings: TranslateSettings,
         text: String,
         onQueued: (suspend (waitMillis: Long) -> Unit)? = null,
+        /** 附加在系统提示词后面的本次请求专用格式要求，例如标题与正文的分行口径。 */
+        instruction: String? = null,
     ): Result<String> {
         val source = text.trim()
         if (source.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
@@ -59,7 +61,7 @@ class TranslateClient(
                     .url(chatCompletionsUrl(settings.endpoint))
                     .header("Authorization", "Bearer ${settings.apiKey.trim()}")
                     .header("Content-Type", "application/json")
-                    .post(payload(settings, source).toRequestBody(JSON_MEDIA_TYPE))
+                    .post(payload(settings, source, instruction).toRequestBody(JSON_MEDIA_TYPE))
                     .build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body.string()
@@ -108,12 +110,16 @@ class TranslateClient(
         }
     }
 
-    private fun payload(settings: TranslateSettings, source: String): String {
+    private fun payload(settings: TranslateSettings, source: String, instruction: String? = null): String {
         val systemPrompt = buildString {
             append("你是专业文学翻译，把用户给出的小说正文翻译成")
             append(settings.targetLanguage.ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE })
             append("。要求：保留原文的段落划分与换行，保留语气与断句，人名与专有名词前后一致；")
             append("只输出译文正文，不要解释、不要加注、不要重复原文。")
+            if (!instruction.isNullOrBlank()) {
+                append('\n')
+                append(instruction.trim())
+            }
         }
         return buildJsonObject {
             put("model", normalizeModel(settings.model))

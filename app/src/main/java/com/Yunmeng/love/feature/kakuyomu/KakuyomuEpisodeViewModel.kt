@@ -21,7 +21,7 @@ sealed interface KakuyomuEpisodeUiState {
 }
 
 /**
- * 单话正文：取到正文才落阅读进度，取不到就只提示错误，不写进度。
+ * 一话正文的状态与阅读页码：读进度时取回上次读到第几页，翻页时把页码写回本地进度。
  */
 class KakuyomuEpisodeViewModel(
     private val store: KakuyomuLocalStore,
@@ -32,6 +32,12 @@ class KakuyomuEpisodeViewModel(
     private val _state = MutableStateFlow<KakuyomuEpisodeUiState>(KakuyomuEpisodeUiState.Loading)
     val state: StateFlow<KakuyomuEpisodeUiState> = _state.asStateFlow()
 
+    private val _initialPage = MutableStateFlow(0)
+    val initialPage: StateFlow<Int> = _initialPage.asStateFlow()
+
+    /** 已经落盘的页码，避免同一页反复写盘。 */
+    private var savedPage = -1
+
     init {
         load()
     }
@@ -39,7 +45,11 @@ class KakuyomuEpisodeViewModel(
     fun load() {
         viewModelScope.launch {
             _state.value = KakuyomuEpisodeUiState.Loading
-            runCatching { KakuyomuClient.fetchEpisodeContent(workId = workId, episodeId = episodeId) }
+            val saved = runCatching { store.readProgress(workId) }.getOrNull()
+            val page = saved?.takeIf { it.episodeId == episodeId }?.page ?: 0
+            _initialPage.value = page
+            savedPage = page
+            KakuyomuClient.fetchEpisodeContent(workId = workId, episodeId = episodeId)
                 .onSuccess { content ->
                     _state.value = KakuyomuEpisodeUiState.Success(content)
                     if (content.index >= 0) {
@@ -49,11 +59,33 @@ class KakuyomuEpisodeViewModel(
                                 episodeId = episodeId,
                                 index = content.index,
                                 readAt = System.currentTimeMillis(),
+                                page = page,
                             ),
                         )
                     }
                 }
-                .onFailure { error -> _state.value = KakuyomuEpisodeUiState.Failure(error.message.orEmpty()) }
+                .onFailure { error ->
+                    _state.value = KakuyomuEpisodeUiState.Failure(error.message.orEmpty())
+                }
+        }
+    }
+
+    /** 阅读页翻到第 [page] 页时调用：页码变了才写盘。 */
+    fun savePage(page: Int) {
+        val current = _state.value as? KakuyomuEpisodeUiState.Success ?: return
+        val safe = page.coerceAtLeast(0)
+        if (current.content.index < 0 || safe == savedPage) return
+        savedPage = safe
+        viewModelScope.launch {
+            store.saveProgress(
+                workId = workId,
+                progress = KakuyomuProgress(
+                    episodeId = episodeId,
+                    index = current.content.index,
+                    readAt = System.currentTimeMillis(),
+                    page = safe,
+                ),
+            )
         }
     }
 }

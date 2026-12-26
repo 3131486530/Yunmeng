@@ -170,6 +170,10 @@
     <string name="kakuyomu_episode_title">正文</string>
     <string name="kakuyomu_episode_loading">正在获取正文</string>
     <string name="kakuyomu_episode_failed">正文加载失败</string>
+    <string name="kakuyomu_comments_open">本话评论</string>
+    <string name="kakuyomu_comments_title">本话评论</string>
+    <string name="kakuyomu_comments_failed">评论加载失败</string>
+    <string name="kakuyomu_comments_empty">这一话还没有评论</string>
     <string name="kakuyomu_rank">榜单第%1$d名</string>
     <string name="kakuyomu_episode_count">共%1$d话</string>
     <string name="kakuyomu_char_count">%1$d字</string>

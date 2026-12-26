@@ -50,6 +50,24 @@ data class KakuyomuEpisodeContent(
 /** 站点请求失败时抛出的异常，message 直接展示给用户。 */
 class KakuyomuException(message: String) : Exception(message)
 
+/** 作者对某条读者评论的回复。 */
+data class KakuyomuCommentReply(
+    val authorName: String,
+    val authorScreenName: String,
+    val dateText: String,
+    val text: String,
+)
+
+/** 本话的一条读者应援评论，读者名字可点击跳到其主页。 */
+data class KakuyomuEpisodeComment(
+    val id: String,
+    val authorName: String,
+    val authorScreenName: String,
+    val dateText: String,
+    val text: String,
+    val reply: KakuyomuCommentReply? = null,
+)
+
 /** ISO8601 时间串格式化成 yyyy/MM/dd，取不到日期时返回空串。 */
 fun formatKakuyomuDate(value: String?): String {
     if (value.isNullOrBlank() || value.length < 10) return ""
