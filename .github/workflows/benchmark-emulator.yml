@@ -50,7 +50,22 @@ jobs:
             -no-snapshot -camera-back none -camera-front none
           script: |
             set -euo pipefail
-            gradle :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.Yunmeng.love.benchmark.EditorBenchmark "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR" --no-daemon --stacktrace
+            gradle :benchmark:assembleBenchmark :app:assembleBenchmark --no-daemon --stacktrace
+            find app/build/outputs/apk benchmark/build/outputs/apk -name "*.apk" -print
+            APP_APK=$(find app/build/outputs/apk -name "*.apk" | head -1)
+            BENCH_APK=$(find benchmark/build/outputs/apk -name "*.apk" | head -1)
+            echo "APP_APK=$APP_APK"
+            echo "BENCH_APK=$BENCH_APK"
+            adb install -r -t "$APP_APK"
+            adb install -r -t "$BENCH_APK"
+            set +e
+            adb shell am instrument -w -r -e class com.Yunmeng.love.benchmark.EditorBenchmark -e androidx.benchmark.suppressErrors EMULATOR com.Yunmeng.love.benchmark/androidx.test.runner.AndroidJUnitRunner
+            echo "instrument exit=$?"
+            set -e
+            adb shell ls -R /sdcard/Android/media/com.Yunmeng.love.benchmark || true
+            mkdir -p benchmark/build/outputs/connected_android_test_additional_output/manual
+            adb pull /sdcard/Android/media/com.Yunmeng.love.benchmark/additional_test_output benchmark/build/outputs/connected_android_test_additional_output/manual || true
+            find benchmark/build/outputs/connected_android_test_additional_output -type f || true
 
       - name: Dump benchmark metrics
         if: always()
