@@ -72,16 +72,19 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          echo "== compose 报告落点 =="
+          find app/build -maxdepth 4 -type d -name "compose_compiler" -print 2>/dev/null || true
+          find app/build -maxdepth 6 -type f \( -name "*-module.json" -o -name "*-composables.txt" \) -print 2>/dev/null | head -20 || true
           python3 - <<'PY'
           import glob, json, os
-          jsons = sorted(glob.glob('app/build/compose_compiler/*-module.json'))
+          jsons = sorted(glob.glob('app/build/**/*-module.json', recursive=True))
           print('compose metric files:', len(jsons))
           for path in jsons:
               with open(path) as fh:
                   data = json.load(fh)
               keys = ['totalComposables', 'restartableComposables', 'skippableComposables', 'readonlyComposables']
               print('==', os.path.basename(path), {k: data.get(k) for k in keys})
-          for path in sorted(glob.glob('app/build/compose_compiler/*-composables.txt')):
+          for path in sorted(glob.glob('app/build/**/*-composables.txt', recursive=True)):
               total = skippable = 0
               for line in open(path, encoding='utf-8'):
                   if 'fun ' not in line:
