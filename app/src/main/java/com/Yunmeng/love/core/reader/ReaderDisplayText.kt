@@ -45,15 +45,20 @@ object ReaderDisplayText {
     ): AnnotatedString {
         val builder = AnnotatedString.Builder(displayText)
         if (source.isEmpty() || displayText.isEmpty()) return builder.toAnnotatedString()
-        val layout = EditorDisplayTransformation.displayLayoutOf(
+        // 排版插入点、句首、对话三件事原来各扫一遍整章（长章节三遍），这里合并成一遍：
+        // 插入点必须扫到全文，句首与对话顺路收集，结果与分别扫描逐项一致。
+        val scan = EditorDisplayTransformation.scanLayoutAndStyles(
             source = source,
             indentChars = indentChars,
-            includeTrailingParagraph = false,
             autoBlankLine = autoBlankLine,
+            collectLeads = sentenceLeadStyle != null,
+            collectDialogue = dialogueColor != Color.Unspecified,
+            includeTrailingParagraph = false,
         )
+        val layout = scan.layout
         fun displayOffset(sourcePosition: Int): Int = layout.map(sourcePosition)
         if (sentenceLeadStyle != null) {
-            val leads = EditorDisplayTransformation.sentenceLeadPositions(source)
+            val leads = scan.sentenceLeads
             var applied = 0
             for (leadPosition in leads) {
                 if (applied >= EditorDisplayTransformation.MAX_SENTENCE_LEADS) break
@@ -66,7 +71,9 @@ object ReaderDisplayText {
             }
         }
         if (dialogueColor != Color.Unspecified) {
-            val pairs = EditorDisplayTransformation.dialoguePairs(source)
+            val pairs = scan.dialogueRanges
+            // 对话色只有一种，样式建一次复用：原来每个对话区间都新建一个 SpanStyle
+            val dialogueStyle = SpanStyle(color = dialogueColor)
             var applied = 0
             var pairIndex = 0
             while (pairIndex + 1 < pairs.size &&
@@ -74,7 +81,7 @@ object ReaderDisplayText {
                 val start = displayOffset(pairs[pairIndex])
                 val endExclusive = displayOffset(pairs[pairIndex + 1] + 1)
                 if (endExclusive > start && endExclusive <= displayText.length) {
-                    builder.addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
+                    builder.addStyle(dialogueStyle, start, endExclusive)
                     applied++
                 }
                 pairIndex += 2
