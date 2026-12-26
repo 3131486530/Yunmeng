@@ -371,7 +371,14 @@ fun YunmengApp() {
                         episodeId = episodeId,
                         initialTitle = "",
                         onBack = { navController.popBackStack() },
-                        onOpenEpisode = { id, episode, _ -> navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) },
+                        onOpenEpisode = { id, episode, _ ->
+                            // 同一部作品内换话是「替换」当前阅读页，不是继续往返回栈里压：
+                            // 否则连翻几话后按返回，退回去的是上一话，看起来像返回失效、没回作品详细页。
+                            navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) {
+                                popUpTo(Routes.KAKUYOMU_EPISODE_ROUTE) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
                         onOpenAuthor = { screenName, authorName ->
                             navController.navigate(
                                 Routes.kakuyomuAuthor(

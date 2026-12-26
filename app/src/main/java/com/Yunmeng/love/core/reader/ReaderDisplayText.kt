@@ -9,19 +9,21 @@ import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 
 /**
  * 阅读页正文显示层排版：共用章节编辑器缩进、段间空行、句首放大、对话高亮规则。
- * 编辑器走 EditorDisplayTransformation（OutputTransformation）的显示层，
- * 阅读页正文是只读的整章文本，无输入缓冲区，此处做等价两步：
- * 1. displayTextOf：段落首行缩进以全角空格真实插进展示文本，段间再插一个空行标记；
- * 2. styleOf：在展示坐标上套空行行高、句首放大与对话高亮，
- *    判定规则调用 EditorDisplayTransformation.sentenceLeadPositions 与 dialoguePairs，不另写一套。
+ *
+ * 编辑器走 EditorDisplayTransformation（OutputTransformation）的显示层，阅读页正文是只读的
+ * 整章文本，没有输入缓冲区，所以这里直接用编辑器那份 [EditorDisplayTransformation.displayLayoutOf]
+ * 排版计划渲染：
+ * 1. displayTextOf：段首补全角空格缩进，段落之间把整段换行序列压成「一个换行 + 空行标记」，
+ *    因此不管正文里敲了几个回车，段落之间恒定只有一行空行；
+ * 2. styleOf：在展示坐标上套空行行高、句首放大与对话高亮，判定规则同样来自
+ *    EditorDisplayTransformation，不另写一套。
  */
 object ReaderDisplayText {
 
     /**
-     * 生成阅读页显示文本：段落首行插入 [indentChars] 个全角空格，
-     * [paragraphGap] 已指定时按编辑器同一份位置表插入 [EditorDisplayTransformation.GAP_MARKER]。
+     * 生成阅读页展示文本：段首缩进 + 段间一行空行。
      *
-     * 插入点与编辑器显示层完全一致：同一位置先补空行再补缩进。
+     * [paragraphGap] 已指定时按编辑器同一份排版计划插入 [EditorDisplayTransformation.GAP_REPLACEMENT]。
      */
     fun displayTextOf(
         source: String,
@@ -29,24 +31,16 @@ object ReaderDisplayText {
         paragraphGap: TextUnit = TextUnit.Unspecified,
     ): String {
         if (source.isEmpty()) return source
-        val plan = InsertPlan.of(source, indentChars, paragraphGap != TextUnit.Unspecified)
-        if (plan.size == 0) return source
-        val builder = StringBuilder(plan.displayLength)
-        var copied = 0
-        for (index in 0 until plan.size) {
-            val insertAt = plan.positions[index].coerceIn(0, source.length)
-            if (insertAt > copied) {
-                builder.append(source, copied, insertAt)
-                copied = insertAt
-            }
-            builder.append(plan.texts[index])
-        }
-        if (copied < source.length) {
-            builder.append(source, copied, source.length)
-        }
-        return builder.toString()
+        val layout = EditorDisplayTransformation.displayLayoutOf(
+            source = source,
+            indentChars = indentChars,
+            paragraphGapEnabled = paragraphGap != TextUnit.Unspecified,
+        )
+        if (layout.gapCount == 0 && layout.indentPositions.isEmpty()) return source
+        return layout.render(source)
     }
 
+    /** 在展示文本上套段落空行行高、句首放大与对话高亮。 */
     fun styleOf(
         source: String,
         displayText: String,
@@ -58,19 +52,19 @@ object ReaderDisplayText {
         val builder = AnnotatedString.Builder(displayText)
         if (source.isEmpty() || displayText.isEmpty()) return builder.toAnnotatedString()
 
-        val plan = InsertPlan.of(source, indentChars, paragraphGap != TextUnit.Unspecified)
+        val gapEnabled = paragraphGap != TextUnit.Unspecified
+        val layout = EditorDisplayTransformation.displayLayoutOf(
+            source = source,
+            indentChars = indentChars,
+            paragraphGapEnabled = gapEnabled,
+        )
 
-        /** 源坐标换算到展示坐标，口径与编辑器 map() 一致：含该位置自身的插入。 */
-        fun displayOffset(sourcePosition: Int): Int = sourcePosition.coerceIn(0, source.length) +
-            plan.cumulative[plan.upperBound(sourcePosition)]
+        fun displayOffset(sourcePosition: Int): Int = layout.map(sourcePosition)
 
-        // 段间空行：给标记行套一整行行高，再压到最小字号，空行高度才由行高说话。
-        if (paragraphGap != TextUnit.Unspecified) {
-            for (position in plan.gapPositions) {
-                // 空行标记插在该位置最前面，取「不含自身」的累计
-                val markerStart = position + plan.cumulative[plan.lowerBound(position)]
+        if (gapEnabled) {
+            for (markerStart in layout.gapMarkerOffsets()) {
                 val markerEnd = markerStart + 1
-                if (markerEnd > displayText.length) continue
+                if (markerStart < 0 || markerEnd > displayText.length) continue
                 builder.addStyle(ParagraphStyle(lineHeight = paragraphGap), markerStart, markerEnd)
                 builder.addStyle(
                     SpanStyle(fontSize = EditorDisplayTransformation.MARKER_FONT_SIZE),
@@ -98,7 +92,9 @@ object ReaderDisplayText {
             val pairs = EditorDisplayTransformation.dialoguePairs(source)
             var applied = 0
             var pairIndex = 0
-            while (pairIndex + 1 < pairs.size && applied < EditorDisplayTransformation.MAX_DIALOGUE_RANGES) {
+            while (pairIndex + 1 < pairs.size &&
+                applied < EditorDisplayTransformation.MAX_DIALOGUE_RANGES
+            ) {
                 val start = displayOffset(pairs[pairIndex])
                 val endExclusive = displayOffset(pairs[pairIndex + 1] + 1)
                 if (endExclusive > start && endExclusive <= displayText.length) {
@@ -111,112 +107,4 @@ object ReaderDisplayText {
 
         return builder.toAnnotatedString()
     }
-
-    /**
-     * 展示文本插入计划：插入位置升序、每个位置的插入文本、以及前缀累计长度。
-     *
-     * 编辑器把缩进与空行归并成一张表做二分换算，这边保持同一个口径，
-     * 阅读页的放大与着色才能和编辑器落在同一个字上。
-     */
-    private class InsertPlan(
-        val positions: IntArray,
-        val texts: Array<String>,
-        val cumulative: IntArray,
-        val gapPositions: IntArray,
-        val displayLength: Int,
-    ) {
-        val size: Int get() = positions.size
-
-        /** 第一个插入位置 > position 的下标，对应「含该位置自身插入」的累计。 */
-        fun upperBound(position: Int): Int {
-            var low = 0
-            var high = size - 1
-            var result = size
-            while (low <= high) {
-                val middle = (low + high) ushr 1
-                if (positions[middle] > position) {
-                    result = middle
-                    high = middle - 1
-                } else {
-                    low = middle + 1
-                }
-            }
-            return result
-        }
-
-        /** 第一个插入位置 >= position 的下标，对应「不含该位置自身插入」的累计。 */
-        fun lowerBound(position: Int): Int {
-            var low = 0
-            var high = size - 1
-            var result = size
-            while (low <= high) {
-                val middle = (low + high) ushr 1
-                if (positions[middle] >= position) {
-                    result = middle
-                    high = middle - 1
-                } else {
-                    low = middle + 1
-                }
-            }
-            return result
-        }
-
-        companion object {
-            fun of(source: String, indentChars: Int, gapEnabled: Boolean): InsertPlan {
-                val indentText =
-                    if (indentChars > 0) EditorDisplayTransformation.INDENT_CHAR.toString().repeat(indentChars) else ""
-                val gapPositions = if (gapEnabled) {
-                    EditorDisplayTransformation.paragraphGapPositions(source)
-                } else {
-                    EMPTY_INTS
-                }
-                val indentPositions = if (indentText.isNotEmpty()) {
-                    EditorDisplayTransformation.paragraphIndents(source)
-                } else {
-                    EMPTY_INTS
-                }
-                if (gapPositions.isEmpty() && indentPositions.isEmpty()) {
-                    return InsertPlan(EMPTY_INTS, EMPTY_TEXTS, EMPTY_INTS, EMPTY_INTS, source.length)
-                }
-                val merged = ArrayList<Int>(gapPositions.size + indentPositions.size)
-                val texts = ArrayList<String>(gapPositions.size + indentPositions.size)
-                var gapIndex = 0
-                var indentIndex = 0
-                var displayLength = source.length
-                // 两个位置表本身升序，直接归并；同一位置先空行后缩进，与编辑器插入顺序一致
-                while (gapIndex < gapPositions.size || indentIndex < indentPositions.size) {
-                    val nextGap = if (gapIndex < gapPositions.size) gapPositions[gapIndex] else Int.MAX_VALUE
-                    val nextIndent =
-                        if (indentIndex < indentPositions.size) indentPositions[indentIndex] else Int.MAX_VALUE
-                    val position = minOf(nextGap, nextIndent)
-                    val text = StringBuilder()
-                    if (nextGap == position) {
-                        text.append(EditorDisplayTransformation.GAP_MARKER)
-                        gapIndex++
-                    }
-                    if (nextIndent == position) {
-                        text.append(indentText)
-                        indentIndex++
-                    }
-                    merged.add(position)
-                    texts.add(text.toString())
-                    displayLength += text.length
-                }
-                val cumulative = IntArray(texts.size + 1)
-                for (index in texts.indices) {
-                    cumulative[index + 1] = cumulative[index] + texts[index].length
-                }
-                return InsertPlan(
-                    positions = merged.toIntArray(),
-                    texts = texts.toTypedArray(),
-                    cumulative = cumulative,
-                    gapPositions = gapPositions,
-                    displayLength = displayLength,
-                )
-            }
-        }
-    }
-
-    private val EMPTY_INTS: IntArray = IntArray(0)
-    private val EMPTY_TEXTS: Array<String> = emptyArray()
 }

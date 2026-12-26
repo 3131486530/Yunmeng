@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,7 +54,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -526,8 +524,8 @@ private fun ReaderTopBar(
 ) {
     KakuyomuCompactTopBar(
         title = title,
-        // 顶栏自身消费空白区域的点击，避免穿透到正文触发翻页或再次切换显隐。
-        modifier = modifier.pointerInput(Unit) { detectTapGestures { } },
+        // 顶栏吃掉落在自己身上的触摸，避免点击穿透到正文被当成翻页。
+        modifier = modifier.consumeReaderOverlayTouches(),
         onBack = onBack,
         actions = {
             IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {

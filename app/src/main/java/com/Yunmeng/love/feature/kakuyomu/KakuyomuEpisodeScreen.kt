@@ -1,7 +1,6 @@
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +55,7 @@ import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.feature.reader.EditorReaderPagedBody
+import com.Yunmeng.love.feature.reader.consumeReaderOverlayTouches
 import com.Yunmeng.love.feature.reader.rememberEditorReaderTextStyles
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 
@@ -180,7 +179,7 @@ fun KakuyomuEpisodeScreen(
                         title = title.ifBlank { stringResource(R.string.kakuyomu_episode_title) },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .pointerInput(Unit) { detectTapGestures { } },
+                            .consumeReaderOverlayTouches(),
                         onBack = onBack,
                         actions = {
                             // 图标按钮统一走 EditorIconButton：短按执行，长按显示图标名。
@@ -455,20 +454,26 @@ private fun EpisodeReaderBody(
     var pages by remember(text) { mutableStateOf<List<ReaderPage>>(emptyList()) }
     var pageIndex by remember(text) { mutableIntStateOf(0) }
     var restored by remember(text) { mutableStateOf(false) }
+    // 从下一话往回翻进来的话要停在上一话真正的末页。LAST_PAGE 只是占位，真实页数要等分页完
+    // 才知道，而分页会随译文替换、字体与可用高度再算一次，页数可能先少一页再补齐；
+    // 所以只要用户还没自己翻页，就持续跟到当前页数算出来的末页，不会停在倒数第二页。
+    var pinnedToLastPage by remember(text) {
+        mutableStateOf(initialPage == KakuyomuEpisodeViewModel.LAST_PAGE)
+    }
     // 分页完成后回到上次读到的那一页；译文替换原文后重新分页时只做越界收敛，不再跳回。
-    LaunchedEffect(pages, initialPage) {
+    LaunchedEffect(pages, initialPage, pinnedToLastPage) {
         if (pages.isEmpty()) return@LaunchedEffect
         val safe = pageIndex.coerceIn(0, pages.lastIndex)
-        if (!restored) {
-            // 从下一话往回翻时停在上一话最后一页；LAST_PAGE 只是占位，真实页数要等分页完才知道。
-            pageIndex = if (initialPage == KakuyomuEpisodeViewModel.LAST_PAGE) {
-                pages.lastIndex
-            } else {
-                initialPage.coerceIn(0, pages.lastIndex)
+        when {
+            pinnedToLastPage -> {
+                pageIndex = pages.lastIndex
+                restored = true
             }
-            restored = true
-        } else if (safe != pageIndex) {
-            pageIndex = safe
+            !restored -> {
+                pageIndex = initialPage.coerceIn(0, pages.lastIndex)
+                restored = true
+            }
+            safe != pageIndex -> pageIndex = safe
         }
     }
     LaunchedEffect(pageIndex, restored) {
@@ -487,7 +492,10 @@ private fun EpisodeReaderBody(
             val next = content.next
             val previous = content.previous
             when {
-                target in pages.indices -> pageIndex = target
+                target in pages.indices -> {
+                    pinnedToLastPage = false
+                    pageIndex = target
+                }
                 delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
                 delta < 0 && previous != null -> {
                     // 从下一话往回翻：上一话要停在它最后一页，不是它自己上次读到的第一页。
