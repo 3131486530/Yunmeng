@@ -130,6 +130,9 @@ private const val CONFIRM_TEXT = "确定"
 /** 播种用作品名。 */
 private const val SEED_NOVEL_TITLE = "压测样本"
 
+/** 被测包名。播种是顶层函数，读不到类里的 companion，这里单独放一份。 */
+private const val SEED_PACKAGE = "com.Yunmeng.love"
+
 /** 播种用章节名。 */
 private const val SEED_CHAPTER_TITLE = "第一章"
 
@@ -145,7 +148,7 @@ private const val EDIT_FIELD_CLASS = "android.widget.EditText"
  * 所以靠界面状态判断：书架已经有卡片就直接返回，播种逻辑天然幂等。
  */
 private fun seedLibraryIfNeeded(device: UiDevice) {
-    device.executeShellCommand("am start -W -n $PACKAGE_NAME/.MainActivity")
+    device.executeShellCommand("am start -W -n $SEED_PACKAGE/.MainActivity")
     device.waitForIdle()
 
     if (device.wait(Until.hasObject(By.res(BOOKSHELF_CARD_TAG)), 3_000L)) {
