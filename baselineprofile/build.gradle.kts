@@ -30,9 +30,9 @@ android {
     experimentalProperties["android.experimental.self-instrumenting"] = true
 
     buildTypes {
-        // 采集 profile 要求被测包可调试或可 profile，这里用 debug 签名但不开 minify，
-        // 采集到的是未混淆的类名，R8 会在打包时按 mapping 重新映射。
-        create("benchmark") {
+        // 必须与 :app 的 nonMinifiedRelease 同名对齐：变体名一致，插件才会把被测包也切成
+        // 不混淆的那一份。采集到的是未混淆的类名，R8 会在打包时按 mapping 重新映射。
+        create("nonMinifiedRelease") {
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")

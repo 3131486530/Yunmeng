@@ -59,6 +59,39 @@ jobs:
           set -euo pipefail
           gradle :benchmark:assembleBenchmark --no-daemon --stacktrace
 
+      # Baseline Profile 采集器同样只编译不跑：它要模拟器/真机才出 profile，
+      # 但编译通过能保证界面锚点与采集流程没跟着业务代码一起烂掉。
+      - name: Compile baseline profile generator
+        run: |
+          set -euo pipefail
+          gradle :baselineprofile:assembleNonMinifiedRelease --no-daemon --stacktrace
+
+      # Compose 编译指标：可跳过（skippable）与可重启的比例直接决定一屏会不会连带重组。
+      # 数字留在这里，改动前后有对照，不用靠肉眼猜哪里没加 @Immutable。
+      - name: Dump compose compiler metrics
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          jsons = sorted(glob.glob('app/build/compose_compiler/*-module.json'))
+          print('compose metric files:', len(jsons))
+          for path in jsons:
+              with open(path) as fh:
+                  data = json.load(fh)
+              keys = ['totalComposables', 'restartableComposables', 'skippableComposables', 'readonlyComposables']
+              print('==', os.path.basename(path), {k: data.get(k) for k in keys})
+          for path in sorted(glob.glob('app/build/compose_compiler/*-composables.txt')):
+              total = skippable = 0
+              for line in open(path, encoding='utf-8'):
+                  if 'fun ' not in line:
+                      continue
+                  total += 1
+                  if line.lstrip().startswith('restartable skippable'):
+                      skippable += 1
+              print(f'== {os.path.basename(path)}: {total} composables, {skippable} skippable')
+          PY
+
       - name: Upload debug apk
         if: always()
         uses: actions/upload-artifact@v4

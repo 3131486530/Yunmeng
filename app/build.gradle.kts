@@ -65,6 +65,22 @@ android {
             matchingFallbacks += listOf("release")
             isDebuggable = false
         }
+
+        /**
+         * Baseline Profile 采集专用变体：R8 与资源压缩全关。
+         *
+         * 采集 profile 时被测包不能混淆：profile 里记的是方法签名，包一混淆签名就对不上，
+         * 采出来的规则会被静默丢弃，等于白采一场。出包时 R8 会按 mapping 把这份未混淆的
+         * profile 重写成混淆后的名字，所以这里关掉 minify 不影响最终 release 包受益。
+         */
+        create("nonMinifiedRelease") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isShrinkResources = false
+            isMinifyEnabled = false
+            isDebuggable = false
+        }
     }
 
     compileOptions {
@@ -93,6 +109,18 @@ android {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.generateKotlin", "true")
+}
+
+/**
+ * Compose 编译期诊断。
+ *
+ * reports 里逐个列出可组合函数的稳定性判定（stable / unstable / unknown），
+ * metrics 里给出可跳过与可重启的数量。产物落在 build 目录不进仓库，只在 CI 里读，
+ * 用来定位“这一屏为什么会重组”，而不是靠肉眼猜哪里没加 @Immutable。
+ */
+composeCompiler {
+    reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+    metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
 }
 
 dependencies {
