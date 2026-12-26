@@ -46,7 +46,7 @@ class EditorInputTransformation(
         // 段首退格：把这一段并回上一段末尾，顺便把挡在中间的换行一起吃掉。
         // 只认「这次编辑真的删掉了一个换行」这一种形态：点击正文移动光标时正文长度不变，
         // 与退格不同形，所以点缩进区不会再误删上一段。
-        if (delta != null && mergeIntoPreviousParagraph(delta)) return
+        if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta)) return
     }
 
     /**
@@ -56,22 +56,36 @@ class EditorInputTransformation(
      * 判定依赖真实的编辑结果（长度正好少一、少掉的是换行、光标停在删除点），
      * 因此点击正文移动光标（正文没变）不会被误判成退格。
      */
-    private fun TextFieldBuffer.mergeIntoPreviousParagraph(delta: EditorInputDelta): Boolean {
+    /**
+     * 段首退格：把上一段末尾那个换行删掉，光标落到上一段正文末尾。
+     *
+     * 判据不能用「delta 恰好删掉一个字符」：删掉换行后，前后缀比对会把剩下的相邻字符
+     * 算成「删两个、插一个」（例如「第一段\n第二段」删掉换行，公共前缀「第一段」、
+     * 公共后缀「第二段」，delta 变成 removedLength=2、insertedLength=1），
+     * 于是这个分支从来没被命中，段首退格一直只是普通删字。这里改用「净少一个字符」判长度，
+     * 再用原文里被删位是不是换行来定性。
+     */
+    private fun TextFieldBuffer.mergeIntoPreviousParagraph(
+        delta: EditorInputDelta,
+        lengthDelta: Int,
+    ): Boolean {
         if (!settings.paragraphStartBackspaceEnabled) return false
-        if (delta.removedLength != 1 || delta.inserted.isNotEmpty()) return false
-        if (delta.start <= 0 || delta.start >= originalText.length) return false
-        // 被删掉的就是编辑起点那个字符，它必须是换行，否则只是段中的普通退格
+        // 只有净少一个字符的这一种编辑才可能是退格
+        if (lengthDelta != -1) return false
+        if (!selection.collapsed) return false
+        val caret = selection.start
+        if (caret != delta.start) return false
+        if (delta.start < 0 || delta.start >= originalText.length) return false
+        // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
         if (originalText[delta.start] != NEWLINE_CHAR) return false
-        if (!selection.collapsed || selection.start != delta.start) return false
         val current = asCharSequence()
-        // 删掉的那个换行就是光标左侧的换行，说明这次退格发生在段落开头。
-        // 上一段末尾若是手打的空行，剩下的换行继续删，直到贴着上一段正文。
-        var caret = delta.start
-        while (caret > 0 && caret <= current.length && current[caret - 1] == NEWLINE_CHAR) {
-            replace(caret - 1, caret, "")
-            caret--
+        // 上一段末尾若还有手打的空行，剩下的换行继续删，直到贴着上一段正文
+        var end = caret
+        while (end > 0 && end <= current.length && current[end - 1] == NEWLINE_CHAR) {
+            replace(end - 1, end, "")
+            end--
         }
-        selection = TextRange(caret)
+        selection = TextRange(end)
         return true
     }
 

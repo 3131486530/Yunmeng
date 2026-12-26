@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 
 /** 自动空一行在显示层补的换行符：与正文换行一样只占一行，正文里不写这个字符。 */
 private const val BLANK_LINE_TEXT = "\n"
@@ -58,6 +59,9 @@ private class LayoutPoints(initialCapacity: Int = 32) {
     private val positions = IntList(initialCapacity)
     private val gaps = IntList(initialCapacity)
 
+    /** 与 [positions] 等长：该插入点自身新增的字符数。 */
+    private val lengths = IntList(initialCapacity)
+
     /** 所有插入点在显示文本里新增的字符总数。 */
     var insertedLength: Int = 0
         private set
@@ -65,12 +69,15 @@ private class LayoutPoints(initialCapacity: Int = 32) {
     fun add(position: Int, gap: Boolean, insertLength: Int) {
         positions.add(position)
         gaps.add(if (gap) 1 else 0)
+        lengths.add(insertLength)
         insertedLength += insertLength
     }
 
     fun positionArray(): IntArray = positions.toArray()
 
     fun gapArray(): BooleanArray = BooleanArray(gaps.size) { gaps[it] != 0 }
+
+    fun lengthArray(): IntArray = lengths.toArray()
 }
 
 /**
@@ -83,8 +90,10 @@ class EditorDisplayLayout internal constructor(
     val sourceLength: Int,
     /** 插入位置（升序）：每个位置插入「可选空行 + 段首缩进」。 */
     private val positions: IntArray,
-    /** 与 [positions] 等长，标记该位置是否额外插入一个空行（自动空一行）。 */
+    /** 与 [positions] 等长，标记该位置插入的是空行（true）还是段首缩进（false）。 */
     private val gapFlags: BooleanArray,
+    /** 与 [positions] 等长，各插入点新增的字符数。 */
+    private val pointLengths: IntArray,
     /** 每处插入的段首缩进文本，可为空串。 */
     val indentText: String,
     /** 显示文本总长度。 */
@@ -96,16 +105,14 @@ class EditorDisplayLayout internal constructor(
      *
      * 两份文本各只建一次，插入点共享引用，长篇几千段也不必为每一段新建字符串。
      */
-    private val gapText: String = BLANK_LINE_TEXT + indentText
-
-    private val gapLength: Int = gapText.length
+    private val gapText: String = BLANK_LINE_TEXT
 
     private val indentLength: Int = indentText.length
 
     /** 前 i 个插入位置累计插入的显示字符数，换算显示坐标时直接查表。 */
     private val prefixLengths: IntArray = IntArray(positions.size + 1).also { prefix ->
         for (index in positions.indices) {
-            prefix[index + 1] = prefix[index] + if (gapFlags[index]) gapLength else indentLength
+            prefix[index + 1] = prefix[index] + pointLengths[index]
         }
     }
 
@@ -117,6 +124,27 @@ class EditorDisplayLayout internal constructor(
 
     /** 第 index 个插入点要插入的文本。 */
     fun insertText(index: Int): String = if (gapFlags[index]) gapText else indentText
+
+    /**
+     * 该源坐标上是否插入了段首缩进。
+     *
+     * 只认缩进点，不认空行点：空行点压在上一段末尾那个换行之前，光标本来就该停在它左边，
+     * 把光标算到空行后面会让点段末时看着像跳到了下一行。
+     */
+    fun hasIndentAt(position: Int): Boolean {
+        var low = 0
+        var high = positions.size - 1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            val value = positions[middle]
+            when {
+                value < position -> low = middle + 1
+                value > position -> high = middle - 1
+                else -> return !gapFlags[middle]
+            }
+        }
+        return false
+    }
 
     /** 源坐标换算到显示坐标：越过的每一处插入（空行与缩进）都要计入。 */
     fun map(position: Int): Int {
@@ -196,9 +224,18 @@ class EditorDisplayTransformation(
         // 整篇 replace(0, length, ...) 会被框架记为「全文一段变动」，显示坐标与源坐标的映射随之退化，
         // 点击正文定位、长按选词、选区拖动全部错乱（点击后光标不动、长按直接全选）。
         // 自动空一行与段首缩进落在同一个插入点上，合成一次插入，插入次数不随两者叠加而翻倍。
+        // 光标在源文本里的坐标必须在插入之前取：replace 之后缓冲区里已经是显示坐标了。
+        val caretBefore = if (selection.collapsed) selection.start else -1
         for (insertIndex in layout.insertCount - 1 downTo 0) {
             val position = layout.sourcePosition(insertIndex)
             replace(position, position, layout.insertText(insertIndex))
+        }
+        // 光标正落在插入点上（回车后的等待段落、点击段首缩进区）时，把光标挪到插入内容右侧。
+        // 框架默认把光标留在插入字符「之前」，回车换出来的新段落会看起来停在上一段末尾、
+        // 空行像是没出来，要打一个字才跳下去——这才是「回车不空行」的真身。
+        if (caretBefore >= 0 && layout.hasIndentAt(caretBefore)) {
+            val target = layout.map(caretBefore)
+            if (selection.start != target) selection = TextRange(target)
         }
 
         fun map(position: Int): Int = layout.map(position)
@@ -314,6 +351,7 @@ class EditorDisplayTransformation(
                 sourceLength = source.length,
                 positions = points.positionArray(),
                 gapFlags = points.gapArray(),
+                pointLengths = points.lengthArray(),
                 indentText = indentText,
                 displayLength = source.length + points.insertedLength,
             )
@@ -388,10 +426,15 @@ class EditorDisplayTransformation(
             autoBlankLine: Boolean,
             indentLength: Int,
         ) {
-            val gap = autoBlankLine && needsBlankLineAt(source, position)
-            val insertLength = indentLength + if (gap) BLANK_LINE_TEXT.length else 0
-            if (insertLength <= 0) return
-            points.add(position, gap, insertLength)
+            // 空行插在上一段末尾那个换行「之前」，不插在段首、更不插在正文末尾。
+            // 正文末尾就是回车后光标所在的等待段落，插在末尾的字符会被框架的光标映射挡在
+            // 光标之前，回车后看着像根本没空出一行，要打一个字才「跳下去」。
+            if (autoBlankLine && needsBlankLineAt(source, position)) {
+                points.add(position - 1, gap = true, insertLength = BLANK_LINE_TEXT.length)
+            }
+            if (indentLength > 0) {
+                points.add(position, gap = false, insertLength = indentLength)
+            }
         }
 
         /**
