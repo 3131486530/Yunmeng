@@ -146,10 +146,37 @@ class EditorDisplayLayout internal constructor(
         return false
     }
 
+    /** 该源坐标上是否插入了自动空一行的那一个换行（压在上一段末尾换行之前）。 */
+    fun hasGapAt(position: Int): Boolean {
+        var low = 0
+        var high = positions.size - 1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            val value = positions[middle]
+            when {
+                value < position -> low = middle + 1
+                value > position -> high = middle - 1
+                else -> return gapFlags[middle]
+            }
+        }
+        return false
+    }
+
     /** 源坐标换算到显示坐标：越过的每一处插入（空行与缩进）都要计入。 */
     fun map(position: Int): Int {
         val clamped = position.coerceIn(0, sourceLength)
         return clamped + prefixLengths[countBefore(clamped)]
+    }
+
+    /**
+     * 源坐标换算到显示坐标，但不算「这个位置自身」的插入。
+     *
+     * 光标停在上一段末尾那个换行之前时用这个：那一处插入的正是自动空一行，
+     * 算进去光标就被顶到空行上，看着像跳到了下一行。
+     */
+    fun mapBeforeInsertion(position: Int): Int {
+        val clamped = position.coerceIn(0, sourceLength)
+        return clamped + prefixLengths[countStrictlyBefore(clamped)]
     }
 
     /** 按计划把正文渲染成显示文本，阅读页（只读、没有输入缓冲区）用它。 */
@@ -165,6 +192,23 @@ class EditorDisplayLayout internal constructor(
         }
         if (cursor < sourceLength) builder.append(source, cursor, sourceLength)
         return builder.toString()
+    }
+
+    /** 严格早于该位置的插入点数量（不含该位置自身的插入）。 */
+    private fun countStrictlyBefore(position: Int): Int {
+        var low = 0
+        var high = positions.size - 1
+        var count = 0
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            if (positions[middle] < position) {
+                count = middle + 1
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return count
     }
 
     /** 位置自身及其之前的插入点数量（含自身插入：光标停在段首时落在缩进右侧）。 */
@@ -233,9 +277,14 @@ class EditorDisplayTransformation(
         // 光标正落在插入点上（回车后的等待段落、点击段首缩进区）时，把光标挪到插入内容右侧。
         // 框架默认把光标留在插入字符「之前」，回车换出来的新段落会看起来停在上一段末尾、
         // 空行像是没出来，要打一个字才跳下去——这才是「回车不空行」的真身。
-        if (caretBefore >= 0 && layout.hasIndentAt(caretBefore)) {
-            val target = layout.map(caretBefore)
-            if (selection.start != target) selection = TextRange(target)
+        if (caretBefore >= 0) {
+            // 段首：光标落到缩进右侧；段末换行之前：光标停在空行之前，不许被顶到空行上
+            val target = when {
+                layout.hasIndentAt(caretBefore) -> layout.map(caretBefore)
+                layout.hasGapAt(caretBefore) -> layout.mapBeforeInsertion(caretBefore)
+                else -> -1
+            }
+            if (target >= 0 && selection.start != target) selection = TextRange(target)
         }
 
         fun map(position: Int): Int = layout.map(position)
