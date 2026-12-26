@@ -233,6 +233,28 @@ class EditorDisplayTransformation(
         ): Int = displayLayoutOf(source, indentChars).map(position)
 
         /**
+         * 生成显示层排版计划：段首缩进位置与源坐标到显示坐标的换算。
+         *
+         * 编辑器走 [OutputTransformation] 就地插入缩进，阅读页是只读文本，用同一份计划渲染，
+         * 两边缩进必须落在同一处，否则同一章节在写作台与阅读页的排版会分叉。
+         * 段间距不进入这份计划：它只抬升段末行的行高，不向正文插入任何字符。
+         */
+        fun displayLayoutOf(
+            source: CharSequence,
+            indentChars: Int,
+        ): EditorDisplayLayout {
+            val indentText =
+                if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
+            val indents = if (indentText.isNotEmpty()) indentPositions(source) else EMPTY_INTS
+            return EditorDisplayLayout(
+                sourceLength = source.length,
+                indentPositions = indents,
+                indentText = indentText,
+                displayLength = source.length + indents.size * indentText.length,
+            )
+        }
+
+        /**
          * 段落首行位置：正文起点与每个换行之后，且该行本身没有手打空白。
          *
          * 空段落（连续换行形成的空行）与正文末尾的空段落同样算段落起点，
