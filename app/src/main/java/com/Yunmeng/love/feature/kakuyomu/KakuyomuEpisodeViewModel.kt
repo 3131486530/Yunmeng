@@ -49,24 +49,27 @@ class KakuyomuEpisodeViewModel(
             val page = saved?.takeIf { it.episodeId == episodeId }?.page ?: 0
             _initialPage.value = page
             savedPage = page
-            KakuyomuClient.fetchEpisodeContent(workId = workId, episodeId = episodeId)
-                .onSuccess { content ->
-                    _state.value = KakuyomuEpisodeUiState.Success(content)
-                    if (content.index >= 0) {
-                        store.saveProgress(
-                            workId = workId,
-                            progress = KakuyomuProgress(
-                                episodeId = episodeId,
-                                index = content.index,
-                                readAt = System.currentTimeMillis(),
-                                page = page,
-                            ),
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _state.value = KakuyomuEpisodeUiState.Failure(error.message.orEmpty())
-                }
+            val result = runCatching {
+                KakuyomuClient.fetchEpisodeContent(workId = workId, episodeId = episodeId)
+            }
+            val content = result.getOrNull()
+            if (content == null) {
+                _state.value =
+                    KakuyomuEpisodeUiState.Failure(result.exceptionOrNull()?.message.orEmpty())
+                return@launch
+            }
+            _state.value = KakuyomuEpisodeUiState.Success(content)
+            if (content.index >= 0) {
+                store.saveProgress(
+                    workId = workId,
+                    progress = KakuyomuProgress(
+                        episodeId = episodeId,
+                        index = content.index,
+                        readAt = System.currentTimeMillis(),
+                        page = page,
+                    ),
+                )
+            }
         }
     }
 
