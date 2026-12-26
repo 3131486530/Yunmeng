@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -128,17 +127,10 @@ fun rememberEditorReaderTextStyles(
         )
     }
     val indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
-    // 段间距与编辑器同一份换算：段末换行那一行多出段间距那么高，正文里不插空行、不多字符。
-    val paragraphBreakFontSize = remember(
-        style.paragraphGapSp,
-        style.lineHeightMultiplier,
-        style.fontSizeSp,
-    ) {
-        val fontSize = style.paragraphGapBreakFontSizeSp()
-        if (fontSize <= 0f) TextUnit.Unspecified else fontSize.sp
-    }
-    val displayText = remember(chapterText, indentChars) {
-        ReaderDisplayText.displayTextOf(chapterText, indentChars)
+    // 自动空一行：与编辑器共用同一份排版计划，段落之间补一行空行，正文里不写空行字符。
+    val autoBlankLine = style.autoBlankLineEnabled
+    val displayText = remember(chapterText, indentChars, autoBlankLine) {
+        ReaderDisplayText.displayTextOf(chapterText, indentChars, autoBlankLine)
     }
     // 整章只构建一次带样式的文本：句首放大改变字宽，分页必须按带样式的文本排版。
     val styledChapter = remember(
@@ -148,7 +140,7 @@ fun rememberEditorReaderTextStyles(
         sentenceLeadStyle,
         style.dialogueHighlightEnabled,
         dialogueColor,
-        paragraphBreakFontSize,
+        autoBlankLine,
     ) {
         ReaderDisplayText.styleOf(
             source = chapterText,
@@ -156,7 +148,7 @@ fun rememberEditorReaderTextStyles(
             indentChars = indentChars,
             sentenceLeadStyle = sentenceLeadStyle,
             dialogueColor = if (style.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
-            paragraphBreakFontSize = paragraphBreakFontSize,
+            autoBlankLine = autoBlankLine,
         )
     }
     // 段落起点按展示文本计算：缩进不增删换行符，段落索引与原始正文一致。

@@ -83,7 +83,7 @@ enum class EditorDialogueColor {
 
 /**
  * 写作台编辑正文的排版偏好，与阅读页各自独立。
- * 缩进、空行、段间距、字间距、对齐、边距都在显示层生效，不写入正文内容。
+ * 缩进、空行、字间距、对齐、边距都在显示层生效，不写入正文内容。
  */
 /** 正文行间线条样式。 */
 enum class EditorLineRuleStyle { Solid, Dashed }
@@ -94,8 +94,8 @@ data class EditorStyle(
     val letterSpacingEm: Float = DEFAULT_LETTER_SPACING,
     val textAlign: EditorTextAlign = DEFAULT_TEXT_ALIGN,
     val firstLineIndentChars: Int = DEFAULT_INDENT_CHARS,
-    val paragraphGapEnabled: Boolean = DEFAULT_PARAGRAPH_GAP_ENABLED,
-    val paragraphGapSp: Int = DEFAULT_PARAGRAPH_GAP_SP,
+    /** 自动空一行：段落之间显示一个空行，只在显示层生效，正文不多写任何字符。 */
+    val autoBlankLineEnabled: Boolean = DEFAULT_AUTO_BLANK_LINE_ENABLED,
     val horizontalPaddingDp: Int = DEFAULT_HORIZONTAL_PADDING,
     val bottomPaddingDp: Int = DEFAULT_BOTTOM_PADDING,
     val textColor: EditorTextColor = DEFAULT_TEXT_COLOR,
@@ -120,20 +120,6 @@ data class EditorStyle(
     /** 行间线条的透明度，按整数百分比换算。 */
     val lineRuleAlpha: Float get() = lineRulePercent / 100f
 
-    /** 行高倍数关闭时为 0，此时按 1.2 倍兜底换算段间距。 */
-    val effectiveLineHeightMultiplier: Float
-        get() = if (lineHeightMultiplier > 0f) lineHeightMultiplier else FALLBACK_LINE_HEIGHT_MULTIPLIER
-
-    /**
-     * 段间距换算成「段落末尾换行那一行」的字号，编辑器与阅读页共用同一份换算。
-     *
-     * 行高由该行最大字号乘行高倍数决定，所以字号取 正文字号 + 段间距 / 行高倍数 时，
-     * 这一行的行高恰好等于 正文行高 + 段间距，段与段之间多出来的就是段间距本身，
-     * 与字间距、行高、左右留白一样，改多少就留多少，不会放大成整行空白。
-     */
-    fun paragraphGapBreakFontSizeSp(): Float =
-        if (paragraphGapSp <= 0) 0f else fontSizeSp + paragraphGapSp / effectiveLineHeightMultiplier
-
     /** 句首放大的百分比整数表示，用于面板文案。 */
     val sentenceLeadPercent: Int get() = Math.round(sentenceLeadScale * 100f)
 
@@ -145,8 +131,6 @@ data class EditorStyle(
         const val MIN_FONT_SIZE = 12
         const val MAX_FONT_SIZE = 28
         const val DEFAULT_LINE_HEIGHT = 1.7f
-        /** 行高设置为关闭时，段间距换算使用的兜底倍数。 */
-        const val FALLBACK_LINE_HEIGHT_MULTIPLIER = 1.2f
         const val MIN_LINE_HEIGHT = 0f
         const val MAX_LINE_HEIGHT = 2.4f
         const val LINE_HEIGHT_STEP = 0.05f
@@ -171,12 +155,8 @@ data class EditorStyle(
 
         const val DEFAULT_FOCUS_MODE_ENABLED = false
 
-        /** 段间距已从排版面板移除，段落之间恒为 0，避免顶出大块空白。 */
-        const val DEFAULT_PARAGRAPH_GAP_ENABLED = false
-        const val DEFAULT_PARAGRAPH_GAP_SP = 0
-        const val MIN_PARAGRAPH_GAP_SP = 0
-        const val MAX_PARAGRAPH_GAP_SP = 40
-        const val PARAGRAPH_GAP_STEP = 2
+        /** 自动空一行缺省开启：回车后段落之间自动空出一行。 */
+        const val DEFAULT_AUTO_BLANK_LINE_ENABLED = true
 
         const val DEFAULT_HORIZONTAL_PADDING = 20
         const val MIN_HORIZONTAL_PADDING = 0
@@ -246,8 +226,8 @@ private val KEY_LINE_HEIGHT = floatPreferencesKey("editor_line_height")
 private val KEY_LETTER_SPACING = floatPreferencesKey("editor_letter_spacing_em")
 private val KEY_TEXT_ALIGN = stringPreferencesKey("editor_text_align")
 private val KEY_INDENT_CHARS = intPreferencesKey("editor_first_line_indent_chars")
-private val KEY_PARAGRAPH_GAP_ENABLED = booleanPreferencesKey("editor_paragraph_gap_enabled")
-private val KEY_PARAGRAPH_GAP_SP = intPreferencesKey("editor_paragraph_gap_sp")
+/** 自动空一行：段落之间由显示层多渲染一个空行，正文不写空行字符。 */
+private val KEY_AUTO_BLANK_LINE = booleanPreferencesKey("editor_auto_blank_line_enabled")
 private val KEY_HORIZONTAL_PADDING = intPreferencesKey("editor_horizontal_padding_dp")
 private val KEY_BOTTOM_PADDING = intPreferencesKey("editor_bottom_padding_dp_v2")
 private val KEY_TEXT_COLOR = stringPreferencesKey("editor_text_color")
@@ -325,9 +305,8 @@ class EditorPreferences(private val context: Context) {
             textAlign = parseTextAlign(prefs[KEY_TEXT_ALIGN]),
             firstLineIndentChars = (prefs[KEY_INDENT_CHARS] ?: EditorStyle.DEFAULT_INDENT_CHARS)
                 .coerceIn(EditorStyle.MIN_INDENT_CHARS, EditorStyle.MAX_INDENT_CHARS),
-            paragraphGapEnabled = prefs[KEY_PARAGRAPH_GAP_ENABLED] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED,
-            paragraphGapSp = (prefs[KEY_PARAGRAPH_GAP_SP] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_SP)
-                .coerceIn(EditorStyle.MIN_PARAGRAPH_GAP_SP, EditorStyle.MAX_PARAGRAPH_GAP_SP),
+            autoBlankLineEnabled = prefs[KEY_AUTO_BLANK_LINE]
+                ?: EditorStyle.DEFAULT_AUTO_BLANK_LINE_ENABLED,
             horizontalPaddingDp = (prefs[KEY_HORIZONTAL_PADDING] ?: EditorStyle.DEFAULT_HORIZONTAL_PADDING)
                 .coerceIn(EditorStyle.MIN_HORIZONTAL_PADDING, EditorStyle.MAX_HORIZONTAL_PADDING),
             bottomPaddingDp = (prefs[KEY_BOTTOM_PADDING] ?: EditorStyle.DEFAULT_BOTTOM_PADDING)
@@ -407,17 +386,10 @@ class EditorPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setParagraphGapEnabled(enabled: Boolean) {
+    /** 自动空一行：只在显示层渲染段落之间的空行，正文不多写字符。 */
+    suspend fun setAutoBlankLine(enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
-            prefs[KEY_PARAGRAPH_GAP_ENABLED] = enabled
-        }
-    }
-
-    suspend fun stepParagraphGap(delta: Int) {
-        context.editorDataStore.edit { prefs ->
-            val current = prefs[KEY_PARAGRAPH_GAP_SP] ?: EditorStyle.DEFAULT_PARAGRAPH_GAP_SP
-            prefs[KEY_PARAGRAPH_GAP_SP] = (current + delta)
-                .coerceIn(EditorStyle.MIN_PARAGRAPH_GAP_SP, EditorStyle.MAX_PARAGRAPH_GAP_SP)
+            prefs[KEY_AUTO_BLANK_LINE] = enabled
         }
     }
 
@@ -643,8 +615,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_LETTER_SPACING] = EditorStyle.DEFAULT_LETTER_SPACING
             prefs[KEY_TEXT_ALIGN] = EditorStyle.DEFAULT_TEXT_ALIGN.name
             prefs[KEY_INDENT_CHARS] = EditorStyle.DEFAULT_INDENT_CHARS
-            prefs[KEY_PARAGRAPH_GAP_ENABLED] = EditorStyle.DEFAULT_PARAGRAPH_GAP_ENABLED
-            prefs[KEY_PARAGRAPH_GAP_SP] = EditorStyle.DEFAULT_PARAGRAPH_GAP_SP
+            prefs[KEY_AUTO_BLANK_LINE] = EditorStyle.DEFAULT_AUTO_BLANK_LINE_ENABLED
             prefs[KEY_HORIZONTAL_PADDING] = EditorStyle.DEFAULT_HORIZONTAL_PADDING
             prefs[KEY_BOTTOM_PADDING] = EditorStyle.DEFAULT_BOTTOM_PADDING
             prefs[KEY_TEXT_COLOR] = EditorStyle.DEFAULT_TEXT_COLOR.name

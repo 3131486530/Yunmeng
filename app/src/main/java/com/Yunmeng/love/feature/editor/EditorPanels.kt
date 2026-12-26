@@ -582,16 +582,6 @@ fun EditorStyleSheet(
                 onIncrease = { scope.launch { preferences.stepLetterSpacing(0.01f) } },
             )
             StyleStepperRow(
-                label = stringResource(R.string.editor_style_row_paragraph_spacing),
-                value = if (style.paragraphGapSp <= 0) {
-                    stringResource(R.string.editor_style_close)
-                } else {
-                    "${style.paragraphGapSp}sp"
-                },
-                onDecrease = { scope.launch { preferences.stepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP) } },
-                onIncrease = { scope.launch { preferences.stepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP) } },
-            )
-            StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_align),
                 value = stringResource(style.textAlign.labelRes()),
                 onDecrease = { scope.launch { preferences.stepTextAlign() } },
@@ -634,7 +624,13 @@ fun EditorStyleSheet(
             }
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_paragraph))
-            // 段首缩进与段间空行都由显示层固定渲染、删不掉，这里不再提供自动空行开关。
+            // 自动空一行：开启后回车即出空行，段落之间由显示层多渲染一个空行，
+            // 正文不写空行字符，所以删不掉也不需要连按两次回车。
+            StyleSwitchRow(
+                label = stringResource(R.string.editor_style_row_auto_blank_line),
+                checked = style.autoBlankLineEnabled,
+                onCheckedChange = { scope.launch { preferences.setAutoBlankLine(it) } },
+            )
             Text(
                 text = stringResource(R.string.editor_style_row_break_marks),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1087,6 +1083,7 @@ internal fun EditorCaret(
     caretOffset: () -> Int,
     sourceText: () -> String,
     indentChars: Int = 0,
+    autoBlankLine: Boolean = false,
     scrollState: ScrollState,
     color: Color,
     caretHeight: Dp,
@@ -1113,11 +1110,12 @@ internal fun EditorCaret(
     // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
     val caretPosition = caretOffset()
     val source = sourceText()
-    val displayOffset = remember(source, caretPosition, indentChars) {
+    val displayOffset = remember(source, caretPosition, indentChars, autoBlankLine) {
         EditorDisplayTransformation.displayOffset(
             source = source,
             position = caretPosition,
             indentChars = indentChars,
+            autoBlankLine = autoBlankLine,
         )
     }
     Canvas(modifier.clipToBounds()) {

@@ -1213,9 +1213,8 @@ private fun ColumnScope.EditorBodyArea(
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = effectiveIndentChars,
-            // 段间距只抬升段末那一行的行高：正文不插空行字符，删不掉也不用管回车。
-            // 段间距为 0 时不传行高，段落排布与纯行高设置完全一致。
-            paragraphBreakFontSize = editorParagraphBreakFontSize(editorStyle),
+            // 自动空一行：段落之间由显示层补一个空行，正文不多写任何字符，关掉立即还原。
+            autoBlankLine = editorStyle.autoBlankLineEnabled,
             matches = findMatches.matches,
             activeMatch = activeMatch,
             matchColor = matchColor,
@@ -1288,6 +1287,7 @@ private fun ColumnScope.EditorBodyArea(
                 caretOffset = { viewModel.textState.selection.end },
                 sourceText = { viewModel.textState.text.toString() },
                 indentChars = effectiveIndentChars,
+                autoBlankLine = editorStyle.autoBlankLineEnabled,
                 scrollState = scrollState,
                 color = MaterialTheme.colorScheme.primary,
                 caretHeight = caretHeight,
@@ -1349,12 +1349,3 @@ private fun ColumnScope.EditorBodyArea(
     }
 }
 
-/**
- * 段末换行那一行使用的字号，换算规则见 [EditorStyle.paragraphGapBreakFontSizeSp]。
- *
- * 段间距为 0 时返回 Unspecified，显示层不套样式，排布与只用行高设置时完全一致。
- */
-private fun editorParagraphBreakFontSize(style: EditorStyle): TextUnit {
-    val fontSize = style.paragraphGapBreakFontSizeSp()
-    return if (fontSize <= 0f) TextUnit.Unspecified else fontSize.sp
-}
