@@ -32,6 +32,8 @@ android {
         create("benchmark") {
             isDebuggable = false
             matchingFallbacks += listOf("release")
+            // 自定义 buildType 不会自动带签名，self-instrumenting 的测试 APK 需自行签名才能安装
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 }
