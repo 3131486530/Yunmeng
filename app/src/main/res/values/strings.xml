@@ -621,7 +621,6 @@
     <string name="editor_style_font_delete">删除字体</string>
     <string name="editor_style_font_delete_hint">点击右侧删除按钮可移除导入的字体</string>
     <string name="editor_style_row_align">对齐方式</string>
-    <string name="editor_style_row_auto_blank_line">自动空行</string>
     <string name="editor_style_row_bottom_padding">底部留白</string>
     <string name="editor_style_row_break_marks">分段符号</string>
     <string name="editor_style_row_chapter_title_color">章节标题颜色</string>
