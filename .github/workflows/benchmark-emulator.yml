@@ -53,6 +53,11 @@ jobs:
             gradle :benchmark:assembleBenchmark :app:assembleBenchmark --no-daemon --stacktrace
             adb install -r -t app/build/outputs/apk/benchmark/app-benchmark.apk
             adb install -r -t benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk
+            adb shell am start -W -n com.Yunmeng.love/.MainActivity || true
+            sleep 8
+            adb shell uiautomator dump /sdcard/ui.xml || true
+            adb shell cat /sdcard/ui.xml || true
+            adb exec-out screencap -p > benchmark/build/first-screen.png || true
             adb shell am instrument -w -r -e class com.Yunmeng.love.benchmark.EditorBenchmark -e androidx.benchmark.suppressErrors EMULATOR com.Yunmeng.love.benchmark/androidx.test.runner.AndroidJUnitRunner || true
             adb shell ls -R /sdcard/Android/media/com.Yunmeng.love.benchmark || true
             mkdir -p benchmark/build/outputs/connected_android_test_additional_output/manual
