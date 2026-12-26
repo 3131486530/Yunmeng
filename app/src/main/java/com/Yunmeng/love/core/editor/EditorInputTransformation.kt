@@ -81,17 +81,19 @@ class EditorInputTransformation(
         // 缩进与空行都只是显示层插入的字符，正文里并不存在。光标停在段落起点时，
         // 光标左侧那个字符是插入出来的缩进，有的输入法/框架会把这半格退格落在插入字符上，
         // 换算回正文是「删掉零个字符」，结果按了退格什么也没发生（正文净变化为零）。
-        // 这里补一条兜底：正文一个字没变、光标正停在段落起点、左侧的换行不止一个
-        // （也就是中间那一段已经被删空、留下连续换行的形态），才按段首退格处理。
-        // 要求「左侧换行不止一个」是为了不把一次没有效果的无害编辑误判成并段：
-        // 普通两段之间的单换行由上面那条净少一的分支负责，这里不重复接管。
+        // 这里补一条兜底：这次编辑对正文没有任何改动（delta 为空）、光标正停在段落起点
+        // （左侧是换行），才按段首退格处理，把左侧换行删掉、光标落到上一段正文末尾。
+        // 不再要求「左侧换行不止一个」：中间段落只留一个换行时同样要并段，
+        // 原来那条限制正是「只有最后一段能并、其他段落并不过去」的原因之一。
+        // 段中普通删字、选中删除、输入法组合替换都不会得到空 delta，因此不会被误判成并段。
         if (lengthDelta != 0) return false
+        if (delta.removedLength != 0 || delta.inserted.isNotEmpty()) return false
         val caret = selection.start
         val current = asCharSequence()
-        if (caret <= 0 || caret >= current.length) return false
+        if (caret <= 0) return false
+        // 段落起点可以在正文末尾（回车后还没输入的段落），因此不要求 caret 小于正文长度
         if (current[caret - 1] != NEWLINE_CHAR) return false
-        if (current[caret] == NEWLINE_CHAR) return false
-        if (!hasAdjacentLineBreaksBefore(current, caret)) return false
+        if (caret < current.length && current[caret] == NEWLINE_CHAR) return false
         mergeToPreviousParagraphEnd(caret)
         return true
     }
@@ -111,12 +113,6 @@ class EditorInputTransformation(
             end--
         }
         selection = TextRange(end)
-    }
-
-    /** [position] 左侧是否有连续两个以上换行（中间段落被删空后留下的形态）。 */
-    private fun hasAdjacentLineBreaksBefore(text: CharSequence, position: Int): Boolean {
-        if (position < 2) return false
-        return text[position - 1] == NEWLINE_CHAR && text[position - 2] == NEWLINE_CHAR
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */

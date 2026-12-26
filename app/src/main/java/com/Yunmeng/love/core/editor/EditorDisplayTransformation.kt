@@ -5,7 +5,6 @@ import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
 
 /** 自动空一行在显示层补的换行符：与正文换行一样只占一行，正文里不写这个字符。 */
 private const val BLANK_LINE_TEXT = "\n"
@@ -125,31 +124,32 @@ class EditorDisplayLayout internal constructor(
     /** 第 index 个插入点要插入的文本。 */
     fun insertText(index: Int): String = if (gapFlags[index]) gapText else indentText
 
-    /**
-     * 该源坐标上是否有插入（段首缩进或自动空一行的空行）。
-     *
-     * 空行与缩进都落在段落起点上，光标停在段落起点时统一挪到插入内容右侧：
-     * 缩进在前、空行在后，换算结果正好是「缩进右边、正文字符之前」。
-     */
-    fun hasInsertAt(position: Int): Boolean {
-        var low = 0
-        var high = positions.size - 1
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            val value = positions[middle]
-            when {
-                value < position -> low = middle + 1
-                value > position -> high = middle - 1
-                else -> return true
-            }
-        }
-        return false
-    }
-
     /** 源坐标换算到显示坐标：越过的每一处插入（空行与缩进）都要计入。 */
     fun map(position: Int): Int {
         val clamped = position.coerceIn(0, sourceLength)
         return clamped + prefixLengths[countBefore(clamped)]
+    }
+
+    /**
+     * 源坐标换算成「光标」的显示坐标，与 [map] 只差一处：
+     * 正好压在光标这个位置上的自动空一行不计入，段首缩进仍然计入。
+     *
+     * 空行是插在段落起点之前那个换行之前（见 appendPoint），因此点击上一段末尾时，
+     * 光标的源坐标正好等于那个空行的插入点。若按 [map] 计入，光标会被顶到空行那一行上，
+     * 看起来就是「点段末，光标跳到空一行」；而不计入时换算结果正好是上一段行尾。
+     * 回车后的新段落起点上只有缩进没有空行，光标必须落在缩进右侧、正文首字之前，
+     * 所以缩进照旧计入。
+     */
+    fun caretMap(position: Int): Int {
+        val clamped = position.coerceIn(0, sourceLength)
+        // start：位置严格小于 clamped 的插入点数量；end：位置小于等于 clamped 的数量
+        val end = countBefore(clamped)
+        val start = if (clamped <= 0) 0 else countBefore(clamped - 1)
+        var offset = clamped + prefixLengths[start]
+        for (index in start until end) {
+            if (!gapFlags[index]) offset += pointLengths[index]
+        }
+        return offset
     }
 
     /** 按计划把正文渲染成显示文本，阅读页（只读、没有输入缓冲区）用它。 */
@@ -223,22 +223,14 @@ class EditorDisplayTransformation(
         // 倒序逐点插入「空行 + 缩进」，每一处都是明确的局部插入，不做整篇一次性替换：
         // 整篇 replace(0, length, ...) 会被框架记为「全文一段变动」，显示坐标与源坐标的映射随之退化，
         // 点击正文定位、长按选词、选区拖动全部错乱（点击后光标不动、长按直接全选）。
-        // 自动空一行与段首缩进落在同一个插入点上，合成一次插入，插入次数不随两者叠加而翻倍。
         // 光标在源文本里的坐标必须在插入之前取：replace 之后缓冲区里已经是显示坐标了。
-        val caretBefore = if (selection.collapsed) selection.start else -1
+        // 这里不再改写 selection：空行已经插在段落起点左侧（见 appendPoint），
+        // 光标按框架默认换算就落在空行下面、缩进之前，回车当场就能看到新段落与空行；
+        // 反而不能把光标推到缩进右侧——那样退格删的是插进去的缩进（正文一个字都没少），
+        // 段首退格就并不到上一段末尾了。
         for (insertIndex in layout.insertCount - 1 downTo 0) {
             val position = layout.sourcePosition(insertIndex)
             replace(position, position, layout.insertText(insertIndex))
-        }
-        // 光标正落在插入点上（回车后的等待段落、点击段首缩进区）时，把光标挪到插入内容右侧。
-        // 框架默认把光标留在插入字符「之前」，回车换出来的新段落会看起来停在上一段末尾、
-        // 空行像是没出来，要打一个字才跳下去——这才是「回车不空行」的真身。
-        if (caretBefore >= 0) {
-            // 光标正落在段落起点（回车后的新段落、点击段首缩进区）时，挪到插入内容右侧；
-            // 其余位置一律交给框架默认换算：段落末尾的换行之前没有任何插入，
-            // 换算结果就是上一段的行尾，不需要再额外归位。
-            val target = if (layout.hasInsertAt(caretBefore)) layout.map(caretBefore) else -1
-            if (target >= 0 && selection.start != target) selection = TextRange(target)
         }
 
         fun map(position: Int): Int = layout.map(position)
@@ -314,10 +306,11 @@ class EditorDisplayTransformation(
     companion object {
 
         /**
-         * 把源坐标换算成显示坐标。
+         * 把源坐标换算成光标的显示坐标。
          *
-         * 段首缩进是显示层插入的，显示文本比源文本长，自绘光标等覆盖层必须用同一套换算，
-         * 否则光标会落在上一行或偏移一个字符。
+         * 段首缩进与自动空一行都是显示层插入的，显示文本比源文本长，自绘光标等覆盖层必须用同一套换算，
+         * 否则光标会落在上一行或偏移一个字符。这里走 [EditorDisplayLayout.caretMap]：
+         * 压在光标这个位置上的空行不计入（点击段末时不会跳到空行那一行），缩进计入（停在缩进右侧）。
          */
         fun displayOffset(
             source: CharSequence,
@@ -328,7 +321,7 @@ class EditorDisplayTransformation(
             source = source,
             indentChars = indentChars,
             autoBlankLine = autoBlankLine,
-        ).map(position)
+        ).caretMap(position)
 
         /**
          * 生成显示层排版计划：段首缩进与自动空一行的插入位置，以及源坐标到显示坐标的换算。
@@ -430,19 +423,22 @@ class EditorDisplayTransformation(
             indentLength: Int,
         ) {
             if (autoBlankLine && needsBlankLineAt(source, position)) {
-                // 空行一律插在段落起点上，不压在上一段末尾那个换行之前：
-                // 「上一段末尾换行之前」正是点击段末时光标的源坐标，而框架按「含本位置插入」
-                // 换算会把光标顶到插入的空行之后，看起来像跳到了下一行。
-                // 插在段落起点后，点段末时光标左侧没有任何插入，换算结果正好是上一段行尾。
+                // 空行一律插在「段落起点之前那个换行之前」，也就是严格落在段落起点左侧，
+                // 不插在段落起点上，更不插在上一段的正文之后。
                 //
-                // 唯一例外是正文末尾那个「等待输入的段落」：它的段落起点就是正文末尾，
-                // 与刚回车后光标所在的源坐标完全重合。插在与光标同一位上的字符会被框架的
-                // 光标换算挡在光标之前，表现为「回车后没空行、打了第一个字才冒出来」。
-                // 所以只有这一处把空行提前到末尾那个换行之前插入：那一位置严格在光标左侧，
-                // 光标必然被推到空行下面，回车当场就能看到空行。
-                val gapPosition =
-                    if (position < source.length) position else lineBreakBefore(source, position)
-                points.add(gapPosition, gap = true, insertLength = BLANK_LINE_TEXT.length)
+                // 段落起点正是回车后光标所在的源坐标：插在段落起点上时，插入点与光标同位，
+                // 框架换算会把光标留在插入内容之前，回车换出来的新段落就贴着上一段，
+                // 空行像是没出来，打上第一个字才跳下去——这就是「输入内容才空一行」。
+                // 插到段落起点左侧后，光标被空行推到下一行，回车当场就落在空行下面。
+                //
+                // 也不能插在段落起点左侧之后再让光标算进去：点击上一段末尾时，
+                // 光标的源坐标正好是这个插入点，按「含本位置插入」换算会把光标顶到空行那一行，
+                // 表现为点段末光标跳到下一行。所以光标换算单独走 caretMap，这一处不计入。
+                points.add(
+                    lineBreakBefore(source, position),
+                    gap = true,
+                    insertLength = BLANK_LINE_TEXT.length,
+                )
             }
             if (indentLength > 0) {
                 points.add(position, gap = false, insertLength = indentLength)
@@ -466,24 +462,17 @@ class EditorDisplayTransformation(
         /**
          * 这个段落前面要不要由显示层补一个空行。
          *
-         * 只在上一段以单个换行结尾时补：正文里本来就手打过空行（连续换行）的段落不再补，
-         * 否则显示层空行会和正文空行叠成一大块。正文第一段前面没有段落，自然不补。
+         * 判据只有一条：这个段落的起点紧跟在一个换行之后。
+         * 不再看「这一行本身是不是空行」、也不再跳过「前面已经有连续换行」：
+         * 回车正好是在两段之间留下连续两个换行，一按连续换行跳过，新换出来的段落
+         * 下面那一段就紧贴着它；等你在新段落里打上第一个字，连续换行变成单个换行，
+         * 空行才补出来，整段文字跟着往下跳——这就是「输入内容才空一行」。
+         * 空段落自己也吃这一行：空段落本身占一行，它的上下各空一行，
+         * 把字打进这个空段落后，上下空行的位置不变，光标下面那一行不会跳。
          */
         private fun needsBlankLineAt(source: CharSequence, position: Int): Boolean {
-            if (position <= 0) return false
-            val n = source.length
-            // 这一行本身就是空行（整行没有正文，换行紧跟在前一个换行之后）：它已经是空行，
-            // 再补一个就把用户手打的空行撑成两行，所以跳过。
-            if (position > n) return false
-            if (position < n && source[position] == '\n') return false
-            // 段落起点前面必须是上一段末尾那个换行。正文末尾那个「等待输入的段落」同理：
-            // 回车一落地就要看到空行，不能等打了第一个字才补出来。
-            if (source[position - 1] != '\n') return false
-            // 上一段末尾之后已经有手打空行（连续换行），不再叠加显示层空行。
-            var cursor = position - 2
-            if (cursor >= 0 && source[cursor] == '\r') cursor--
-            if (cursor >= 0 && source[cursor] == '\n') return false
-            return true
+            if (position <= 0 || position > source.length) return false
+            return source[position - 1] == '\n'
         }
 
         /** 显示层缩进使用的字符：全角空格，与中文正文的段首缩进宽度一致。 */
