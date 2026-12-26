@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** 正文水平对齐方式，对应旧版格式卡片里的靠左、居中、靠右三档。 */
@@ -273,6 +274,14 @@ private val KEY_LINE_RULE_COLOR = stringPreferencesKey("editor_line_rule_color")
 private val KEY_QUICK_ACTIONS = stringPreferencesKey("editor_quick_actions")
 
 class EditorPreferences(private val context: Context) {
+
+    /**
+     * 首帧后由后台线程调用：编辑器偏好有三组 Flow，首次进编辑器会一起读盘，
+     * 提前在后台读掉，进页就少一次磁盘等待。
+     */
+    suspend fun prewarm() {
+        runCatching { context.editorDataStore.data.first() }
+    }
 
     /** 输入内核偏好：智能缩进、成对符号回车跳出、符号栏显隐。 */
     val inputSettings: Flow<EditorInputSettings> = context.editorDataStore.data.map { prefs ->

@@ -1,10 +1,13 @@
 # Yunmeng R8 rules
+#
+# 目标是「该留的留、能删的删」：full mode 下过宽的 keep 会把整类成员钉死，
+# 白白丢掉内联与类合并的收益，所以这里只留真正被反射/序列化触达的东西。
 
-# Kotlin metadata / reflection safety nets
+# 基本属性：序列化、异常堆栈与行号可读性依赖它
 -keepattributes *Annotation*, InnerClasses, Signature, Exceptions, SourceFile, LineNumberTable
 -keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
 
-# kotlinx.serialization
+# kotlinx.serialization：序列化器由反射按名查找，必须保名保成员
 -keepclassmembers class **$$serializer { *; }
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
@@ -15,25 +18,19 @@
     static <1>$Companion Companion;
 }
 
-# Room
+# Room：数据库实现由 KSP 生成并直接引用实体，实体本身不需要整类 keep，
+# 只需保住 Room 注解方法与无参构造，避免 R8 把生成代码的调用点优化掉
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keepclassmembers class * {
+    @androidx.room.* <methods>;
+}
 
-# OkHttp platform hooks referenced reflectively
+# OkHttp 平台探测与 Jsoup 可选字符集探测都是反射触达，缺类不应阻断构建
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
-
-# Jsoup optional charset detectors
 -dontwarn org.jsoup.**
 
-# Room：KSP 生成实现由 aar 内 consumer rules 覆盖，这里补齐实体与查询方法注解
--keep @androidx.room.Entity class * { *; }
--keepclassmembers class * {
-    @androidx.room.* <methods>;
-}
--keep class * extends androidx.room.RoomDatabase { <init>(); }
-
-# 崩溃留证需要可读的方法名与行号，避免堆栈被内联/裁剪后无法定位
--keep class com.Yunmeng.love.core.crash.CrashArchive { *; }
--keepnames class com.Yunmeng.love.**.*ViewModel
+# 崩溃留证要把堆栈写给人看：只保名字与行号，不阻止优化
+-keepnames class com.Yunmeng.love.core.crash.CrashArchive { *; }

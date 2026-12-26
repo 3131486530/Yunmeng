@@ -23,6 +23,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -93,7 +95,9 @@ fun YunmengApp() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // testTagsAsResourceId 让 Compose 的 testTag 出现在无障碍树的 resource-id 上，
+    // 压测脚本才能靠稳定锚点定位控件，而不是靠中文文案或屏幕坐标。
+    Box(modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         Scaffold(
             bottomBar = {
                 if (isRootPage) {

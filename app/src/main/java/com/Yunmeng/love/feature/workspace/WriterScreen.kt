@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
@@ -244,7 +246,12 @@ private fun ChapterCard(
     onDelete: () -> Unit,
 ) {
     val untitledLabel = stringResource(R.string.novel_untitled)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 压测锚点：macrobenchmark 用 By.res 点进第一张章节卡片
+            .testTag(BenchmarkTags.CHAPTER_CARD),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

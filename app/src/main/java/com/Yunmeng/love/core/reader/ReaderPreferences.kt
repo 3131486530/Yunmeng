@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** 阅读排版偏好，持久化在 DataStore。 */
@@ -44,6 +45,14 @@ private val KEY_FONT_ID = stringPreferencesKey("reader_font_id")
 private val KEY_FONT_COLOR = intPreferencesKey("reader_font_color_argb")
 
 class ReaderPreferences(private val context: Context) {
+
+    /**
+     * 首帧后由后台线程调用：把 DataStore 的首次读盘提前到启动后，
+     * 免得用户第一次进阅读页时才付这笔磁盘时间。
+     */
+    suspend fun prewarm() {
+        runCatching { context.readerDataStore.data.first() }
+    }
 
     val style: Flow<ReaderStyle> = context.readerDataStore.data.map { prefs ->
         ReaderStyle(

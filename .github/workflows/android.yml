@@ -52,6 +52,13 @@ jobs:
       - name: Assemble debug
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
+      # macrobenchmark 只编译不跑：CI 机器没有可信的帧数据，真机由我自己采。
+      # 这一步的价值是保证压测代码与锚点跟着业务代码一起编译通过，防止悄悄烂掉。
+      - name: Compile macrobenchmark (compile only)
+        run: |
+          set -euo pipefail
+          gradle :benchmark:assembleBenchmark --no-daemon --stacktrace
+
       - name: Upload debug apk
         if: always()
         uses: actions/upload-artifact@v4

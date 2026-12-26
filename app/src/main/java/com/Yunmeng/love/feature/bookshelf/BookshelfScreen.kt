@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,8 +92,10 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.image.YunmengImageLoader
+import com.Yunmeng.love.core.startup.StartupGate
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveFloatingDialog
@@ -154,6 +157,11 @@ fun BookshelfScreen(
     )
     val novels by viewModel.novels.collectAsStateWithLifecycle()
     val bookshelfLoaded by viewModel.loaded.collectAsStateWithLifecycle()
+
+    // 冷启动遮罩的就绪信号：书架首批数据到位、能真正画出内容时才撤，早撤会先闪一屏留白
+    LaunchedEffect(bookshelfLoaded) {
+        if (bookshelfLoaded) StartupGate.markContentReady()
+    }
 
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var batchMode by rememberSaveable { mutableStateOf(false) }
@@ -431,6 +439,8 @@ private fun BookCoverItem(
             modifier = Modifier
                 .width(width)
                 .height(height)
+                // 压测锚点：macrobenchmark 用 By.res 定位第一张封面卡片，不依赖书名文案
+                .testTag(BenchmarkTags.BOOKSHELF_CARD)
                 .clip(RoundedCornerShape(8.dp))
                 .combinedClickable(
                     interactionSource = interactionSource,

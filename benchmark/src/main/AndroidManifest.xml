@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 压测模块自己的壳，包名由 namespace 决定；被测应用是 :app，不在这里声明 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

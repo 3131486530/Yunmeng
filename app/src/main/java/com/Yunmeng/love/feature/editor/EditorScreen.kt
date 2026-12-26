@@ -112,6 +112,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -133,6 +134,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
@@ -1260,6 +1262,8 @@ private fun ColumnScope.EditorBodyArea(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
+                    // 压测锚点：进编辑器与键盘打字场景靠它确认正文已经可交互
+                    .testTag(BenchmarkTags.EDITOR_BODY)
                     // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
                     .padding(
                         start = bodyHorizontalPadding,

@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -70,6 +71,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
@@ -379,6 +381,8 @@ fun ReadingScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .background(palette.background)
+                    // 压测锚点：阅读翻页场景靠它在页面就绪后开始滑动
+                    .testTag(BenchmarkTags.READER_PAGER)
                     .padding(padding),
             ) {
                 EditorReaderPagedBody(

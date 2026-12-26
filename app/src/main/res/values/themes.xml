@@ -5,4 +5,14 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!--
+      启动遮罩：冷启动到首帧之间不再露出空白窗口背景，
+      由 MainActivity 在首帧真正画完之后再关掉，避免白屏被当成“卡住”。
+    -->
+    <style name="Theme.Yunmeng.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/brand_background_light</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.Yunmeng</item>
+    </style>
 </resources>

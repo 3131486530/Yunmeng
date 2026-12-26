@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // 作为 baseline profile 的消费方：生成产物随包发布，装完包就能受益
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val releaseKeystore = file("release-upload.p12")
@@ -17,8 +19,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 941
-        versionName = "5.5.61"
+        versionCode = 942
+        versionName = "5.5.62"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -52,6 +54,17 @@ android {
                 "proguard-rules.pro",
             )
         }
+
+        /**
+         * macrobenchmark 的被测变体：与 release 同等的 R8 与资源压缩，只把签名换成 debug 便于安装。
+         * 不加这个变体，benchmark 测出来的就不是用户手上那个包。
+         */
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+        }
     }
 
     compileOptions {
@@ -83,8 +96,13 @@ ksp {
 }
 
 dependencies {
+    // 生成器模块产出的 profile 会自动合进 release 与 benchmark 变体
+    baselineProfile(project(":baselineprofile"))
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
+    // 让随包发布的 baseline profile 在 Android 12 以下也能落盘生效
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
