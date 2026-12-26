@@ -582,6 +582,12 @@ fun EditorStyleSheet(
                 onIncrease = { scope.launch { preferences.stepLetterSpacing(0.01f) } },
             )
             StyleStepperRow(
+                label = stringResource(R.string.editor_style_row_paragraph_spacing),
+                value = "${style.paragraphGapSp}",
+                onDecrease = { scope.launch { preferences.stepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP) } },
+                onIncrease = { scope.launch { preferences.stepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP) } },
+            )
+            StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_align),
                 value = stringResource(style.textAlign.labelRes()),
                 onDecrease = { scope.launch { preferences.stepTextAlign() } },
@@ -1076,7 +1082,6 @@ internal fun EditorCaret(
     layoutState: State<TextLayoutResult?>,
     caretOffset: () -> Int,
     sourceText: () -> String,
-    paragraphGapEnabled: Boolean,
     indentChars: Int = 0,
     scrollState: ScrollState,
     color: Color,
@@ -1104,11 +1109,10 @@ internal fun EditorCaret(
     // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
     val caretPosition = caretOffset()
     val source = sourceText()
-    val displayOffset = remember(source, caretPosition, paragraphGapEnabled, indentChars) {
+    val displayOffset = remember(source, caretPosition, indentChars) {
         EditorDisplayTransformation.displayOffset(
             source = source,
             position = caretPosition,
-            paragraphGapEnabled = paragraphGapEnabled,
             indentChars = indentChars,
         )
     }

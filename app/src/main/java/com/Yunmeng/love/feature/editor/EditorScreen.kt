@@ -1213,10 +1213,9 @@ private fun ColumnScope.EditorBodyArea(
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = effectiveIndentChars,
-            // 段间空行和段首缩进一样由显示层插入：正文里不写空行，也就删不掉。
-            paragraphGapEnabled = true,
-            // 空行高度取一整行，段间空行高度没单独设过（默认 0）时也看得见。
-            paragraphGap = maxOf(editorStyle.paragraphGapLineHeight, editorStyle.fontSizeSp.toFloat()).sp,
+            // 段间距只抬升段末那一行的行高：正文不插空行字符，删不掉也不用管回车。
+            // 段间距为 0 时不传行高，段落排布与纯行高设置完全一致。
+            paragraphLineHeight = editorParagraphLineHeight(editorStyle),
             matches = findMatches.matches,
             activeMatch = activeMatch,
             matchColor = matchColor,
@@ -1288,7 +1287,6 @@ private fun ColumnScope.EditorBodyArea(
                 // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己。
                 caretOffset = { viewModel.textState.selection.end },
                 sourceText = { viewModel.textState.text.toString() },
-                paragraphGapEnabled = true,
                 indentChars = effectiveIndentChars,
                 scrollState = scrollState,
                 color = MaterialTheme.colorScheme.primary,
@@ -1351,3 +1349,14 @@ private fun ColumnScope.EditorBodyArea(
     }
 }
 
+/**
+ * 段末行的目标行高：基础行高 + 段间距。
+ *
+ * 行高按倍数设置时用 字号×倍数，行高关闭时按字体默认度量近似成 1.2 倍字号；
+ * 段间距为 0 时返回 Unspecified，显示层就不套段间距，排布与只用行高设置时完全一致。
+ */
+private fun editorParagraphLineHeight(style: EditorStyle): TextUnit {
+    if (style.paragraphGapSp <= 0) return TextUnit.Unspecified
+    val multiplier = if (style.lineHeightMultiplier > 0f) style.lineHeightMultiplier else 1.2f
+    return (style.fontSizeSp * multiplier + style.paragraphGapSp).sp
+}

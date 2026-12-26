@@ -633,6 +633,7 @@
     <string name="editor_style_row_font_size">字号</string>
     <string name="editor_style_row_horizontal_padding">左右留白</string>
     <string name="editor_style_row_letter_spacing">字间距</string>
+    <string name="editor_style_row_paragraph_spacing">段间距</string>
     <string name="editor_style_row_line_height">行高</string>
     <string name="editor_style_row_line_rule_alpha">线条透明度</string>
     <string name="editor_style_row_line_rule_color">线条颜色</string>

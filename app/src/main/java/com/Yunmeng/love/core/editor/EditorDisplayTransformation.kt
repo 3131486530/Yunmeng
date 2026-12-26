@@ -4,11 +4,9 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
-import androidx.compose.ui.unit.sp
 
 /**
  * 编辑部排版与查找高亮的显示层变换。
@@ -18,8 +16,8 @@ import androidx.compose.ui.unit.sp
  *
  * - 首行缩进：在段落首行前插入全角空格，只存在于显示文本里，正文不含这些字符，
  *   因此退格删不掉、字数统计也不算，改设置立即还原。
- * - 段间空行：在段落之间插入「零宽空格 + 换行」，形成可调高度的空行；
- *   插入的零宽字符同时承载段落行高，用于控制段间距大小。
+ * - 段间距：只给段落末尾的换行符换一个更大的字号，行高随字号变大，段落之间因此拉开距离；
+ *   不插入任何字符，显示文本与源文本等长，点击定位、长按选词与选区都不受影响。
  * - 查找高亮：按源坐标换算到显示坐标后加背景色，当前命中使用更醒目的颜色。
  */
 /**
@@ -48,117 +46,39 @@ private class IntList(initialCapacity: Int = 16) {
 }
 
 /**
- * 显示层排版计划：段首缩进与段间空行的位置表，以及源坐标到显示坐标的换算。
+ * 显示层排版计划：段首缩进的位置表，以及源坐标到显示坐标的换算。
  *
- * 编辑器把这些位置就地插入/替换进显示缓冲区，阅读页用同一份计划把整章文本渲染成
- * 带缩进与空行的显示文本，两边排版规则只有这一份实现。
+ * 编辑器把这些位置就地插入显示缓冲区，阅读页用同一份计划把整章文本渲染成
+ * 带缩进的显示文本，两边排版规则只有这一份实现。
  */
 class EditorDisplayLayout internal constructor(
     val sourceLength: Int,
-    /** 段间空行替换段，平坦数组，每两个元素为一处 [start, end) 换行序列。 */
-    val gapSegments: IntArray,
-    /** 段首缩进插入位置（升序，已剔除被压缩空行内部的位置）。 */
+    /** 段首缩进插入位置（升序）。 */
     val indentPositions: IntArray,
     /** 每处段首缩进插入的文本。 */
     val indentText: String,
-    /** 前缀压缩位移：gapDelta[i] 为前 i 处换行序列压缩后相对源文本的长度变化，可为负。 */
-    private val gapDelta: IntArray,
     /** 显示文本总长度。 */
     val displayLength: Int,
 ) {
 
-    /** 段间空行处数。 */
-    val gapCount: Int get() = gapSegments.size / 2
-
-    /** 源坐标换算到显示坐标：越过的空行压缩与段首缩进都要计入。 */
+    /** 源坐标换算到显示坐标：越过的段首缩进都要计入。 */
     fun map(position: Int): Int {
         val clamped = position.coerceIn(0, sourceLength)
-        val gapIndex = gapIndexBefore(clamped)
-        // 落在被压缩的换行序列内部（连续空行、只含空白的空段落）时，多出来的字符在显示里
-        // 并不存在，位置要收回到这处替换文本的起点，否则映射会越过后面的位置、不再单调。
-        val insideGap = if (gapIndex < gapCount) {
-            val start = gapSegments[gapIndex * 2]
-            if (clamped > start) clamped - start else 0
-        } else {
-            0
-        }
-        return clamped - insideGap +
-            gapDelta[gapIndex] +
-            indentCountBefore(clamped) * indentText.length
-    }
-
-    /** 每处空行标记（零宽空格）在显示文本中的起点，供套行高与最小字号。 */
-    fun gapMarkerOffsets(): IntArray {
-        if (gapCount == 0) return EditorDisplayTransformation.EMPTY_INTS
-        val result = IntArray(gapCount)
-        var indentIndex = 0
-        var delta = 0
-        for (index in 0 until gapCount) {
-            val start = gapSegments[index * 2]
-            val end = gapSegments[index * 2 + 1]
-            while (indentIndex < indentPositions.size && indentPositions[indentIndex] < start) {
-                delta += indentText.length
-                indentIndex++
-            }
-            if (start == 0) {
-                // 章节开头的空行整段删掉，没有空行标记
-                result[index] = -1
-                delta -= end - start
-                continue
-            }
-            // 替换文本以换行开头，空行标记紧跟其后
-            result[index] = start + delta + 1
-            delta += EditorDisplayTransformation.GAP_REPLACEMENT.length - (end - start)
-        }
-        return result
+        return clamped + indentCountBefore(clamped) * indentText.length
     }
 
     /** 按计划把正文渲染成显示文本，阅读页（只读、没有输入缓冲区）用它。 */
     fun render(source: CharSequence): String {
+        if (indentText.isEmpty() || indentPositions.isEmpty()) return source.toString()
         val builder = StringBuilder(displayLength)
         var cursor = 0
-        var gapIndex = 0
-        var indentIndex = 0
-        while (gapIndex < gapCount || indentIndex < indentPositions.size) {
-            val nextGap = if (gapIndex < gapCount) gapSegments[gapIndex * 2] else Int.MAX_VALUE
-            val nextIndent =
-                if (indentIndex < indentPositions.size) indentPositions[indentIndex] else Int.MAX_VALUE
-            val position = minOf(nextGap, nextIndent)
-            if (position > cursor) {
-                builder.append(source, cursor, position)
-                cursor = position
-            }
-            if (nextGap == position) {
-                if (!EditorDisplayTransformation.isHeadGap(gapSegments, gapIndex)) {
-                    builder.append(EditorDisplayTransformation.GAP_REPLACEMENT)
-                }
-                cursor = gapSegments[gapIndex * 2 + 1]
-                gapIndex++
-            } else {
-                builder.append(indentText)
-                indentIndex++
-            }
+        for (position in indentPositions) {
+            if (position > cursor) builder.append(source, cursor, position)
+            builder.append(indentText)
+            cursor = position
         }
         if (cursor < sourceLength) builder.append(source, cursor, sourceLength)
         return builder.toString()
-    }
-
-    /** 第一个 end 大于 position 的换行序列下标（没有则为段数，等于末尾累计）。 */
-    private fun gapIndexBefore(position: Int): Int {
-        if (gapCount == 0) return 0
-        var low = 0
-        var high = gapCount - 1
-        var result = gapCount
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            if (gapSegments[middle * 2 + 1] > position) {
-                result = middle
-                high = middle - 1
-            } else {
-                low = middle + 1
-            }
-        }
-        return result
     }
 
     /** 位置自身及其之前的缩进数量（含自身插入：光标停在段首时落在缩进右侧）。 */
@@ -181,8 +101,8 @@ class EditorDisplayLayout internal constructor(
 
 class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
-    private val paragraphGapEnabled: Boolean = false,
-    private val paragraphGap: TextUnit = TextUnit.Unspecified,
+    /** 段末行的目标行高：基础行高 + 段间距；未指定或没有段间距时不套段间距。 */
+    private val paragraphLineHeight: TextUnit = TextUnit.Unspecified,
     private val matches: List<FindMatch> = emptyList(),
     private val activeMatch: FindMatch? = null,
     private val matchColor: Color = Color.Unspecified,
@@ -195,7 +115,7 @@ class EditorDisplayTransformation(
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
-        // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进与空行后
+        // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
         // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。
         val source: CharSequence = asCharSequence().toString()
@@ -208,40 +128,23 @@ class EditorDisplayTransformation(
             return
         }
 
-        val gapEnabled = paragraphGapEnabled && paragraphGap.isSpecified
-        val layout = displayLayoutOf(source, firstLineIndentChars, gapEnabled)
+        val layout = displayLayoutOf(source, firstLineIndentChars)
 
-        // 倒序逐点应用，每一处都是明确的局部插入或局部替换，不做整篇一次性替换：
+        // 倒序逐点插入缩进，每一处都是明确的局部插入，不做整篇一次性替换：
         // 整篇 replace(0, length, ...) 会被框架记为「全文一段变动」，显示坐标与源坐标的映射随之退化，
         // 点击正文定位、长按选词、选区拖动全部错乱（点击后光标不动、长按直接全选）。
-        // 段间空行由「换行序列替换成一个换行 + 空行标记」实现，因此这里既有插入也有替换；
-        // 两者合成一条降序操作链，倒序应用时每个操作位置都仍是源坐标（更靠后的文本已经改完，
-        // 但不影响更靠前位置的编号）。位置相同时先做整段替换，缩进才落在替换文本之后。
-        var gapIndex = layout.gapCount - 1
-        var indentIndex = layout.indentPositions.size - 1
-        while (gapIndex >= 0 || indentIndex >= 0) {
-            val gapStart =
-                if (gapIndex >= 0) layout.gapSegments[gapIndex * 2] else Int.MIN_VALUE
-            val indentPosition =
-                if (indentIndex >= 0) layout.indentPositions[indentIndex] else Int.MIN_VALUE
-            if (indentPosition > gapStart) {
-                replace(indentPosition, indentPosition, layout.indentText)
-                indentIndex--
-            } else {
-                val gapEnd = layout.gapSegments[gapIndex * 2 + 1]
-                // 章节开头的空行直接删除，其余压成一行空行
-                replace(gapStart, gapEnd, if (gapStart == 0) "" else GAP_REPLACEMENT)
-                gapIndex--
-            }
+        for (indentIndex in layout.indentPositions.size - 1 downTo 0) {
+            val position = layout.indentPositions[indentIndex]
+            replace(position, position, layout.indentText)
         }
 
-        if (paragraphGap.isSpecified) {
-            for (markerStart in layout.gapMarkerOffsets()) {
-                if (markerStart < 0) continue
-                val markerEnd = markerStart + 1
-                if (markerStart < 0 || markerEnd > length) continue
-                addStyle(ParagraphStyle(lineHeight = paragraphGap), markerStart, markerEnd)
-                addStyle(SpanStyle(fontSize = MARKER_FONT_SIZE), markerStart, markerEnd)
+        // 段间距不插入任何字符：只给段落末尾的换行符换一个更大的字号，让所在行的行高变大，
+        // 段落之间因此拉开距离。显示文本与源文本等长，点击定位、长按选词、选区拖动都不受影响。
+        if (paragraphLineHeight.isSpecified && paragraphLineHeight.value > 0f) {
+            val gapFontSize = paragraphLineHeight / PARAGRAPH_GAP_FONT_RATIO
+            for (position in paragraphEndBreaks(source)) {
+                val at = layout.map(position)
+                addStyle(SpanStyle(fontSize = gapFontSize), at, at + 1)
             }
         }
 
@@ -320,15 +223,14 @@ class EditorDisplayTransformation(
         /**
          * 把源坐标换算成显示坐标。
          *
-         * 段间空行是显示层插入的，显示文本比源文本长，自绘光标等覆盖层必须用同一套换算，
+         * 段首缩进是显示层插入的，显示文本比源文本长，自绘光标等覆盖层必须用同一套换算，
          * 否则光标会落在上一行或偏移一个字符。
          */
         fun displayOffset(
             source: CharSequence,
             position: Int,
-            paragraphGapEnabled: Boolean,
             indentChars: Int = 0,
-        ): Int = displayLayoutOf(source, indentChars, paragraphGapEnabled).map(position)
+        ): Int = displayLayoutOf(source, indentChars).map(position)
 
         /**
          * 段落首行位置：正文起点与每个换行之后，且该行本身没有手打空白。
@@ -340,57 +242,25 @@ class EditorDisplayTransformation(
         fun paragraphIndents(source: CharSequence): IntArray = indentPositions(source)
 
         /**
-         * 段间空行替代表：编辑器显示层与阅读页共用同一份。
+         * 段落末尾换行符的源位置，段间距靠抬升这些换行所在行的行高实现。
          *
-         * 返回平坦数组，每两个元素是一处 [start, end) 换行序列。显示层把整段序列替换成
-         * [GAP_REPLACEMENT]（一个换行 + 空行标记），因此无论正文里敲了几个回车、
-         * 留了几行空行，段落之间在显示上恒定只有一行空行；段末回车也立即出现这一行空行，
-         * 不需要先输入内容。
+         * 换行符本身没有字形，只带字号：行高随字号变大，段与段之间因此拉开距离，
+         * 而正文不会多出任何字符，显示文本与源文本等长，坐标一一对应。
+         * 文末那一个换行后面没有内容，不算段末。
          */
-        fun paragraphGapPositions(source: CharSequence): IntArray = paragraphGapSegments(source)
-
-        /** 段间替换文本长度：章节开头的空行删掉，其余压成「一个换行 + 空行标记」。 */
-        internal fun gapReplacementLength(segments: IntArray, index: Int): Int =
-            if (segments[index * 2] == 0) 0 else GAP_REPLACEMENT.length
-
-        /** 该处是否章节开头的空行（整段删掉，不产生空行标记）。 */
-        internal fun isHeadGap(segments: IntArray, index: Int): Boolean =
-            segments[index * 2] == 0
-
-        /**
-         * 生成显示层排版计划：段首缩进位置、段间空行替换段、以及源坐标到显示坐标的换算。
-         *
-         * 编辑器走 [OutputTransformation] 就地替换，阅读页是只读文本，用同一份计划渲染，
-         * 两边的缩进与空行必须落在同一处，否则同一章节在写作台与阅读页的排版会分叉。
-         */
-        fun displayLayoutOf(
-            source: CharSequence,
-            indentChars: Int,
-            paragraphGapEnabled: Boolean,
-        ): EditorDisplayLayout {
-            val segments = if (paragraphGapEnabled) paragraphGapSegments(source) else EMPTY_INTS
-            val indentText =
-                if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
-            val indents = if (indentText.isNotEmpty()) {
-                indentPositionsExcludingGaps(source, segments)
-            } else {
-                EMPTY_INTS
+        fun paragraphEndBreaks(source: CharSequence): IntArray {
+            val n = source.length
+            if (n < 2) return EMPTY_INTS
+            val result = IntList(16)
+            for (index in 0 until n - 1) {
+                if (source[index] != '\n') continue
+                // 连续换行（空行）不额外加段间距：空行本身已经拉开了距离，
+                // 再逐行抬高行高会叠成一大段空白，只在真正的段落末尾加。
+                if (index > 0 && (source[index - 1] == '\n' || source[index - 1] == '\r')) continue
+                if (source[index + 1] == '\n' || source[index + 1] == '\r') continue
+                result.add(index)
             }
-            val gapCount = segments.size / 2
-            val gapDelta = IntArray(gapCount + 1)
-            for (index in 0 until gapCount) {
-                val removed = segments[index * 2 + 1] - segments[index * 2]
-                gapDelta[index + 1] = gapDelta[index] + gapReplacementLength(segments, index) - removed
-            }
-            val displayLength = source.length + gapDelta[gapCount] + indents.size * indentText.length
-            return EditorDisplayLayout(
-                sourceLength = source.length,
-                gapSegments = segments,
-                indentPositions = indents,
-                indentText = indentText,
-                gapDelta = gapDelta,
-                displayLength = displayLength,
-            )
+            return result.toArray()
         }
 
         private fun indentPositions(source: CharSequence): IntArray {
@@ -400,8 +270,8 @@ class EditorDisplayTransformation(
             var atParagraphStart = true
             while (index <= n) {
                 if (index == n) {
-                    // 末尾回车后那一个「等待输入的段落」不插缩进：段末回车在显示上已经有
-                    // 一行空行，再插两个全角空格就会变成两行空白。空章节仍保留缩进。
+                    // 末尾回车后那一个「等待输入的段落」不插缩进：那里只有光标，
+                    // 插两个全角空格就等于凭空多出一行缩进空白。空章节仍保留缩进。
                     if (atParagraphStart && n == 0) result.add(index)
                     break
                 }
@@ -425,100 +295,17 @@ class EditorDisplayTransformation(
             return result.toArray()
         }
 
-        /**
-         * 找出所有需要压成一行空行的换行序列，返回平坦数组，每两个元素是一处 [start, end)。
-         *
-         * 序列从一处换行开始，往后吞掉连续的换行，以及「只含空格/Tab/全角空格的空行」——
-         * 那些空行在正文里与手打空行等价，压缩后显示才不会出现两行、三行空行。
-         * 文首的空行不处理（章节开头不留空行）；段末的换行也算一处，
-         * 这样刚回车、还没输入下一段时就已经能看到那一行空行。
-         */
-        private fun paragraphGapSegments(source: CharSequence): IntArray {
-            val n = source.length
-            if (n < 2) return EMPTY_INTS
-            val result = IntList(16)
-            var index = 0
-            while (index < n) {
-                val char = source[index]
-                if (char != '\n' && char != '\r') {
-                    index++
-                    continue
-                }
-                val start = index
-                var end = index
-                while (end < n) {
-                    val current = source[end]
-                    if (current == '\n' || current == '\r') {
-                        end++
-                        continue
-                    }
-                    // 「只有空白的空行」与手打换行一样，一并压掉
-                    var probe = end
-                    while (probe < n) {
-                        val padding = source[probe]
-                        if (padding != ' ' && padding != '\t' && padding != INDENT_CHAR) break
-                        probe++
-                    }
-                    if (probe > end && probe < n &&
-                        (source[probe] == '\n' || source[probe] == '\r')
-                    ) {
-                        end = probe
-                        continue
-                    }
-                    break
-                }
-                // 章节开头的空行也收进表里，替换成空串直接删掉：
-                // 开头连敲几个回车同样不能让整章以多行空白起头。
-                result.add(start)
-                result.add(end)
-                index = end
-            }
-            return result.toArray()
-        }
-
-        /**
-         * 段首缩进位置，剔除落在被压缩空行内部的位置。
-         *
-         * 连续回车形成的空行在显示层被压成一行，那几行的段首缩进没有意义，
-         * 留着会在空行里画出一段空白缩进；真正的段首（压缩后那一段的起点）保留缩进。
-         */
-        private fun indentPositionsExcludingGaps(
-            source: CharSequence,
-            gapSegments: IntArray,
-        ): IntArray {
-            val indents = indentPositions(source)
-            if (gapSegments.isEmpty()) return indents
-            val kept = IntList(indents.size)
-            var gapIndex = 0
-            for (indent in indents) {
-                while (gapIndex + 1 < gapSegments.size && gapSegments[gapIndex + 1] <= indent) {
-                    gapIndex += 2
-                }
-                // 起点处也要剔除：章节开头的空行整段删掉后，落在这段起点的缩进没有意义
-                val inGap = gapIndex + 1 < gapSegments.size &&
-                    indent >= gapSegments[gapIndex] &&
-                    indent < gapSegments[gapIndex + 1]
-                if (!inGap) kept.add(indent)
-            }
-            return kept.toArray()
-        }
-
         /** 显示层缩进使用的字符：全角空格，与中文正文的段首缩进宽度一致。 */
         const val INDENT_CHAR = '\u3000'
 
-        /** 零宽空格 + 换行：形成一行不含可见内容的空行。 */
-        const val GAP_MARKER = "\u200B\n"
-
         /**
-         * 段间空行替换文本：一个真实换行 + 空行标记。
+         * 段间距换算成段末行字号时的除数。
          *
-         * 显示层把段落之间的整段换行序列替换成它，所以「敲几个回车」在显示上都是
-         * 「一段结束、恰一行空行、下一段开始」，末尾回车也会立刻留出一行空行。
+         * 段间距靠抬升段末那一行的行高实现：给段末换行符换一个更大的字号，行高随字号变大，
+         * 段与段之间因此拉开距离，而正文不增加任何字符。字号到行高之间隔着一层字体度量，
+         * 各字体大致在 1.1~1.3 之间，这里取中值换算，用户再用段间距的加减档微调观感。
          */
-        const val GAP_REPLACEMENT = "\n" + GAP_MARKER
-
-        /** 空行占位字符的字号，压到最小以免影响段间距的计算。 */
-        val MARKER_FONT_SIZE = 1.sp
+        const val PARAGRAPH_GAP_FONT_RATIO = 1.2f
 
         /** 单次最多绘制的命中高亮数量，避免长篇正文里单字查找拖慢每一帧。 */
         const val MAX_HIGHLIGHTED_MATCHES = 2_000
