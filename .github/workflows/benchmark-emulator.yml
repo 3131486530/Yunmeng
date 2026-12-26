@@ -50,10 +50,7 @@ jobs:
             -no-snapshot -camera-back none -camera-front none
           script: |
             set -euo pipefail
-            gradle :benchmark:connectedBenchmarkAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.Yunmeng.love.benchmark.EditorBenchmark \
-              "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR" \
-              --no-daemon --stacktrace
+            gradle :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.Yunmeng.love.benchmark.EditorBenchmark "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR" --no-daemon --stacktrace
 
       - name: Dump benchmark metrics
         if: always()
