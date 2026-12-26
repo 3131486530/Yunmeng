@@ -56,27 +56,67 @@ class EditorInputTransformation(
      * 删掉换行后，前后缀比对会把剩下的相邻字符算成「删两个、插一个」
      * （例如「第一段\n第二段」删掉换行，delta 变成 removedLength=2、insertedLength=1）。
      *
-     * 落点也不依赖「光标停在删除点」：把中间那一段整个删空后，正文里会留下两个相邻换行，
-     * deltaOf 的公共前缀会落到后一个换行上，而框架给出的光标可能停在删除点前一位，
-     * 判据一旦不成立，表现就是「删掉中间那一段后怎么退格都回不到上一段末尾」。
-     * 这里统一从删除点向左跳过连续换行取落点，并且不再额外删除换行：
-     * 这次退格框架已经删掉一个，再吃换行会把后面那一段一起并进来。
+     * 落点不依赖「光标停在删除点」：把中间那一段整个删空后，正文里会留下两个相邻换行，
+     * deltaOf 的公共前缀会落到后一个换行上，而框架给出的光标可能停在删除点前一位。
+     *
+     * 并段必须真的把中间那些换行一起删掉：这次退格框架只删掉了其中**一个**换行，
+     * 剩下的换行还留在正文里，段落就仍然是两段。5.5.53 只把光标挪到换行左侧，
+     * 正文里那个换行没删，看起来就是「删不到上一段的末尾」——段落还是分开的，
+     * 光标也回不到上一段正文后面。这里改成把删除点左侧残留的连续换行全部删掉，
+     * 段与段真正并起来，光标落在上一段正文末尾。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(
         delta: EditorInputDelta,
         lengthDelta: Int,
     ): Boolean {
         if (!settings.paragraphStartBackspaceEnabled) return false
-        // 只有净少一个字符的这一种编辑才可能是退格；点击正文移动光标时正文没变，不会被误判
-        if (lengthDelta != -1) return false
         if (!selection.collapsed) return false
-        if (delta.start < 0 || delta.start >= originalText.length) return false
-        // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
-        if (originalText[delta.start] != NEWLINE_CHAR) return false
-        var end = delta.start
-        while (end > 0 && originalText[end - 1] == NEWLINE_CHAR) end--
-        selection = TextRange(end)
+        if (lengthDelta == -1) {
+            if (delta.start <= 0 || delta.start >= originalText.length) return false
+            // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
+            if (originalText[delta.start] != NEWLINE_CHAR) return false
+            mergeToPreviousParagraphEnd(delta.start)
+            return true
+        }
+        // 缩进与空行都只是显示层插入的字符，正文里并不存在。光标停在段落起点时，
+        // 光标左侧那个字符是插入出来的缩进，有的输入法/框架会把这半格退格落在插入字符上，
+        // 换算回正文是「删掉零个字符」，结果按了退格什么也没发生（正文净变化为零）。
+        // 这里补一条兜底：正文一个字没变、光标正停在段落起点、左侧的换行不止一个
+        // （也就是中间那一段已经被删空、留下连续换行的形态），才按段首退格处理。
+        // 要求「左侧换行不止一个」是为了不把一次没有效果的无害编辑误判成并段：
+        // 普通两段之间的单换行由上面那条净少一的分支负责，这里不重复接管。
+        if (lengthDelta != 0) return false
+        val caret = selection.start
+        val current = asCharSequence()
+        if (caret <= 0 || caret >= current.length) return false
+        if (current[caret - 1] != NEWLINE_CHAR) return false
+        if (current[caret] == NEWLINE_CHAR) return false
+        if (!hasAdjacentLineBreaksBefore(current, caret)) return false
+        mergeToPreviousParagraphEnd(caret)
         return true
+    }
+
+    /**
+     * 把 [position] 左侧残留的连续换行全部删掉，光标落到上一段正文末尾。
+     *
+     * 只删换行、不删正文：段首那一段的正文一个字都不动，因此并段不会吞掉任何字。
+     */
+    private fun TextFieldBuffer.mergeToPreviousParagraphEnd(position: Int) {
+        var end = position
+        while (end > 0) {
+            val text = asCharSequence()
+            if (end - 1 >= text.length) break
+            if (text[end - 1] != NEWLINE_CHAR) break
+            delete(end - 1, end)
+            end--
+        }
+        selection = TextRange(end)
+    }
+
+    /** [position] 左侧是否有连续两个以上换行（中间段落被删空后留下的形态）。 */
+    private fun hasAdjacentLineBreaksBefore(text: CharSequence, position: Int): Boolean {
+        if (position < 2) return false
+        return text[position - 1] == NEWLINE_CHAR && text[position - 2] == NEWLINE_CHAR
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */

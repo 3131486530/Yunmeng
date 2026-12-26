@@ -429,19 +429,38 @@ class EditorDisplayTransformation(
             autoBlankLine: Boolean,
             indentLength: Int,
         ) {
-            // 空行插在上一段末尾那个换行「之前」，不插在段首、更不插在正文末尾。
-            // 正文末尾就是回车后光标所在的等待段落，插在末尾的字符会被框架的光标映射挡在
-            // 光标之前，回车后看着像根本没空出一行，要打一个字才「跳下去」。
             if (autoBlankLine && needsBlankLineAt(source, position)) {
-                // 空行插在段落起点上，不压在上一段末尾那个换行之前：
+                // 空行一律插在段落起点上，不压在上一段末尾那个换行之前：
                 // 「上一段末尾换行之前」正是点击段末时光标的源坐标，而框架按「含本位置插入」
                 // 换算会把光标顶到插入的空行之后，看起来像跳到了下一行。
                 // 插在段落起点后，点段末时光标左侧没有任何插入，换算结果正好是上一段行尾。
-                points.add(position, gap = true, insertLength = BLANK_LINE_TEXT.length)
+                //
+                // 唯一例外是正文末尾那个「等待输入的段落」：它的段落起点就是正文末尾，
+                // 与刚回车后光标所在的源坐标完全重合。插在与光标同一位上的字符会被框架的
+                // 光标换算挡在光标之前，表现为「回车后没空行、打了第一个字才冒出来」。
+                // 所以只有这一处把空行提前到末尾那个换行之前插入：那一位置严格在光标左侧，
+                // 光标必然被推到空行下面，回车当场就能看到空行。
+                val gapPosition =
+                    if (position < source.length) position else lineBreakBefore(source, position)
+                points.add(gapPosition, gap = true, insertLength = BLANK_LINE_TEXT.length)
             }
             if (indentLength > 0) {
                 points.add(position, gap = false, insertLength = indentLength)
             }
+        }
+
+        /**
+         * 正文末尾那个换行在源文本里的下标：自动空一行的空行要插在它之前。
+         *
+         * 只在「等待输入的段落」（段落起点正好是正文末尾、与光标同位）这一处使用，
+         * 其余段落仍插在段落起点上。返回的下标一定严格小于正文长度，插入后光标必然右移。
+         */
+        private fun lineBreakBefore(source: CharSequence, position: Int): Int {
+            if (position <= 0 || position > source.length) return position
+            if (source[position - 1] != '\n') return position
+            // 兼容正文里可能出现的 \r\n：空行插在 \r 之前，不把一对换行拆开。
+            if (position - 1 > 0 && source[position - 2] == '\r') return position - 2
+            return position - 1
         }
 
         /**
