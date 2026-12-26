@@ -6,6 +6,9 @@ import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +24,15 @@ class EditorBenchmark {
 
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
+
+    /** 全新安装的机器上书架是空的，先播一部作品一章，后面才点得到锚点。 */
+    @Before
+    fun seedLibrary() {
+        seedLibraryIfNeeded(
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+            TARGET_PACKAGE,
+        )
+    }
 
     /** 进编辑器：热进程，只量进页那一屏。 */
     @Test

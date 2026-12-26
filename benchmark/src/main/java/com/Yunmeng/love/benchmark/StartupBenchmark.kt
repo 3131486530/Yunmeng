@@ -6,6 +6,9 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +24,15 @@ class StartupBenchmark {
 
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
+
+    /** 全新安装的机器上书架是空的，先播一部作品，冷启动才等得到书架卡片锚点。 */
+    @Before
+    fun seedLibrary() {
+        seedLibraryIfNeeded(
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()),
+            TARGET_PACKAGE,
+        )
+    }
 
     /** 无预编译：冷启动最差情况，用来当基线。 */
     @Test
