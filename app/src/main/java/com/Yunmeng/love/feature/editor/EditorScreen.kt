@@ -94,6 +94,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -372,6 +373,19 @@ fun EditorScreen(
         }
     }
     val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
+    // 段首退格判定的临时观测：把每次零变化编辑的时间差写进诊断记录，确认手感后连同 mergeProbe 一起摘掉
+    val probeContext = LocalContext.current.applicationContext
+    DisposableEffect(inputTransformation) {
+        inputTransformation.mergeProbe = { line ->
+            runCatching {
+                val dir = File(probeContext.filesDir, "crash").apply { if (!exists()) mkdirs() }
+                val file = File(dir, "probe-merge.txt")
+                if (file.length() > 8 * 1024) file.writeText("")
+                file.appendText(line + "\n")
+            }
+        }
+        onDispose { inputTransformation.mergeProbe = null }
+    }
     val copyDoneMessage = stringResource(R.string.editor_copy_all_done)
     val copyEmptyMessage = stringResource(R.string.editor_copy_all_empty)
     // 快捷功能栏每一项都直接复用编辑器与作品层级已有的能力，不新开页面、不复制逻辑

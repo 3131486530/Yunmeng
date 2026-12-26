@@ -35,6 +35,14 @@ class EditorInputTransformation(
      */
     val touchSignal: EditorTouchSignal = EditorTouchSignal()
 
+    /**
+     * 段首退格判定的临时观测口：每命中一次零变化编辑就报一行「光标、时间差、是否判成落位」。
+     *
+     * 5.5.57、5.5.58 两次都靠推测时间窗，真机仍要按两次，直接量一次真实时间差比再猜一次快。
+     * 只写文件、不改任何行为，确认手感后即摘掉。
+     */
+    var mergeProbe: ((String) -> Unit)? = null
+
     override fun TextFieldBuffer.transformInput() {
         val lengthDelta = length - originalText.length
         // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
@@ -110,12 +118,17 @@ class EditorInputTransformation(
         // 段中普通删字、选中删除、输入法组合替换都不会得到空 delta，因此不会被误判成并段。
         if (lengthDelta != 0) return false
         if (delta.removedLength != 0 || delta.inserted.isNotEmpty()) return false
-        if (touchSignal.touchedWithin(TOUCH_GUARD_MILLIS)) return false
         val caret = selection.start
         val current = asCharSequence()
         if (caret <= 0) return false
         // 段落起点可以在正文末尾（回车后还没输入的段落），因此不要求 caret 小于正文长度
         if (current[caret - 1] != NEWLINE_CHAR) return false
+        val elapsedSinceTouch = touchSignal.elapsedSinceTouchMillis()
+        val caretPlacement = elapsedSinceTouch in 0L..TOUCH_GUARD_MILLIS
+        mergeProbe?.invoke(
+            "caret=$caret len=$length elapsedMs=$elapsedSinceTouch caretPlacement=$caretPlacement",
+        )
+        if (caretPlacement) return false
         mergeToPreviousParagraphEnd(caret, alreadyRemovedOne = false)
         return true
     }
@@ -247,9 +260,11 @@ class EditorInputTransformation(
         /**
          * 手指离开正文后多久内的零变化编辑仍算「光标落位」而不是退格。
          *
-         * 只覆盖点击之后的那几帧：光标落位与输入法随后的选区同步都在这个窗口内，
-         * 而人要按退格得先看见光标停在该段句首，时间远超这个窗口。
+         * 点击带来的光标落位编辑由框架在抬手那一帧同步发出，离开触摸只有几毫秒；
+         * 人抬手后再去按键盘退格，中间隔着一次按键行程，一百毫秒起步。
+         * 5.5.58 取 150ms，等于把用户紧接着按下的第一次退格也划进「刚碰过正文」，
+         * 真机上表现为点完句首要按两次删除才并段——窗口必须贴着抬手那几帧取。
          */
-        const val TOUCH_GUARD_MILLIS = 150L
+        const val TOUCH_GUARD_MILLIS = 60L
     }
 }

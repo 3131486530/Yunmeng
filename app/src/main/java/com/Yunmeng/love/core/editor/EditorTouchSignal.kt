@@ -25,20 +25,24 @@ class EditorTouchSignal {
     }
 
     /**
-     * 最近 [windowMillis] 毫秒内正文上是否有过触摸。
+     * 距离最近一次正文触摸过去了多少毫秒；没有触摸记录时返回 [NO_TOUCH]（负数）。
      *
-     * 只往前看一个很短的时间窗：点击引起的光标落位与输入法随后的选区同步都发生在
-     * 手指抬起后的几帧之内，而人要按退格总得先看见光标停在该段句首，几十上百毫秒起步。
+     * 点击带来的光标落位编辑由框架在手指抬起的那一帧里同步发出，离开触摸只有几毫秒；
+     * 而人抬手之后再去按键盘上的退格，中间至少要隔一次点击的行程，一百毫秒起步。
+     * 所以判定窗口必须贴着「抬手那一帧」取，取长了就会把用户跟随其后的第一次退格一起吞掉。
      */
-    fun touchedWithin(windowMillis: Long): Boolean {
+    fun elapsedSinceTouchMillis(): Long {
         val last = lastTouchNanos
-        if (last == NONE) return false
-        val elapsedMillis = (System.nanoTime() - last) / NANOS_PER_MILLI
-        return elapsedMillis in 0..windowMillis
+        if (last == NONE) return NO_TOUCH
+        val elapsed = (System.nanoTime() - last) / NANOS_PER_MILLI
+        return if (elapsed < 0) NO_TOUCH else elapsed
     }
 
-    private companion object {
-        const val NONE = Long.MIN_VALUE
-        const val NANOS_PER_MILLI = 1_000_000L
+    companion object {
+        /** 没有触摸记录。 */
+        const val NO_TOUCH = -1L
+
+        private const val NONE = Long.MIN_VALUE
+        private const val NANOS_PER_MILLI = 1_000_000L
     }
 }
