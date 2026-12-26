@@ -22,7 +22,7 @@ benchmark = "1.4.0"
 testRunner = "1.6.2"
 uiautomator = "2.3.0"
 profileinstaller = "1.4.1"
-baselineProfile = "1.4.1"
+baselineProfile = "1.6.0-alpha04"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
