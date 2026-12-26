@@ -43,48 +43,38 @@ class EditorInputTransformation(
         }
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
-        // 段首退格：把这一段并回上一段末尾，顺便把挡在中间的换行一起吃掉。
-        // 只认「这次编辑真的删掉了一个换行」这一种形态：点击正文移动光标时正文长度不变，
+        // 段首退格：把这一段并回上一段末尾，光标落到上一段正文末尾。
+        // 只认「正文净少一个字符、且原文被删位是换行」这一种形态：点击正文移动光标时正文长度不变，
         // 与退格不同形，所以点缩进区不会再误删上一段。
         if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta)) return
     }
 
     /**
-     * 段落开头按退格：删掉光标左侧那个换行后，若上一段与这里之间还隔着空行，
-     * 一并吃掉，光标直接落到上一段正文末尾，不要停在空行上。
+     * 段首退格：把这一段并回上一段末尾，光标落到上一段正文末尾，不要停在空行上。
      *
-     * 判定依赖真实的编辑结果（长度正好少一、少掉的是换行、光标停在删除点），
-     * 因此点击正文移动光标（正文没变）不会被误判成退格。
-     */
-    /**
-     * 段首退格：把上一段末尾那个换行删掉，光标落到上一段正文末尾。
+     * 判据用「净少一个字符 + 原文被删位是换行」，不能用「delta 恰好删掉一个字符」：
+     * 删掉换行后，前后缀比对会把剩下的相邻字符算成「删两个、插一个」
+     * （例如「第一段\n第二段」删掉换行，delta 变成 removedLength=2、insertedLength=1）。
      *
-     * 判据不能用「delta 恰好删掉一个字符」：删掉换行后，前后缀比对会把剩下的相邻字符
-     * 算成「删两个、插一个」（例如「第一段\n第二段」删掉换行，公共前缀「第一段」、
-     * 公共后缀「第二段」，delta 变成 removedLength=2、insertedLength=1），
-     * 于是这个分支从来没被命中，段首退格一直只是普通删字。这里改用「净少一个字符」判长度，
-     * 再用原文里被删位是不是换行来定性。
+     * 落点也不依赖「光标停在删除点」：把中间那一段整个删空后，正文里会留下两个相邻换行，
+     * deltaOf 的公共前缀会落到后一个换行上，而框架给出的光标可能停在删除点前一位，
+     * 判据一旦不成立，表现就是「删掉中间那一段后怎么退格都回不到上一段末尾」。
+     * 这里统一从删除点向左跳过连续换行取落点，并且不再额外删除换行：
+     * 这次退格框架已经删掉一个，再吃换行会把后面那一段一起并进来。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(
         delta: EditorInputDelta,
         lengthDelta: Int,
     ): Boolean {
         if (!settings.paragraphStartBackspaceEnabled) return false
-        // 只有净少一个字符的这一种编辑才可能是退格
+        // 只有净少一个字符的这一种编辑才可能是退格；点击正文移动光标时正文没变，不会被误判
         if (lengthDelta != -1) return false
         if (!selection.collapsed) return false
-        val caret = selection.start
-        if (caret != delta.start) return false
         if (delta.start < 0 || delta.start >= originalText.length) return false
         // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
         if (originalText[delta.start] != NEWLINE_CHAR) return false
-        val current = asCharSequence()
-        // 上一段末尾若还有手打的空行，剩下的换行继续删，直到贴着上一段正文
-        var end = caret
-        while (end > 0 && end <= current.length && current[end - 1] == NEWLINE_CHAR) {
-            replace(end - 1, end, "")
-            end--
-        }
+        var end = delta.start
+        while (end > 0 && originalText[end - 1] == NEWLINE_CHAR) end--
         selection = TextRange(end)
         return true
     }
