@@ -43,6 +43,7 @@ import com.Yunmeng.love.core.reader.ReaderDisplayText
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPaginator
 import com.Yunmeng.love.feature.editor.PagedLineRules
+import com.Yunmeng.love.feature.editor.rememberEditorBodyTextStyle
 import com.Yunmeng.love.feature.editor.toColor
 import com.Yunmeng.love.feature.editor.toTextAlign
 import com.Yunmeng.love.ui.theme.LocalBaseColorScheme
@@ -79,28 +80,18 @@ fun rememberEditorReaderTextStyles(
     val application = LocalContext.current.applicationContext
     // 界面字体颜色不应串进正文，「跟随主题」取未染色的原始配色。
     val baseColorScheme = LocalBaseColorScheme.current ?: MaterialTheme.colorScheme
-    val bodyStyle = remember(
-        style.fontId,
-        style.fontSizeSp,
-        style.lineHeightMultiplier,
-        style.letterSpacingEm,
-        style.textAlign,
-        style.textColor,
-        style.textColorCustomArgb,
-        baseColorScheme,
-    ) {
-        TextStyle(
-            fontSize = style.fontSizeSp.sp,
-            lineHeight = (style.fontSizeSp * style.lineHeightMultiplier).sp,
-            letterSpacing = style.letterSpacingEm.em,
-            textAlign = style.textAlign.toTextAlign(),
-            fontFamily = EditorFontCatalog.familyOf(application, style.fontId) ?: FontFamily.Default,
-            color = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb),
-        )
+    val bodyFontFamily = remember(application, style.fontId) {
+        EditorFontCatalog.familyOf(application, style.fontId)
     }
+    val bodyColor = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb)
+    // 正文行框与写作台共用同一份构造：行高倍数、字体留白、行高居中方式都同源。
+    val bodyStyle = rememberEditorBodyTextStyle(
+        style = style,
+        fontFamily = bodyFontFamily,
+        color = bodyColor,
+    )
     val accentColor = MaterialTheme.colorScheme.primary
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val bodyColor = style.textColor.toColor(baseColorScheme.onBackground, style.textColorCustomArgb)
     val dialogueColor = style.dialogueHighlightColor.toColor(accentColor, style.dialogueCustomColorArgb)
     // 句首强调只有放大一种形态，关闭或放大比例为 0 时不着样式。
     val sentenceLeadStyle = remember(

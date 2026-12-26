@@ -324,20 +324,11 @@ fun EditorScreen(
         alignment = LineHeightStyle.Alignment.Center,
         trim = LineHeightStyle.Trim.None,
     )
-    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        color = bodyColor,
+    // 正文行框与阅读页共用同一份构造，避免两处行高口径漂移。
+    val bodyStyle = rememberEditorBodyTextStyle(
+        style = editorStyle,
         fontFamily = editorFontFamily,
-        fontSize = editorStyle.fontSizeSp.sp,
-        // 行高为 0 表示交给字体自身行高，不作为倍率参与计算
-        lineHeight = if (editorStyle.lineHeightMultiplier > 0f) {
-            (editorStyle.fontSizeSp * editorStyle.lineHeightMultiplier).sp
-        } else {
-            TextUnit.Unspecified
-        },
-        letterSpacing = editorStyle.letterSpacingEm.em,
-        textAlign = editorStyle.textAlign.toTextAlign(),
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-        lineHeightStyle = cursorLineHeightStyle,
+        color = bodyColor,
     )
     // 标题与正文共用同一套光标度量，改字号时光标高度一起跟着变
     val titleTextStyle = MaterialTheme.typography.titleMedium.copy(
