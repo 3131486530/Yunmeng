@@ -25,7 +25,26 @@ class EditorInputTransformation(
     private val settings: EditorInputSettings = EditorInputSettings(),
 ) : InputTransformation {
 
+    /**
+     * 上一次编辑结束后的光标位置。
+     *
+     * 用来区分「光标被移到段落起点」和「在段落起点按了退格」：这两种编辑对正文的改动完全一样
+     * （缩进是显示层插入的字符，删掉它正文零变化），只看缓冲区分不出来。
+     * 点击移动光标会改变光标，按退格删缩进时光标原地不动——靠这一点区分，
+     * 点击段首才不会把这一段并到上一段去。
+     */
+    private var lastSelection: TextRange? = null
+
     override fun TextFieldBuffer.transformInput() {
+        val selectionUnchanged = lastSelection == selection
+        try {
+            transformInputInternal(selectionUnchanged)
+        } finally {
+            lastSelection = selection
+        }
+    }
+
+    private fun TextFieldBuffer.transformInputInternal(selectionUnchanged: Boolean) {
         val lengthDelta = length - originalText.length
         // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
         val current = if (lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT) asCharSequence() else originalText
@@ -44,9 +63,11 @@ class EditorInputTransformation(
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
         // 段首退格：把这一段并回上一段末尾，光标落到上一段正文末尾。
-        // 只认「正文净少一个字符、且原文被删位是换行」这一种形态：点击正文移动光标时正文长度不变，
-        // 与退格不同形，所以点缩进区不会再误删上一段。
-        if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta)) return
+        // 两种形态分别处理：正文净少一个字符且原文被删位是换行（框架删到了正文）；
+        // 正文零变化但光标原地不动地停在段落起点（框架删掉的是显示层缩进）。
+        // 点击正文移动光标时正文长度不变、且光标一定发生了变化，与退格不同形，
+        // 所以点缩进区/点段首不会再误删上一段。
+        if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta, selectionUnchanged)) return
     }
 
     /**
@@ -55,6 +76,7 @@ class EditorInputTransformation(
      * 判据用「净少一个字符 + 原文被删位是换行」，不能用「delta 恰好删掉一个字符」：
      * 删掉换行后，前后缀比对会把剩下的相邻字符算成「删两个、插一个」
      * （例如「第一段\n第二段」删掉换行，delta 变成 removedLength=2、insertedLength=1）。
+     * 正文零变化（删掉的是显示层缩进）时不算 delta，改走「光标原地不动 + 停在段落起点」兜底。
      *
      * 落点不依赖「光标停在删除点」：把中间那一段整个删空后，正文里会留下两个相邻换行，
      * deltaOf 的公共前缀会落到后一个换行上，而框架给出的光标可能停在删除点前一位。
@@ -65,10 +87,14 @@ class EditorInputTransformation(
      * 光标也回不到上一段正文后面。这里改成把删除点附近残留的换行清理掉、只留一个分隔换行，
      * 段与段真正并起来，光标落在上一段正文末尾；留下的那一个换行保证上一段之后还有下一段，
      * 不会把上一段与下一段直接连成一段。
+     *
+     * @param selectionUnchanged 本次编辑光标是否原地未动。点击段首与段首退格对正文的改动一样，
+     *   只能靠光标有没有被移动来区分：点击一定要把光标从别处移过来，退格不会。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(
         delta: EditorInputDelta,
         lengthDelta: Int,
+        selectionUnchanged: Boolean,
     ): Boolean {
         if (!settings.paragraphStartBackspaceEnabled) return false
         if (!selection.collapsed) return false
@@ -80,15 +106,18 @@ class EditorInputTransformation(
             return true
         }
         // 缩进与空行都只是显示层插入的字符，正文里并不存在。光标停在段落起点时，
-        // 光标左侧那个字符是插入出来的缩进，有的输入法/框架会把这半格退格落在插入字符上，
-        // 换算回正文是「删掉零个字符」，结果按了退格什么也没发生（正文净变化为零）。
-        // 这里补一条兜底：这次编辑对正文没有任何改动（delta 为空）、光标正停在段落起点
+        // 退格删掉的是插入出来的缩进，换算回正文是「删掉零个字符」，结果按了退格什么也没发生。
+        // 这里补一条兜底：这次编辑对正文没有任何改动（delta 为空）、光标原地不动地停在段落起点
         // （左侧是换行），才按段首退格处理，把左侧换行删掉、光标落到上一段正文末尾。
+        // 光标必须没有挪动过：点击段首同样对正文零改动、同样停在段落起点，
+        // 唯一区别是点击一定会把光标从别处移过来。少了这一条，点一下别的段落句首
+        // 就会把这一段并到上一段末尾——5.5.56 用户实测报的就是这个。
         // 不再要求「左侧换行不止一个」：中间段落只留一个换行时同样要并段，
         // 原来那条限制正是「只有最后一段能并、其他段落并不过去」的原因之一。
         // 段中普通删字、选中删除、输入法组合替换都不会得到空 delta，因此不会被误判成并段。
         if (lengthDelta != 0) return false
         if (delta.removedLength != 0 || delta.inserted.isNotEmpty()) return false
+        if (!selectionUnchanged) return false
         val caret = selection.start
         val current = asCharSequence()
         if (caret <= 0) return false
