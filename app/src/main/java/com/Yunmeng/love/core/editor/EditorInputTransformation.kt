@@ -62,8 +62,9 @@ class EditorInputTransformation(
      * 并段必须真的把中间那些换行一起删掉：这次退格框架只删掉了其中**一个**换行，
      * 剩下的换行还留在正文里，段落就仍然是两段。5.5.53 只把光标挪到换行左侧，
      * 正文里那个换行没删，看起来就是「删不到上一段的末尾」——段落还是分开的，
-     * 光标也回不到上一段正文后面。这里改成把删除点左侧残留的连续换行全部删掉，
-     * 段与段真正并起来，光标落在上一段正文末尾。
+     * 光标也回不到上一段正文后面。这里改成把删除点附近残留的换行清理掉、只留一个分隔换行，
+     * 段与段真正并起来，光标落在上一段正文末尾；留下的那一个换行保证上一段之后还有下一段，
+     * 不会把上一段与下一段直接连成一段。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(
         delta: EditorInputDelta,
@@ -75,7 +76,7 @@ class EditorInputTransformation(
             if (delta.start <= 0 || delta.start >= originalText.length) return false
             // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
             if (originalText[delta.start] != NEWLINE_CHAR) return false
-            mergeToPreviousParagraphEnd(delta.start)
+            mergeToPreviousParagraphEnd(delta.start, alreadyRemovedOne = true)
             return true
         }
         // 缩进与空行都只是显示层插入的字符，正文里并不存在。光标停在段落起点时，
@@ -93,26 +94,50 @@ class EditorInputTransformation(
         if (caret <= 0) return false
         // 段落起点可以在正文末尾（回车后还没输入的段落），因此不要求 caret 小于正文长度
         if (current[caret - 1] != NEWLINE_CHAR) return false
-        if (caret < current.length && current[caret] == NEWLINE_CHAR) return false
-        mergeToPreviousParagraphEnd(caret)
+        mergeToPreviousParagraphEnd(caret, alreadyRemovedOne = false)
         return true
     }
 
     /**
-     * 把 [position] 左侧残留的连续换行全部删掉，光标落到上一段正文末尾。
+     * 段首退格的正文收尾：删掉段落之间的多余换行，让段与段真正并起来，光标落到上一段正文末尾。
      *
-     * 只删换行、不删正文：段首那一段的正文一个字都不动，因此并段不会吞掉任何字。
+     * 只删换行、不删正文，并段不会吞掉任何一个字。但**不能把左侧连续换行全删光**：
+     * 段与段之间至少要留一个换行当分隔。三个段落「1」「2」「3」各自上方都显示空一行时，
+     * 把中间那段删空会得到正文 `1\n\n3`；此时在段 2 的段落起点退格，框架已经吃掉一个换行，
+     * 若再把剩下的那个也删掉就变成 `13`——段落 1 与段落 3 直接连成一段，段落 3 上方的
+     * 空一行跟着消失。正确结果是 `1\n3`：段落 1 与段落 3 仍是两段，显示层继续给段落 3
+     * 补上自动空一行，光标停在段落 1 正文末尾（`段落1 + 光标 + 空一行 + 段落3`）。
+     *
+     * @param position 段落起点，光标应落在它左侧那串换行的更左侧（即上一段正文末尾）。
+     * @param alreadyRemovedOne 这次编辑框架是否已经删掉了其中一个换行：已经删掉时只清理
+     *   多余的残留换行（保留一个分隔），否则按「留一个分隔、末尾空段落整段消失」处理。
      */
-    private fun TextFieldBuffer.mergeToPreviousParagraphEnd(position: Int) {
+    private fun TextFieldBuffer.mergeToPreviousParagraphEnd(position: Int, alreadyRemovedOne: Boolean) {
+        val text = asCharSequence()
+        // 光标所在段落是否为空段：空段的两个换行把这一串换行连成一条
+        val paragraphEmpty = position >= length || text[position] == NEWLINE_CHAR
+        var start = position
+        while (start > 0 && text[start - 1] == NEWLINE_CHAR) start--
         var end = position
-        while (end > 0) {
-            val text = asCharSequence()
-            if (end - 1 >= text.length) break
-            if (text[end - 1] != NEWLINE_CHAR) break
-            replace(end - 1, end, "")
-            end--
+        if (paragraphEmpty) {
+            while (end < length && text[end] == NEWLINE_CHAR) end++
         }
-        selection = TextRange(end)
+        val runLength = end - start
+        if (runLength <= 0) {
+            // 左侧没有换行：框架已经把两段并成一段，光标落在删除点即可
+            selection = TextRange(position)
+            return
+        }
+        val removeCount = when {
+            // 框架已吃掉一个换行：只清理多余残留，始终保留一个分隔换行
+            alreadyRemovedOne -> runLength - 1
+            // 光标在正文末尾的空段落里：这个空段落整段消失，后面的换行一并删掉
+            paragraphEmpty && end >= length -> runLength
+            // 段落起点退格：删掉多余的换行，保留一个分隔换行
+            else -> maxOf(1, runLength - 1)
+        }
+        if (removeCount > 0) replace(end - removeCount, end, "")
+        selection = TextRange(start)
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */
