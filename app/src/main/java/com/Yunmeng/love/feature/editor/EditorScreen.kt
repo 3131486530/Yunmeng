@@ -1145,8 +1145,6 @@ private fun ColumnScope.EditorBodyArea(
     /** 上次退出时记下的滚动位置，进页一次落位，不做等待与重试。 */
     savedScroll: Int,
 ) {
-    // 探针角标只统计本区块重组次数：拆组件后按键若还整屏重组，这个数字会暴露出来。
-
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
@@ -1161,20 +1159,29 @@ private fun ColumnScope.EditorBodyArea(
     val activeMatch = remember(findMatches, activeMatchIndex) {
         findMatches.matches.getOrNull(activeMatchIndex)
     }
-    // 句首强调样式：只有放大一种形态。
+    // 句首强调样式：只有放大一种形态，样式按字号设置建一次缓存。
     // 5.5.33~5.5.35 试过用「只加字重」替代放大，中文字体 Bold 与 Regular 差别太小，
     // 真机上等于强调消失，用户直接判定没生效；字重形态已整体删除，不再留无效开关。
-    val sentenceLeadStyle = when {
-        !editorStyle.sentenceLeadEnabled -> null
-        editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE -> SpanStyle(
-            fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = editorStyle.letterSpacingEm.em,
-            // 放大形态无法在本版 Compose 上锁定行高：SpanStyle 的 lineHeight 重载依赖
-            // internal 的 TextForegroundStyle，外部模块无法构造；这里保持与正文同字距、
-            // 半粗字重，行高交由正文 textStyle 决定。
-        )
-        else -> null
+    // 原来每次重组都新建一个 SpanStyle，变换每按键都会重跑，这里按设置项缓存，
+    // 样式内容不变，显示结果与之前完全一致。
+    val sentenceLeadStyle = remember(
+        editorStyle.sentenceLeadEnabled,
+        editorStyle.sentenceLeadScale,
+        editorStyle.fontSizeSp,
+        editorStyle.letterSpacingEm,
+    ) {
+        when {
+            !editorStyle.sentenceLeadEnabled -> null
+            editorStyle.sentenceLeadScale > EditorStyle.MIN_SENTENCE_LEAD_SCALE -> SpanStyle(
+                fontSize = (editorStyle.fontSizeSp * editorStyle.sentenceLeadScale).sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = editorStyle.letterSpacingEm.em,
+                // 放大形态无法在本版 Compose 上锁定行高：SpanStyle 的 lineHeight 重载依赖
+                // internal 的 TextForegroundStyle，外部模块无法构造；这里保持与正文同字距、
+                // 半粗字重，行高交由正文 textStyle 决定。
+            )
+            else -> null
+        }
     }
     // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
     // 所以缩进物理删不掉，也不进字数统计与保存内容。

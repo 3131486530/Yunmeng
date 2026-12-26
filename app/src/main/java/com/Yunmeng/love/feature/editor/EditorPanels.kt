@@ -1110,13 +1110,18 @@ internal fun EditorCaret(
     // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
     val caretPosition = caretOffset()
     val source = sourceText()
-    val displayOffset = remember(source, caretPosition, indentChars, autoBlankLine) {
-        EditorDisplayTransformation.displayOffset(
+    // 插入点布局只跟正文与缩进设置有关，先单独缓存一层：
+    // 点击定位、方向键移动光标时正文没变，这一层直接命中，不必再整篇扫一遍重新找空行与缩进点。
+    val displayLayout = remember(source, indentChars, autoBlankLine) {
+        EditorDisplayTransformation.displayLayoutOf(
             source = source,
-            position = caretPosition,
             indentChars = indentChars,
             autoBlankLine = autoBlankLine,
         )
+    }
+    // 光标在布局里的位置单独一层缓存：光标一动只重算这一步换算，四个位置数组不再重建。
+    val displayOffset = remember(displayLayout, caretPosition) {
+        displayLayout.caretMap(caretPosition)
     }
     Canvas(modifier.clipToBounds()) {
         val layout = layoutState.value ?: return@Canvas

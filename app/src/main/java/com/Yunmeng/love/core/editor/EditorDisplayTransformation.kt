@@ -167,7 +167,13 @@ class EditorDisplayLayout internal constructor(
         return builder.toString()
     }
 
-    /** 位置自身及其之前的插入点数量（含自身插入：光标停在段首时落在缩进右侧）。 */
+    /**
+     * 位置自身及其之前的插入点数量（含自身插入：光标停在段首时落在缩进右侧）。
+     *
+     * 注意：插入点数组在 `\r\n` 与空段落混排的场景下并非严格升序
+     * （空行要插在 `\r` 之前，可以落在前一个插入点左侧），
+     * 所以坐标换算只能走这里的二分查找，不能改成按顺序推进的游标。
+     */
     private fun countBefore(position: Int): Int {
         var low = 0
         var high = positions.size - 1
@@ -235,13 +241,28 @@ class EditorDisplayTransformation(
 
         fun map(position: Int): Int = layout.map(position)
 
+        // 句首与对话都要逐个字符看一遍才能判定，原来各扫一遍全文，长章节等于每按键扫两遍。
+        // 两者的判定输入完全相同，合并成一次遍历；只开其中一项时就只收那一项，
+        // 两项都关掉时完全不扫。两边上限各自独立，结果与分别扫描逐项一致。
+        val leadStyle = sentenceLeadStyle
+        val needDialogue = dialogueHighlight && dialogueColor.isSpecified
+        val styleScan = if (leadStyle != null || needDialogue) {
+            scanDisplayStyles(
+                source = source,
+                collectLeads = leadStyle != null,
+                collectDialogue = needDialogue,
+            )
+        } else {
+            null
+        }
+
         // 句首强调：每个句子的第一个字按传入样式强调（默认只加字重、不改字号），
         // 先于对话高亮与专注模式淡化应用，
         // 因此非当前段落的句首仍会被淡化，不会抢走专注模式的视觉焦点。
-        sentenceLeadStyle?.let { leadStyle ->
+        if (leadStyle != null) {
             var leadApplied = 0
             // 句首必然是单字，收集结果直接是源下标，省掉区间对象装箱
-            val leadPositions = sentenceLeadPositions(source)
+            val leadPositions = styleScan!!.sentenceLeads
             for (leadPosition in leadPositions) {
                 if (leadApplied >= MAX_SENTENCE_LEADS) break
                 val leadStart = map(leadPosition)
@@ -259,26 +280,32 @@ class EditorDisplayTransformation(
         if (range != null && !range.isEmpty && dimColor.isSpecified) {
             val focusStart = range.start.coerceIn(0, sourceLength)
             val focusEnd = range.endExclusive.coerceIn(focusStart, sourceLength)
+            // 淡化只有一种颜色，样式建一次复用：原来两处 addStyle 各新建一个 SpanStyle
+            val dimStyle = SpanStyle(color = dimColor)
             if (focusStart > 0) {
-                addStyle(SpanStyle(color = dimColor), map(0), map(focusStart))
+                addStyle(dimStyle, map(0), map(focusStart))
             }
             if (focusEnd < sourceLength) {
-                addStyle(SpanStyle(color = dimColor), map(focusEnd), map(sourceLength))
+                addStyle(dimStyle, map(focusEnd), map(sourceLength))
             }
         }
 
         // 对话高亮：放在专注模式淡化之后应用，引号内的文字始终显示对话色，
         // 不会被淡化压成与正文一样的灰黑，保证对话在任意模式下都能分辨。
-        if (dialogueHighlight && dialogueColor.isSpecified) {
-            val ranges = dialoguePairs(source)
+        if (needDialogue) {
+            val ranges = styleScan!!.dialogueRanges
             var applied = 0
-            // 平坦数组按 [open, close] 成对存放，两两前进
+            // 对话色只有一种，样式建一次：原来每个对话区间都新建一个 SpanStyle，最多五百个
+            val dialogueStyle = SpanStyle(color = dialogueColor)
+            // 平坦数组按 [open, close] 成对存放，两两前进；
+            // 引号可以嵌套（「……【……】……」，内层先闭合先产出），区间起点并非严格升序，
+            // 所以坐标换算只能走二分查找 [map]，不能按顺序推进。
             var pairIndex = 0
             while (pairIndex + 1 < ranges.size && applied < MAX_DIALOGUE_RANGES) {
                 val start = map(ranges[pairIndex])
                 val endExclusive = map(ranges[pairIndex + 1] + 1)
                 if (endExclusive > start) {
-                    addStyle(SpanStyle(color = dialogueColor), start, endExclusive)
+                    addStyle(dialogueStyle, start, endExclusive)
                     applied++
                 }
                 pairIndex += 2
@@ -288,13 +315,18 @@ class EditorDisplayTransformation(
         if (matches.isEmpty()) return
 
         var drawn = 0
+        // 命中高亮只有「普通」与「当前」两种颜色，各建一次复用；
+        // 原来每个命中都新建 SpanStyle，最多两千个。
+        val matchStyle = if (matchColor.isSpecified) SpanStyle(background = matchColor) else null
+        val activeMatchStyle =
+            if (activeMatchColor.isSpecified) SpanStyle(background = activeMatchColor) else null
         for (match in matches) {
             if (drawn >= MAX_HIGHLIGHTED_MATCHES) break
             val isActive = activeMatch != null && match.start == activeMatch.start && match.end == activeMatch.end
-            val color = if (isActive) activeMatchColor else matchColor
-            if (color.isSpecified) {
+            val style = if (isActive) activeMatchStyle else matchStyle
+            if (style != null) {
                 addStyle(
-                    SpanStyle(background = color),
+                    style,
                     map(match.start),
                     map(match.end),
                 )
@@ -335,8 +367,7 @@ class EditorDisplayTransformation(
             includeTrailingParagraph: Boolean = true,
             autoBlankLine: Boolean = false,
         ): EditorDisplayLayout {
-            val indentText =
-                if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
+            val indentText = indentTextOf(indentChars)
             val points = layoutPoints(
                 source = source,
                 includeTrailingParagraph = includeTrailingParagraph,
@@ -478,6 +509,22 @@ class EditorDisplayTransformation(
         /** 显示层缩进使用的字符：全角空格，与中文正文的段首缩进宽度一致。 */
         const val INDENT_CHAR = '\u3000'
 
+        /**
+         * 段首缩进文本缓存。
+         *
+         * 缩进宽度只有设置里那几种取值，原来每次变换都 repeat 一次新字符串（每按键一次分配）；
+         * 常用宽度直接取常量，超出范围的再按需生成，不改变显示结果。
+         */
+        private val INDENT_TEXTS: Array<String> = Array(9) { count ->
+            if (count == 0) "" else INDENT_CHAR.toString().repeat(count)
+        }
+
+        /** 取指定宽度的段首缩进文本。 */
+        fun indentTextOf(indentChars: Int): String =
+            if (indentChars in INDENT_TEXTS.indices) INDENT_TEXTS[indentChars]
+            else if (indentChars <= 0) ""
+            else INDENT_CHAR.toString().repeat(indentChars)
+
 
         /** 单次最多绘制的命中高亮数量，避免长篇正文里单字查找拖慢每一帧。 */
         const val MAX_HIGHLIGHTED_MATCHES = 2_000
@@ -532,13 +579,95 @@ class EditorDisplayTransformation(
             }
         }
 
-        /**
-         * 以下三个判定与坐标换算同时供写作台章节编辑器与阅读页正文使用。
+        /*
+         * 以下判定与坐标换算同时供写作台章节编辑器与阅读页正文使用
+         * （[scanDisplayStyles]、[dialoguePairs]、[sentenceLeadPositions]、[map]）。
          *
          * 阅读页不走 OutputTransformation，而是在整章文本上先插入段首缩进、
          * 再按同一套句首/对话规则套 SpanStyle，因此规则必须只有这一份实现，
          * 否则两边字号放大位置与对话着色范围会分叉。
          */
+
+        /** 一次遍历同时得到的两种显示样式信息。 */
+        class DisplayStyleScan(
+            val sentenceLeads: IntArray,
+            val dialogueRanges: IntArray,
+        )
+
+        /**
+         * 单次遍历同时取出句首下标与对话区间。
+         *
+         * 显示变换每次输入都会重跑，句首与对话原来各扫一遍全文，长章节等于每按键扫两遍；
+         * 两件事的判定输入完全相同（都只看字符本身），合并成一次遍历后每按键只剩一遍。
+         * 两边上限彼此独立：[MAX_SENTENCE_LEADS] 收满后只停句首收集，对话仍扫到全文，
+         * 与分别调 [sentenceLeadPositions] 和 [dialoguePairs] 的结果逐项一致。
+         * 只收句首时收满即停，不再空转；两项都不收时调用方不会进这里。
+         */
+        fun scanDisplayStyles(
+            source: CharSequence,
+            collectLeads: Boolean,
+            collectDialogue: Boolean,
+        ): DisplayStyleScan {
+            val n = source.length
+            if (n == 0) return DisplayStyleScan(EMPTY_INTS, EMPTY_INTS)
+            val leads = IntList(64)
+            val ranges = IntList(32)
+            // 一对引号至少要「左 + 内容 + 右」三个字符，短于此不必找对话区间
+            val dialogueEnabled = collectDialogue && n >= 3
+            val opens = if (dialogueEnabled) IntArray(DIALOGUE_OPEN_CHARS.size) { -1 } else EMPTY_INTS
+            var expectLead = true
+            var index = 0
+            while (index < n) {
+                val char = source[index]
+                if (collectLeads && leads.size < MAX_SENTENCE_LEADS) {
+                    if (char == '\n' || char == '\r') {
+                        expectLead = true
+                    } else if (char in SENTENCE_TERMINATORS) {
+                        expectLead = true
+                    } else if (!isLeadPadding(char) && char !in QUOTE_BRACKETS) {
+                        // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上
+                        if (expectLead) {
+                            leads.add(index)
+                            expectLead = false
+                        }
+                    }
+                } else if (!dialogueEnabled) {
+                    // 句首已收满且不需要对话区间，后面不必再看
+                    break
+                }
+                if (dialogueEnabled) {
+                    val slot = DIALOGUE_SLOT[char] ?: -1
+                    if (slot >= 0) {
+                        val openChar = DIALOGUE_OPEN_CHARS[slot]
+                        val closeChar = DIALOGUE_CLOSE_CHARS[slot]
+                        val paired = opens[slot]
+                        if (char == openChar) {
+                            if (openChar == closeChar) {
+                                // 英文直引号左右同形，先出现的当左引号，配到就成区间
+                                if (paired < 0) {
+                                    opens[slot] = index
+                                } else {
+                                    appendDialogueRange(ranges, source, paired, index)
+                                    opens[slot] = -1
+                                }
+                            } else if (paired < 0) {
+                                // 同类左引号重复出现时不顶掉已有起点
+                                opens[slot] = index
+                            }
+                        } else if (char == closeChar && paired >= 0) {
+                            appendDialogueRange(ranges, source, paired, index)
+                            opens[slot] = -1
+                        }
+                    }
+                }
+                index++
+            }
+            return DisplayStyleScan(
+                sentenceLeads = if (collectLeads) leads.toArray() else EMPTY_INTS,
+                dialogueRanges = if (dialogueEnabled) ranges.toArray() else EMPTY_INTS,
+            )
+        }
+
         /**
          * 找出成对引号包住的对话区间，返回平坦数组，每两个元素为一组的源下标（两端含引号）。
          *
@@ -547,6 +676,9 @@ class EditorDisplayTransformation(
          *
          * 只认「」、『』、“”、‘’、""、【】、《》、（）八对引号；同类引号未闭合时以先出现的左引号为准，
          * 跨行走的区间一律丢弃，避免少写一个右引号就把后面整段正文都染成对话色。
+         *
+         * 写作台显示变换走 [scanDisplayStyles] 一次遍历同时取句首与对话，
+         * 这里保留给阅读页等只需要对话区间的调用方。
          */
         fun dialoguePairs(source: CharSequence): IntArray {
             val n = source.length
