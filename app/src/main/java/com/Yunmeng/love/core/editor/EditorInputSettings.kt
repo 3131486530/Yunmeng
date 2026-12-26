@@ -25,6 +25,8 @@ data class EditorInputSettings(
     val displayFirstLineIndent: Boolean = DEFAULT_DISPLAY_FIRST_LINE_INDENT,
     /** 在成对符号之间换行时，直接跳出到闭合符号之后另起一行。 */
     val bracketEnterExitEnabled: Boolean = DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
+    /** 段首按退格时并到上一段末尾，对应显示层缩进删不掉的手感。 */
+    val paragraphStartBackspaceEnabled: Boolean = DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED,
     /** 正文下方是否常驻符号栏。 */
     val symbolBarVisible: Boolean = DEFAULT_SYMBOL_BAR_VISIBLE,
 ) {
@@ -34,6 +36,7 @@ data class EditorInputSettings(
     companion object {
         const val DEFAULT_SMART_INDENT_ENABLED = true
         const val DEFAULT_BRACKET_ENTER_EXIT_ENABLED = true
+        const val DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED = true
         const val DEFAULT_DISPLAY_FIRST_LINE_INDENT = false
         const val DEFAULT_SYMBOL_BAR_VISIBLE = true
 

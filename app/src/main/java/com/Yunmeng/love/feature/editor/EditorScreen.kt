@@ -1215,7 +1215,7 @@ private fun ColumnScope.EditorBodyArea(
             firstLineIndentChars = effectiveIndentChars,
             // 段间距只抬升段末那一行的行高：正文不插空行字符，删不掉也不用管回车。
             // 段间距为 0 时不传行高，段落排布与纯行高设置完全一致。
-            paragraphLineHeight = editorParagraphLineHeight(editorStyle),
+            paragraphBreakFontSize = editorParagraphBreakFontSize(editorStyle),
             matches = findMatches.matches,
             activeMatch = activeMatch,
             matchColor = matchColor,
@@ -1350,13 +1350,11 @@ private fun ColumnScope.EditorBodyArea(
 }
 
 /**
- * 段末行的目标行高：基础行高 + 段间距。
+ * 段末换行那一行使用的字号，换算规则见 [EditorStyle.paragraphGapBreakFontSizeSp]。
  *
- * 行高按倍数设置时用 字号×倍数，行高关闭时按字体默认度量近似成 1.2 倍字号；
- * 段间距为 0 时返回 Unspecified，显示层就不套段间距，排布与只用行高设置时完全一致。
+ * 段间距为 0 时返回 Unspecified，显示层不套样式，排布与只用行高设置时完全一致。
  */
-private fun editorParagraphLineHeight(style: EditorStyle): TextUnit {
-    if (style.paragraphGapSp <= 0) return TextUnit.Unspecified
-    val multiplier = if (style.lineHeightMultiplier > 0f) style.lineHeightMultiplier else 1.2f
-    return (style.fontSizeSp * multiplier + style.paragraphGapSp).sp
+private fun editorParagraphBreakFontSize(style: EditorStyle): TextUnit {
+    val fontSize = style.paragraphGapBreakFontSizeSp()
+    return if (fontSize <= 0f) TextUnit.Unspecified else fontSize.sp
 }

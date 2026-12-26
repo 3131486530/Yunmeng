@@ -22,7 +22,7 @@ object ReaderDisplayText {
     /** 生成阅读页展示文本：段首缩进。 */
     fun displayTextOf(source: String, indentChars: Int): String {
         if (source.isEmpty()) return source
-        val layout = EditorDisplayTransformation.displayLayoutOf(source, indentChars)
+        val layout = EditorDisplayTransformation.displayLayoutOf(source, indentChars, includeTrailingParagraph = false)
         if (layout.indentPositions.isEmpty()) return source
         return layout.render(source)
     }
@@ -30,8 +30,9 @@ object ReaderDisplayText {
     /**
      * 在展示文本上套段间距、句首放大与对话高亮。
      *
-     * [paragraphLineHeight] 是段末行的目标行高（基础行高 + 段间距）：段间距靠抬升段末那一行的
-     * 行高实现，不插任何字符，所以展示文本与源文本只差缩进，分页与坐标换算都不受段间距影响。
+     * [paragraphBreakFontSize] 是段末换行那一行用的字号：字号 × 行高倍数 = 正文行高 + 段间距，
+     * 段间距靠这一行的行高实现，不插任何字符，展示文本与源文本只差缩进，
+     * 分页与坐标换算都不受段间距影响。
      */
     fun styleOf(
         source: String,
@@ -39,23 +40,21 @@ object ReaderDisplayText {
         indentChars: Int,
         sentenceLeadStyle: SpanStyle?,
         dialogueColor: Color,
-        paragraphLineHeight: TextUnit = TextUnit.Unspecified,
+        paragraphBreakFontSize: TextUnit = TextUnit.Unspecified,
     ): AnnotatedString {
         val builder = AnnotatedString.Builder(displayText)
         if (source.isEmpty() || displayText.isEmpty()) return builder.toAnnotatedString()
 
-        val layout = EditorDisplayTransformation.displayLayoutOf(source, indentChars)
+        val layout = EditorDisplayTransformation.displayLayoutOf(source, indentChars, includeTrailingParagraph = false)
 
         fun displayOffset(sourcePosition: Int): Int = layout.map(sourcePosition)
 
-        if (paragraphLineHeight.isSpecified && paragraphLineHeight.value > 0f) {
-            val gapFontSize =
-                paragraphLineHeight / EditorDisplayTransformation.PARAGRAPH_GAP_FONT_RATIO
+        if (paragraphBreakFontSize.isSpecified && paragraphBreakFontSize.value > 0f) {
             for (sourceBreak in EditorDisplayTransformation.paragraphEndBreaks(source)) {
                 val start = displayOffset(sourceBreak)
                 val end = start + 1
                 if (start >= 0 && end <= displayText.length) {
-                    builder.addStyle(SpanStyle(fontSize = gapFontSize), start, end)
+                    builder.addStyle(SpanStyle(fontSize = paragraphBreakFontSize), start, end)
                 }
             }
         }

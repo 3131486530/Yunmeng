@@ -120,8 +120,19 @@ data class EditorStyle(
     /** 行间线条的透明度，按整数百分比换算。 */
     val lineRuleAlpha: Float get() = lineRulePercent / 100f
 
-    /** 段间距换算成段落行高，供显示层使用。 */
-    val paragraphGapLineHeight: Float get() = paragraphGapSp.toFloat()
+    /** 行高倍数关闭时为 0，此时按 1.2 倍兜底换算段间距。 */
+    val effectiveLineHeightMultiplier: Float
+        get() = if (lineHeightMultiplier > 0f) lineHeightMultiplier else FALLBACK_LINE_HEIGHT_MULTIPLIER
+
+    /**
+     * 段间距换算成「段落末尾换行那一行」的字号，编辑器与阅读页共用同一份换算。
+     *
+     * 行高由该行最大字号乘行高倍数决定，所以字号取 正文字号 + 段间距 / 行高倍数 时，
+     * 这一行的行高恰好等于 正文行高 + 段间距，段与段之间多出来的就是段间距本身，
+     * 与字间距、行高、左右留白一样，改多少就留多少，不会放大成整行空白。
+     */
+    fun paragraphGapBreakFontSizeSp(): Float =
+        if (paragraphGapSp <= 0) 0f else fontSizeSp + paragraphGapSp / effectiveLineHeightMultiplier
 
     /** 句首放大的百分比整数表示，用于面板文案。 */
     val sentenceLeadPercent: Int get() = Math.round(sentenceLeadScale * 100f)
@@ -134,6 +145,8 @@ data class EditorStyle(
         const val MIN_FONT_SIZE = 12
         const val MAX_FONT_SIZE = 28
         const val DEFAULT_LINE_HEIGHT = 1.7f
+        /** 行高设置为关闭时，段间距换算使用的兜底倍数。 */
+        const val FALLBACK_LINE_HEIGHT_MULTIPLIER = 1.2f
         const val MIN_LINE_HEIGHT = 0f
         const val MAX_LINE_HEIGHT = 2.4f
         const val LINE_HEIGHT_STEP = 0.05f

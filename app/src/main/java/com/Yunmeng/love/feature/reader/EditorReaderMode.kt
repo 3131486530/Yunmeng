@@ -128,19 +128,14 @@ fun rememberEditorReaderTextStyles(
         )
     }
     val indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
-    // 段间距与编辑器同一份规则：抬升段末那一行的行高，正文里不插空行、也不多出字符。
-    val paragraphLineHeight = remember(
+    // 段间距与编辑器同一份换算：段末换行那一行多出段间距那么高，正文里不插空行、不多字符。
+    val paragraphBreakFontSize = remember(
         style.paragraphGapSp,
         style.lineHeightMultiplier,
         style.fontSizeSp,
     ) {
-        if (style.paragraphGapSp <= 0) {
-            TextUnit.Unspecified
-        } else {
-            val multiplier =
-                if (style.lineHeightMultiplier > 0f) style.lineHeightMultiplier else 1.2f
-            (style.fontSizeSp * multiplier + style.paragraphGapSp).sp
-        }
+        val fontSize = style.paragraphGapBreakFontSizeSp()
+        if (fontSize <= 0f) TextUnit.Unspecified else fontSize.sp
     }
     val displayText = remember(chapterText, indentChars) {
         ReaderDisplayText.displayTextOf(chapterText, indentChars)
@@ -153,7 +148,7 @@ fun rememberEditorReaderTextStyles(
         sentenceLeadStyle,
         style.dialogueHighlightEnabled,
         dialogueColor,
-        paragraphLineHeight,
+        paragraphBreakFontSize,
     ) {
         ReaderDisplayText.styleOf(
             source = chapterText,
@@ -161,7 +156,7 @@ fun rememberEditorReaderTextStyles(
             indentChars = indentChars,
             sentenceLeadStyle = sentenceLeadStyle,
             dialogueColor = if (style.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
-            paragraphLineHeight = paragraphLineHeight,
+            paragraphBreakFontSize = paragraphBreakFontSize,
         )
     }
     // 段落起点按展示文本计算：缩进不增删换行符，段落索引与原始正文一致。
@@ -241,8 +236,6 @@ fun EditorReaderPagedBody(
             mutableStateOf<TextLayoutResult?>(null)
         }
 
-        val edgeExclusionPx = with(density) { READER_EDGE_EXCLUSION.roundToPx().toFloat() }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -252,16 +245,13 @@ fun EditorReaderPagedBody(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .pointerInput(paginated.size, pageIndex, edgeExclusionPx) {
+                    .pointerInput(paginated.size, pageIndex) {
                         detectTapGestures { offset ->
+                            // 与常见阅读软件一致：整页可点，左三分之一上一页、
+                            // 右三分之一下一页、中间三分之一呼出或收起工具栏。
+                            // 屏幕边缘不再排除，系统侧滑返回优先于应用触摸，不受影响。
                             val width = size.width.toFloat()
-                            if (width <= edgeExclusionPx * 2f) return@detectTapGestures
-                            // 屏幕左右边缘留给系统返回手势，不当点击处理
-                            if (offset.x < edgeExclusionPx ||
-                                offset.x > width - edgeExclusionPx
-                            ) {
-                                return@detectTapGestures
-                            }
+                            if (width <= 0f) return@detectTapGestures
                             when {
                                 offset.x < width / 3f -> onRequestPage(-1)
                                 offset.x > width * 2f / 3f -> onRequestPage(1)
@@ -325,11 +315,3 @@ fun Modifier.consumeReaderOverlayTouches(): Modifier = this.pointerInput(Unit) {
     }
 }
 
-/**
- * 屏幕左右边缘留给系统返回手势的宽度。
- *
- * 系统返回手势是从屏幕边缘起手滑动的，正文在这里一律不当点击处理，
- * 否则「滑动返回」会被当成一次点击翻页：页面没退出去，反而翻了一页。
- * 取值比系统边缘手势带（约 20~30dp）更宽，覆盖各机型的手势区差异。
- */
-private val READER_EDGE_EXCLUSION = 40.dp

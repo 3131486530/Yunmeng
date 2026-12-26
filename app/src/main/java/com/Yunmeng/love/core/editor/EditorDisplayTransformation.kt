@@ -101,8 +101,8 @@ class EditorDisplayLayout internal constructor(
 
 class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
-    /** 段末行的目标行高：基础行高 + 段间距；未指定或没有段间距时不套段间距。 */
-    private val paragraphLineHeight: TextUnit = TextUnit.Unspecified,
+    /** 段末换行那一行用的字号，换算见 [EditorStyle.paragraphGapBreakFontSizeSp]；未指定时不套段间距。 */
+    private val paragraphBreakFontSize: TextUnit = TextUnit.Unspecified,
     private val matches: List<FindMatch> = emptyList(),
     private val activeMatch: FindMatch? = null,
     private val matchColor: Color = Color.Unspecified,
@@ -138,13 +138,14 @@ class EditorDisplayTransformation(
             replace(position, position, layout.indentText)
         }
 
-        // 段间距不插入任何字符：只给段落末尾的换行符换一个更大的字号，让所在行的行高变大，
-        // 段落之间因此拉开距离。显示文本与源文本等长，点击定位、长按选词、选区拖动都不受影响。
-        if (paragraphLineHeight.isSpecified && paragraphLineHeight.value > 0f) {
-            val gapFontSize = paragraphLineHeight / PARAGRAPH_GAP_FONT_RATIO
+        // 段间距不插入任何字符：只给段落末尾的换行符换一个按段间距换算出的字号。
+        // 该字号所在行的行高 = 字号 × 行高倍数 = 正文行高 + 段间距，段与段之间多出来的
+        // 正好是用户设置的那几 sp，与字号、行高、字间距、左右留白一样改多少给多少；
+        // 显示文本与源文本等长，点击定位、长按选词、选区拖动与分页都不受影响。
+        if (paragraphBreakFontSize.isSpecified && paragraphBreakFontSize.value > 0f) {
             for (position in paragraphEndBreaks(source)) {
                 val at = layout.map(position)
-                addStyle(SpanStyle(fontSize = gapFontSize), at, at + 1)
+                addStyle(SpanStyle(fontSize = paragraphBreakFontSize), at, at + 1)
             }
         }
 
@@ -242,10 +243,15 @@ class EditorDisplayTransformation(
         fun displayLayoutOf(
             source: CharSequence,
             indentChars: Int,
+            includeTrailingParagraph: Boolean = true,
         ): EditorDisplayLayout {
             val indentText =
                 if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
-            val indents = if (indentText.isNotEmpty()) indentPositions(source) else EMPTY_INTS
+            val indents = if (indentText.isNotEmpty()) {
+                indentPositions(source, includeTrailingParagraph)
+            } else {
+                EMPTY_INTS
+            }
             return EditorDisplayLayout(
                 sourceLength = source.length,
                 indentPositions = indents,
@@ -261,7 +267,7 @@ class EditorDisplayTransformation(
          * 这样新建章节或回车换行后，还没输入任何字就已经看到缩进，不需要先打字才出现。
          * 手打过缩进的段落不再叠加，避免显示层缩进和正文空白叠成两份。
          */
-        fun paragraphIndents(source: CharSequence): IntArray = indentPositions(source)
+        fun paragraphIndents(source: CharSequence): IntArray = indentPositions(source, true)
 
         /**
          * 段落末尾换行符的源位置，段间距靠抬升这些换行所在行的行高实现。
@@ -285,16 +291,20 @@ class EditorDisplayTransformation(
             return result.toArray()
         }
 
-        private fun indentPositions(source: CharSequence): IntArray {
+        private fun indentPositions(
+            source: CharSequence,
+            includeTrailingParagraph: Boolean,
+        ): IntArray {
             val result = IntList(16)
             val n = source.length
             var index = 0
             var atParagraphStart = true
             while (index <= n) {
                 if (index == n) {
-                    // 末尾回车后那一个「等待输入的段落」不插缩进：那里只有光标，
-                    // 插两个全角空格就等于凭空多出一行缩进空白。空章节仍保留缩进。
-                    if (atParagraphStart && n == 0) result.add(index)
+                    // 回车后停在段落开头的那个「等待输入的段落」同样要插缩进：
+                    // 光标所在段落一换行就显示缩进，不必先打一个字才冒出来。
+                    // 阅读页整章文本末尾同样有一个换行，那一行没有正文，由调用方关掉。
+                    if (atParagraphStart && includeTrailingParagraph) result.add(index)
                     break
                 }
                 val char = source[index]
@@ -320,14 +330,6 @@ class EditorDisplayTransformation(
         /** 显示层缩进使用的字符：全角空格，与中文正文的段首缩进宽度一致。 */
         const val INDENT_CHAR = '\u3000'
 
-        /**
-         * 段间距换算成段末行字号时的除数。
-         *
-         * 段间距靠抬升段末那一行的行高实现：给段末换行符换一个更大的字号，行高随字号变大，
-         * 段与段之间因此拉开距离，而正文不增加任何字符。字号到行高之间隔着一层字体度量，
-         * 各字体大致在 1.1~1.3 之间，这里取中值换算，用户再用段间距的加减档微调观感。
-         */
-        const val PARAGRAPH_GAP_FONT_RATIO = 1.2f
 
         /** 单次最多绘制的命中高亮数量，避免长篇正文里单字查找拖慢每一帧。 */
         const val MAX_HIGHLIGHTED_MATCHES = 2_000

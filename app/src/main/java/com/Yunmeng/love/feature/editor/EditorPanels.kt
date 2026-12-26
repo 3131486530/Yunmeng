@@ -583,7 +583,11 @@ fun EditorStyleSheet(
             )
             StyleStepperRow(
                 label = stringResource(R.string.editor_style_row_paragraph_spacing),
-                value = "${style.paragraphGapSp}",
+                value = if (style.paragraphGapSp <= 0) {
+                    stringResource(R.string.editor_style_close)
+                } else {
+                    "${style.paragraphGapSp}sp"
+                },
                 onDecrease = { scope.launch { preferences.stepParagraphGap(-EditorStyle.PARAGRAPH_GAP_STEP) } },
                 onIncrease = { scope.launch { preferences.stepParagraphGap(EditorStyle.PARAGRAPH_GAP_STEP) } },
             )

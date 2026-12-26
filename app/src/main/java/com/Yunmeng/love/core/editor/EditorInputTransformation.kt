@@ -43,6 +43,30 @@ class EditorInputTransformation(
         }
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
+        // 段首退格：光标停在段落开头时，一次退格并到上一段末尾
+        if (settings.paragraphStartBackspaceEnabled && mergeIntoPreviousParagraph()) return
+    }
+
+    /**
+     * 段首退格并段。
+     *
+     * 段首缩进是显示层插入的，不占正文坐标，光标停在段首按退格时框架删不到任何字符
+     * （缩进删不掉，字也没少），表现成「退格没反应」。这里补一条编辑规则：
+     * 光标位于段落开头、上一段存在时，删掉上一段末尾的换行，光标落到上一段末尾，
+     * 与常见写作软件里删段落标记的直觉一致。
+     */
+    private fun TextFieldBuffer.mergeIntoPreviousParagraph(): Boolean {
+        // 只有「这次编辑没有改动正文」才是退格被缩进吞掉的情形，正常输入不改动这里
+        if (length != originalText.length) return false
+        if (!selection.collapsed) return false
+        val caret = selection.start
+        if (caret != originalText.selection.start) return false
+        if (caret <= 0 || caret > length) return false
+        // 光标左侧是换行，说明这段就是段落开头；左边还有上一段，才做并段
+        if (originalText[caret - 1] != NEWLINE_CHAR) return false
+        replace(caret - 1, caret, "")
+        selection = TextRange(caret - 1)
+        return true
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */
