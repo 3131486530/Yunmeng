@@ -107,7 +107,7 @@ class EditorInputTransformation(
             val text = asCharSequence()
             if (end - 1 >= text.length) break
             if (text[end - 1] != NEWLINE_CHAR) break
-            delete(end - 1, end)
+            replace(end - 1, end, "")
             end--
         }
         selection = TextRange(end)
