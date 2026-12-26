@@ -25,24 +25,6 @@ class EditorInputTransformation(
     private val settings: EditorInputSettings = EditorInputSettings(),
 ) : InputTransformation {
 
-    /**
-     * 正文区的触摸信号，由编辑器视图在指针事件到来时上报。
-     *
-     * 用来区分「光标被移到段落起点」和「在段落起点按了退格」：这两种编辑对正文的改动完全一样
-     * （缩进是显示层插入的字符，删掉它正文零变化），只看缓冲区分不出来。
-     * 点击、长按、拖动选词都先有手指按在正文上，退格没有——靠这一点区分，
-     * 点击段首才不会把这一段并到上一段去，而点完句首第一次按退格就能照常并段。
-     */
-    val touchSignal: EditorTouchSignal = EditorTouchSignal()
-
-    /**
-     * 段首退格判定的临时观测口：每命中一次零变化编辑就报一行「光标、时间差、是否判成落位」。
-     *
-     * 5.5.57、5.5.58 两次都靠推测时间窗，真机仍要按两次，直接量一次真实时间差比再猜一次快。
-     * 只写文件、不改任何行为，确认手感后即摘掉。
-     */
-    var mergeProbe: ((String) -> Unit)? = null
-
     override fun TextFieldBuffer.transformInput() {
         val lengthDelta = length - originalText.length
         // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
@@ -62,10 +44,7 @@ class EditorInputTransformation(
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
         // 段首退格：把这一段并回上一段末尾，光标落到上一段正文末尾。
-        // 两种形态分别处理：正文净少一个字符且原文被删位是换行（框架删到了正文）；
-        // 正文零变化但光标停在段落起点（框架删掉的是显示层缩进）。
-        // 点击正文移动光标时正文长度不变、且手指刚碰过正文，与退格不同形，
-        // 所以点缩进区/点段首不会再误删上一段。
+        // 只认「正文净少一个字符且原文被删位是换行」这一种形态，即框架真的删到了正文换行。
         if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta)) return
     }
 
@@ -75,8 +54,11 @@ class EditorInputTransformation(
      * 判据用「净少一个字符 + 原文被删位是换行」，不能用「delta 恰好删掉一个字符」：
      * 删掉换行后，前后缀比对会把剩下的相邻字符算成「删两个、插一个」
      * （例如「第一段\n第二段」删掉换行，delta 变成 removedLength=2、insertedLength=1）。
-     * 正文零变化（删掉的是显示层缩进）时不算 delta，改走「正文零变化 + 光标停在段落起点
-     * + 手指刚没碰过正文」兜底。
+     * 5.5.60 起不再有「正文零变化」的兜底分支：缩进是显示层插入的字符，删它正文零变化，
+     * 与「点击把光标移到段落起点」在缓冲区里完全同形。5.5.57 用光标记录、5.5.58/5.5.59
+     * 用触摸时间窗去区分，都只是把「点击误并段」换成了「点完句首第一次退格被吞」，
+     * 且时间窗本身就是不可靠的旁证，因此整体删除。代价是：在段首缩进区按退格要按几次
+     * （每次只删掉一个显示层缩进字符）才会走到真正的换行并触发并段，这一段保留为已知行为。
      *
      * 落点不依赖「光标停在删除点」：把中间那一段整个删空后，正文里会留下两个相邻换行，
      * deltaOf 的公共前缀会落到后一个换行上，而框架给出的光标可能停在删除点前一位。
@@ -87,9 +69,6 @@ class EditorInputTransformation(
      * 光标也回不到上一段正文后面。这里改成把删除点附近残留的换行清理掉、只留一个分隔换行，
      * 段与段真正并起来，光标落在上一段正文末尾；留下的那一个换行保证上一段之后还有下一段，
      * 不会把上一段与下一段直接连成一段。
-     *
-     * 点击段首与段首退格对正文的改动一样，只能靠手指有没有碰过正文来区分：
-     * 点击、长按、拖动选词都先有触摸，退格没有。见 [EditorTouchSignal]。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(
         delta: EditorInputDelta,
@@ -97,39 +76,13 @@ class EditorInputTransformation(
     ): Boolean {
         if (!settings.paragraphStartBackspaceEnabled) return false
         if (!selection.collapsed) return false
-        if (lengthDelta == -1) {
-            if (delta.start <= 0 || delta.start >= originalText.length) return false
-            // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
-            if (originalText[delta.start] != NEWLINE_CHAR) return false
-            mergeToPreviousParagraphEnd(delta.start, alreadyRemovedOne = true)
-            return true
-        }
-        // 缩进与空行都只是显示层插入的字符，正文里并不存在。光标停在段落起点时，
-        // 退格删掉的是插入出来的缩进，换算回正文是「删掉零个字符」，结果按了退格什么也没发生。
-        // 这里补一条兜底：这次编辑对正文没有任何改动（delta 为空）、光标停在段落起点
-        // （左侧是换行），才按段首退格处理，把左侧换行删掉、光标落到上一段正文末尾。
-        // 只有一种零变化编辑要放过：手指刚碰过正文（点击、长按、拖动选词），
-        // 那是光标落位而不是退格。少了这一条，点一下别的段落句首就会把这一段并到上一段末尾
-        // （5.5.56 用户实测报的），而且同一句首连点两次也照样并段（5.5.57 的已知边界）。
-        // 判据用触摸信号而不是「光标是否原地未动」：点击触发几次编辑、带哪个光标由框架与输入法
-        // 决定，同一位置连点两次时光标本就没动，光标记录分不出来；手指碰没碰过正文则是确定事实。
-        // 不再要求「左侧换行不止一个」：中间段落只留一个换行时同样要并段，
-        // 原来那条限制正是「只有最后一段能并、其他段落并不过去」的原因之一。
-        // 段中普通删字、选中删除、输入法组合替换都不会得到空 delta，因此不会被误判成并段。
-        if (lengthDelta != 0) return false
-        if (delta.removedLength != 0 || delta.inserted.isNotEmpty()) return false
-        val caret = selection.start
-        val current = asCharSequence()
-        if (caret <= 0) return false
-        // 段落起点可以在正文末尾（回车后还没输入的段落），因此不要求 caret 小于正文长度
-        if (current[caret - 1] != NEWLINE_CHAR) return false
-        val elapsedSinceTouch = touchSignal.elapsedSinceTouchMillis()
-        val caretPlacement = elapsedSinceTouch in 0L..TOUCH_GUARD_MILLIS
-        mergeProbe?.invoke(
-            "caret=$caret len=$length elapsedMs=$elapsedSinceTouch caretPlacement=$caretPlacement",
-        )
-        if (caretPlacement) return false
-        mergeToPreviousParagraphEnd(caret, alreadyRemovedOne = false)
+        // 只认真实删到正文换行的退格；正文零变化（删的是显示层缩进，或只是点击移动光标）
+        // 一律放过，不做任何补偿，以免把点击段首当成退格
+        if (lengthDelta != -1) return false
+        if (delta.start <= 0 || delta.start >= originalText.length) return false
+        // 被删掉的那一位在原文里必须是换行，否则只是段中的普通删字，不许并段
+        if (originalText[delta.start] != NEWLINE_CHAR) return false
+        mergeToPreviousParagraphEnd(delta.start, alreadyRemovedOne = true)
         return true
     }
 
@@ -256,15 +209,5 @@ class EditorInputTransformation(
 
         /** 允许做前后缀比对的最大字符增量，超出视为整段粘贴。 */
         const val SMALL_EDIT_LIMIT = 4
-
-        /**
-         * 手指离开正文后多久内的零变化编辑仍算「光标落位」而不是退格。
-         *
-         * 点击带来的光标落位编辑由框架在抬手那一帧同步发出，离开触摸只有几毫秒；
-         * 人抬手后再去按键盘退格，中间隔着一次按键行程，一百毫秒起步。
-         * 5.5.58 取 150ms，等于把用户紧接着按下的第一次退格也划进「刚碰过正文」，
-         * 真机上表现为点完句首要按两次删除才并段——窗口必须贴着抬手那几帧取。
-         */
-        const val TOUCH_GUARD_MILLIS = 60L
     }
 }

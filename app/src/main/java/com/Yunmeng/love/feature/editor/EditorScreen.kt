@@ -94,7 +94,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -110,8 +109,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -173,7 +170,6 @@ import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import android.content.ClipData
 import android.content.ClipboardManager
-import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -373,19 +369,6 @@ fun EditorScreen(
         }
     }
     val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
-    // 段首退格判定的临时观测：把每次零变化编辑的时间差写进诊断记录，确认手感后连同 mergeProbe 一起摘掉
-    val probeContext = LocalContext.current.applicationContext
-    DisposableEffect(inputTransformation) {
-        inputTransformation.mergeProbe = { line ->
-            runCatching {
-                val dir = File(probeContext.filesDir, "crash").apply { if (!exists()) mkdirs() }
-                val file = File(dir, "probe-merge.txt")
-                if (file.length() > 8 * 1024) file.writeText("")
-                file.appendText(line + "\n")
-            }
-        }
-        onDispose { inputTransformation.mergeProbe = null }
-    }
     val copyDoneMessage = stringResource(R.string.editor_copy_all_done)
     val copyEmptyMessage = stringResource(R.string.editor_copy_all_empty)
     // 快捷功能栏每一项都直接复用编辑器与作品层级已有的能力，不新开页面、不复制逻辑
@@ -1286,17 +1269,6 @@ private fun ColumnScope.EditorBodyArea(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
-                    // 段首退格与点击句首对正文的改动完全一样，只能靠「手指碰没碰过正文」区分。
-                    // 这里只在 Initial 阶段旁观指针事件、一律不消费，输入变换据此跳过点击带来的
-                    // 零变化编辑；键盘退格与输入法自身同步选区都不会留下触摸信号。
-                    .pointerInput(inputTransformation) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                inputTransformation.touchSignal.onTouch()
-                            }
-                        }
-                    }
                     // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
                     .padding(
                         start = bodyHorizontalPadding,
