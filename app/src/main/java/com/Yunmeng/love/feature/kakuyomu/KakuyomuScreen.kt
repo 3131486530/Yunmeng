@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.KakuyomuRankingGenre
 import com.Yunmeng.love.core.kakuyomu.KakuyomuRankingLength
 import com.Yunmeng.love.core.kakuyomu.KakuyomuRankingPeriod
@@ -536,6 +537,12 @@ private fun ListFooter(loadingMore: Boolean, hasNextPage: Boolean) {
 @Composable
 fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    // 详情页翻过的标题与简介，回到榜单继续用译文显示，不再跳回原文。
+    val revision = AutoTranslate.revision.intValue
+    val title = remember(work.id, work.title, revision) { AutoTranslate.workTitle(work.id, work.title) }
+    val introduction = remember(work.id, work.introduction, revision) {
+        AutoTranslate.workIntroduction(work.id, work.introduction)
+    }
     val status = work.serialStatusLabel
     val hasStatus = status.isNotBlank() && status != "状態不明" && status != "状态不明"
     val episodeMeta = if (work.episodeCount > 0) {
@@ -567,7 +574,7 @@ fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(
-                    text = work.title,
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -591,10 +598,10 @@ fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (work.introduction.isNotBlank()) {
+            if (introduction.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = work.introduction.trim(),
+                    text = introduction.trim(),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,

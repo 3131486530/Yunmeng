@@ -1,5 +1,7 @@
 package com.Yunmeng.love.core.translate
 
+import androidx.compose.runtime.mutableIntStateOf
+
 /**
  * 轻小说阅读的自动翻译：只对非简体内容生效，译文直接替换原文，不弹任何面板。
  *
@@ -11,10 +13,17 @@ package com.Yunmeng.love.core.translate
  */
 object AutoTranslate {
 
-    /** 一话译文：标题与整章正文。 */
+    /** 一条评论译文：原文与译文成对存，界面按原文命中，不依赖顺序。 */
+    data class TranslatedComment(
+        val source: String,
+        val text: String,
+    )
+
+    /** 一话译文：标题、整章正文，以及随整章一起翻好的本话评论。 */
     data class TranslatedEpisode(
         val title: String,
         val text: String,
+        val comments: List<TranslatedComment> = emptyList(),
     )
 
     /** 作品头部译文：标题、宣传语、简介。 */
@@ -32,6 +41,12 @@ object AutoTranslate {
 
     private const val MAX_CACHE_ENTRIES = 8
 
+    /** 标题很短，缓存条数放宽，目录与榜单长期能拿到译文。 */
+    private const val MAX_TITLE_ENTRIES = 256
+
+    /** 作品头部三段一起存，条数比正文放宽。 */
+    private const val MAX_HEADER_ENTRIES = 64
+
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
         "這個們來時說為對麼樣國學實現發覺開關會過還進讓從見聽問題語讀書頁東車門長應與點種動當後經頭給帶話詞無變親錢麗兩"
@@ -45,8 +60,22 @@ object AutoTranslate {
     private val headerCache = object : LinkedHashMap<String, TranslatedHeader>(8, 0.75f, true) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<String, TranslatedHeader>,
-        ): Boolean = size > MAX_CACHE_ENTRIES
+        ): Boolean = size > MAX_HEADER_ENTRIES
     }
+
+    /** 话标题单独存：正文译文只留最近几条，标题却要让目录、榜单一直显示译文。 */
+    private val episodeTitleCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>,
+        ): Boolean = size > MAX_TITLE_ENTRIES
+    }
+
+    /**
+     * 译文版本号：有译文落缓存就自增。
+     *
+     * 目录、榜单这些列表页不持有译文对象，读这个值就能在回到列表时重新取到译文标题。
+     */
+    val revision = mutableIntStateOf(0)
 
     /** 正在翻译中的话，避免同一个下一话被重复请求。 */
     private val inFlight = mutableSetOf<String>()
@@ -56,6 +85,29 @@ object AutoTranslate {
 
     fun storeEpisode(episodeId: String, value: TranslatedEpisode) {
         synchronized(episodeCache) { episodeCache[episodeId] = value }
+        val translatedTitle = value.title.trim()
+        if (translatedTitle.isNotEmpty()) {
+            synchronized(episodeTitleCache) { episodeTitleCache[episodeId] = translatedTitle }
+        }
+        revision.intValue = revision.intValue + 1
+    }
+
+    /** 一话标题的译名：没有译文就是站点原标题。 */
+    fun episodeTitle(episodeId: String, fallback: String): String {
+        synchronized(episodeTitleCache) { episodeTitleCache[episodeId] }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        return cachedEpisode(episodeId)?.title?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
+    /** 本话评论译文，按原文文本取值，取不到就用原文。 */
+    fun commentText(episodeId: String, source: String): String? {
+        val key = source.trim()
+        if (key.isEmpty()) return null
+        return cachedEpisode(episodeId)?.comments
+            ?.firstOrNull { it.source == key }
+            ?.text
+            ?.takeIf { it.isNotBlank() }
     }
 
     fun cachedHeader(workId: String): TranslatedHeader? =
@@ -63,7 +115,20 @@ object AutoTranslate {
 
     fun storeHeader(workId: String, value: TranslatedHeader) {
         synchronized(headerCache) { headerCache[workId] = value }
+        revision.intValue = revision.intValue + 1
     }
+
+    /** 作品标题的译名：详情页翻过之后，榜单、书架也用同一个译名。 */
+    fun workTitle(workId: String, fallback: String): String =
+        cachedHeader(workId)?.title?.takeIf { it.isNotBlank() } ?: fallback
+
+    /** 作品简介的译名：没有译文就是原文。 */
+    fun workIntroduction(workId: String, fallback: String): String =
+        cachedHeader(workId)?.introduction?.takeIf { it.isNotBlank() } ?: fallback
+
+    /** 作品宣传语的译名：没有译文就是原文。 */
+    fun workCatchphrase(workId: String, fallback: String): String =
+        cachedHeader(workId)?.catchphrase?.takeIf { it.isNotBlank() } ?: fallback
 
     /** 登记一次预翻译；已经在翻的返回 false，调用方直接跳过。 */
     fun beginPrefetch(episodeId: String): Boolean = synchronized(inFlight) { inFlight.add(episodeId) }
@@ -132,10 +197,13 @@ object AutoTranslate {
         settings: TranslateSettings,
         title: String,
         source: String,
+        comments: List<String> = emptyList(),
     ): Result<TranslatedEpisode> {
         val body = source.trim()
         if (body.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
         val head = title.trim()
+        // 需要翻译的评论按站点顺序排在正文之后，用固定分隔行隔开，跟正文同一个请求翻完。
+        val commentSources = comments.map { it.trim() }.filter { it.isNotEmpty() }
         val combined = buildString {
             if (head.isNotEmpty()) {
                 append(head)
@@ -143,29 +211,63 @@ object AutoTranslate {
                 append('\n')
             }
             append(body)
+            commentSources.forEach { comment ->
+                append("\n$SECTION_SEPARATOR\n")
+                append(comment)
+            }
         }
-        val instruction = if (head.isEmpty()) {
-            null
-        } else {
-            "输入的第一行是一话的标题，空一行之后才是正文。" +
-                "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
+        val instructionText = buildString {
+            if (head.isNotEmpty()) {
+                append("输入的第一行是一话的标题，空一行之后才是正文。")
+                append("请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。")
+            }
+            if (commentSources.isNotEmpty()) {
+                append("正文之后，用单独一行 $SECTION_SEPARATOR 分隔本话读者评论，一条评论一段。")
+                append("评论译文按原顺序输出，段数与分隔行都不要增删或改写。")
+            }
         }
+        val instruction = if (instructionText.isEmpty()) null else instructionText
         val translated = client.translate(
             settings = settings,
             text = combined,
             instruction = instruction,
         ).getOrElse { error -> return Result.failure(error) }
-        if (head.isEmpty()) return Result.success(TranslatedEpisode(title = title, text = translated.trim()))
-        val lines = translated.trim().lines()
+        if (commentSources.isNotEmpty()) {
+            val parts = splitSections(translated)
+            if (parts.size == commentSources.size + 1) {
+                val main = parseEpisodeBody(text = parts[0], head = head, rawTitle = title) ?: return Result.failure(
+                    TranslateException("译文为空"),
+                )
+                val translatedComments = commentSources.mapIndexed { index, comment ->
+                    TranslatedComment(source = comment, text = parts[index + 1].trim())
+                }.filter { it.text.isNotEmpty() }
+                return Result.success(main.copy(comments = translatedComments))
+            }
+            // 评论段数对不上：评论译文作废，界面继续显示原文评论，正文照常。
+        }
+        val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
+            ?: return Result.failure(TranslateException("译文为空"))
+        return Result.success(main)
+    }
+
+    /**
+     * 从译文里拆出标题与正文：标题单独占第一行，其余是正文。
+     *
+     * 模型把标题并进了正文时，整段当正文，标题保留站点原文，不拼出错位的假标题。
+     */
+    private fun parseEpisodeBody(text: String, head: String, rawTitle: String): TranslatedEpisode? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        if (head.isEmpty()) return TranslatedEpisode(title = rawTitle, text = trimmed)
+        val lines = trimmed.lines()
         val firstIndex = lines.indexOfFirst { it.isNotBlank() }
-        if (firstIndex < 0) return Result.failure(TranslateException("译文为空"))
+        if (firstIndex < 0) return null
         val titleLine = lines[firstIndex].trim()
         val rest = lines.drop(firstIndex + 1).dropWhile { it.isBlank() }.joinToString("\n").trim()
         if (rest.isEmpty() || titleLine.length > TITLE_MAX_CHARS) {
-            // 模型把标题并进了正文：整段当正文，标题保留原文。
-            return Result.success(TranslatedEpisode(title = title, text = translated.trim()))
+            return TranslatedEpisode(title = rawTitle, text = trimmed)
         }
-        return Result.success(TranslatedEpisode(title = titleLine, text = rest))
+        return TranslatedEpisode(title = titleLine, text = rest)
     }
 
     /**

@@ -23,6 +23,9 @@ private const val PREFETCH_WAIT_MILLIS = 300L
 /** 最多等多久（约 18 秒），超时后自己发请求。 */
 private const val PREFETCH_WAIT_TICKS = 60
 
+/** 一次随正文翻译的评论条数上限：站点第一页最多 20 条，评论与作者回复合计留够余量。 */
+private const val MAX_COMMENT_SOURCES = 40
+
 /** 一话的展示文本：译文优先，没有译文就是原文。 */
 data class EpisodeDisplay(
     val title: String,
@@ -56,6 +59,7 @@ sealed interface KakuyomuCommentsState {
  */
 @Composable
 fun rememberEpisodeDisplay(
+    workId: String,
     episodeId: String,
     title: String,
     source: String,
@@ -66,7 +70,7 @@ fun rememberEpisodeDisplay(
     var translated by remember(episodeId) { mutableStateOf(AutoTranslate.cachedEpisode(episodeId)) }
     val needs = source.isNotBlank() &&
         (AutoTranslate.needsTranslation(source) || AutoTranslate.needsShortTranslation(title))
-    LaunchedEffect(episodeId, settings, source, needs) {
+    LaunchedEffect(workId, episodeId, settings, source, needs) {
         if (source.isBlank() || !needs) return@LaunchedEffect
         // 这一话可能正在被上一话预翻译：先等它把译文落到缓存，不再重复请求。
         repeat(PREFETCH_WAIT_TICKS) {
@@ -83,6 +87,7 @@ fun rememberEpisodeDisplay(
                         settings = settings,
                         title = title,
                         source = source,
+                        comments = commentSourcesOf(workId, episodeId),
                     ).getOrNull()?.let { result ->
                         AutoTranslate.storeEpisode(episodeId, result)
                         translated = result
@@ -193,6 +198,7 @@ fun PrefetchNextEpisode(
                 settings = settings,
                 title = target.title,
                 source = text,
+                comments = commentSourcesOf(workId, target.id),
             ).getOrNull()?.let { result -> AutoTranslate.storeEpisode(target.id, result) }
         } finally {
             AutoTranslate.endPrefetch(target.id)
@@ -221,4 +227,35 @@ fun rememberEpisodeComments(
             )
     }
     return state
+}
+
+/**
+ * 本话评论里需要翻译的文本：读者评论正文与作者回复按站点顺序排开，简体内容不送翻译。
+ *
+ * 评论和整章正文走同一个请求，翻完跟正文一起落缓存，读的时候按原文文本命中。
+ */
+private suspend fun commentSourcesOf(workId: String, episodeId: String): List<String> {
+    if (workId.isBlank() || episodeId.isBlank()) return emptyList()
+    val comments = runCatching { KakuyomuClient.fetchEpisodeComments(workId, episodeId) }
+        .getOrNull()
+        .orEmpty()
+    val sources = mutableListOf<String>()
+    comments.forEach { comment ->
+        comment.text.trim().takeIf { it.isNotBlank() }?.let { sources += it }
+        comment.reply?.text?.trim()?.takeIf { it.isNotBlank() }?.let { sources += it }
+    }
+    return sources
+        .filter { AutoTranslate.needsTranslation(it) || AutoTranslate.needsShortTranslation(it) }
+        .take(MAX_COMMENT_SOURCES)
+}
+
+/** 本话评论译文：原文到译文的映射，取不到就显示原文。 */
+@Composable
+fun rememberCommentTranslations(episodeId: String): Map<String, String> {
+    val revision = AutoTranslate.revision.intValue
+    return remember(episodeId, revision) {
+        AutoTranslate.cachedEpisode(episodeId)?.comments.orEmpty()
+            .filter { it.text.isNotBlank() }
+            .associate { it.source to it.text }
+    }
 }

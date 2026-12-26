@@ -82,6 +82,7 @@ fun KakuyomuEpisodeScreen(
     val content = (state as? KakuyomuEpisodeUiState.Success)?.content
     // 标题与整章正文在同一个请求里翻好，顶栏标题也用译文。
     val display = rememberEpisodeDisplay(
+        workId = workId,
         episodeId = episodeId,
         title = content?.title.orEmpty(),
         source = content?.text.orEmpty(),
@@ -91,6 +92,8 @@ fun KakuyomuEpisodeScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     var commentsOpen by remember(episodeId) { mutableStateOf(false) }
     val comments = rememberEpisodeComments(workId = workId, episodeId = episodeId, enabled = commentsOpen)
+    // 评论随整章一起翻好，面板里直接显示译文。
+    val commentTranslations = rememberCommentTranslations(episodeId = episodeId)
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = modifier.fillMaxSize(),
@@ -191,7 +194,11 @@ fun KakuyomuEpisodeScreen(
         onDismissRequest = { commentsOpen = false },
         title = stringResource(R.string.kakuyomu_comments_title),
     ) {
-        CommentsContent(state = comments, onOpenAuthor = onOpenAuthor)
+        CommentsContent(
+            state = comments,
+            translations = commentTranslations,
+            onOpenAuthor = onOpenAuthor,
+        )
     }
     // 当前话翻译有结论后，提前把下一话整章翻好；翻到下一话时它再预翻译它自己的下一话。
     PrefetchNextEpisode(
@@ -205,6 +212,7 @@ fun KakuyomuEpisodeScreen(
 @Composable
 private fun CommentsContent(
     state: KakuyomuCommentsState,
+    translations: Map<String, String>,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
 ) {
     when (state) {
@@ -240,7 +248,12 @@ private fun CommentsContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     state.comments.forEach { comment ->
-                        CommentRow(comment = comment, onOpenAuthor = onOpenAuthor)
+                        CommentRow(
+                            comment = comment,
+                            translatedText = translations[comment.text.trim()],
+                            translatedReply = comment.reply?.text?.trim()?.let { translations[it] },
+                            onOpenAuthor = onOpenAuthor,
+                        )
                     }
                 }
             }
@@ -252,6 +265,8 @@ private fun CommentsContent(
 @Composable
 private fun CommentRow(
     comment: KakuyomuEpisodeComment,
+    translatedText: String?,
+    translatedReply: String?,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -280,7 +295,7 @@ private fun CommentRow(
         if (comment.text.isNotBlank()) {
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = comment.text,
+                text = translatedText ?: comment.text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -313,7 +328,7 @@ private fun CommentRow(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = reply.text,
+                    text = translatedReply ?: reply.text,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

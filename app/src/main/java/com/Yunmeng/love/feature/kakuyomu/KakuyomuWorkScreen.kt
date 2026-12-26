@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
@@ -301,7 +302,13 @@ private fun KakuyomuWorkContent(
                     episode = row.episode,
                     read = row.index in 0 until readUntil,
                     resume = progress != null && row.episode.id == progress.episodeId,
-                    onClick = { onOpenEpisode(detail.id, row.episode.id, row.episode.title) },
+                    onClick = {
+                        onOpenEpisode(
+                            detail.id,
+                            row.episode.id,
+                            AutoTranslate.episodeTitle(row.episode.id, row.episode.title),
+                        )
+                    },
                 )
             }
         }
@@ -406,7 +413,11 @@ private fun WorkHeader(
                     OutlinedButton(
                         onClick = {
                             val first = detail.episodes.first()
-                            onOpenEpisode(detail.id, first.id, first.title)
+                            onOpenEpisode(
+                                detail.id,
+                                first.id,
+                                AutoTranslate.episodeTitle(first.id, first.title),
+                            )
                         },
                     ) {
                         Text(text = stringResource(R.string.kakuyomu_start_from_beginning))
@@ -415,7 +426,11 @@ private fun WorkHeader(
                 Button(
                     onClick = {
                         val target = detail.episodes[resumeIndex]
-                        onOpenEpisode(detail.id, target.id, target.title)
+                        onOpenEpisode(
+                            detail.id,
+                            target.id,
+                            AutoTranslate.episodeTitle(target.id, target.title),
+                        )
                     },
                 ) {
                     Icon(
@@ -595,6 +610,11 @@ private fun EpisodeRow(
     resume: Boolean,
     onClick: () -> Unit,
 ) {
+    // 阅读模式里翻好的标题直接拿到目录用，回到目录不再看到原文。
+    val revision = AutoTranslate.revision.intValue
+    val title = remember(episode.id, episode.title, revision) {
+        AutoTranslate.episodeTitle(episode.id, episode.title)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -613,7 +633,7 @@ private fun EpisodeRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = episode.title,
+                text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (read) {
                     MaterialTheme.colorScheme.onSurfaceVariant
