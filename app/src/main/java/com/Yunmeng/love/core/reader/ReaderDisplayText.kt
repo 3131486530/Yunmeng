@@ -1,7 +1,6 @@
 package com.Yunmeng.love.core.reader
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
@@ -30,7 +29,7 @@ object ReaderDisplayText {
         paragraphGap: TextUnit = TextUnit.Unspecified,
     ): String {
         if (source.isEmpty()) return source
-        val plan = InsertPlan.of(source, indentChars, paragraphGap.isSpecified)
+        val plan = InsertPlan.of(source, indentChars, paragraphGap != TextUnit.Unspecified)
         if (plan.size == 0) return source
         val builder = StringBuilder(plan.displayLength)
         var copied = 0
@@ -59,14 +58,14 @@ object ReaderDisplayText {
         val builder = AnnotatedString.Builder(displayText)
         if (source.isEmpty() || displayText.isEmpty()) return builder.toAnnotatedString()
 
-        val plan = InsertPlan.of(source, indentChars, paragraphGap.isSpecified)
+        val plan = InsertPlan.of(source, indentChars, paragraphGap != TextUnit.Unspecified)
 
         /** 源坐标换算到展示坐标，口径与编辑器 map() 一致：含该位置自身的插入。 */
         fun displayOffset(sourcePosition: Int): Int = sourcePosition.coerceIn(0, source.length) +
             plan.cumulative[plan.upperBound(sourcePosition)]
 
         // 段间空行：给标记行套一整行行高，再压到最小字号，空行高度才由行高说话。
-        if (paragraphGap.isSpecified) {
+        if (paragraphGap != TextUnit.Unspecified) {
             for (position in plan.gapPositions) {
                 // 空行标记插在该位置最前面，取「不含自身」的累计
                 val markerStart = position + plan.cumulative[plan.lowerBound(position)]
@@ -95,7 +94,7 @@ object ReaderDisplayText {
             }
         }
 
-        if (dialogueColor.isSpecified) {
+        if (dialogueColor != Color.Unspecified) {
             val pairs = EditorDisplayTransformation.dialoguePairs(source)
             var applied = 0
             var pairIndex = 0
