@@ -22,3 +22,17 @@ fi
 echo "== 运行 $TASK =="
 gradle "$TASK" --no-daemon --stacktrace \
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,UNLOCKED
+STATUS=$?
+
+if [ "$STATUS" -ne 0 ]; then
+  echo "== 测试结果原文 =="
+  find baselineprofile/build/outputs/androidTest-results -name "*.xml" -print 2>/dev/null || true
+  for f in $(find baselineprofile/build/outputs/androidTest-results -name "*.xml" 2>/dev/null); do
+    echo "--- $f ---"
+    head -c 8000 "$f"
+    echo
+  done
+  find baselineprofile/build/outputs/androidTest-results -name "*.txt" -o -name "logcat*" | head -5 || true
+fi
+
+exit "$STATUS"
