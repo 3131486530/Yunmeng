@@ -80,11 +80,15 @@ internal fun seedLibraryIfNeeded(device: UiDevice, packageName: String) {
     device.typeIntoFirstField(SEED_CHAPTER_TITLE)
     device.clickText(CONFIRM_TEXT)
 
-    // 7. 确认章节卡片出来了
-    device.wait(Until.findObject(By.res(Tags.CHAPTER_CARD)), SEED_WAIT_MS)
-        ?: error("新建章节后作品页仍然没有章节卡片：创建流程可能变了")
+    // 7. 新建章节成功后应用会直接跳进编辑器，因此编辑器正文或章节卡片任一出现即算成功
+    device.wait(Until.findObject(By.res(Tags.EDITOR_BODY)), SEED_WAIT_MS)
+        ?: device.wait(Until.findObject(By.res(Tags.CHAPTER_CARD)), SEED_WAIT_MS)
+        ?: error("新建章节后既没进编辑器也没有章节卡片：创建流程可能变了")
+    device.waitForIdle()
 
     // 8. 退回书架，把界面留在干净状态
+    device.pressBack()
+    device.waitForIdle()
     device.pressBack()
     device.waitForIdle()
     device.pressHome()
