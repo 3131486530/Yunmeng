@@ -142,3 +142,50 @@ object ReaderPaginator {
         return pages
     }
 }
+
+/**
+ * 分页结果缓存：整章排版是阅读页进页的主要成本，同一章在同样式、同尺寸下的
+ * 分页结果可以复用。目录来回跳、从相邻章翻回、屏幕尺寸短暂变化后复原，
+ * 都不必再对整章重新排版一次。
+ *
+ * 键只由内容与几何参数决定（不按 chapterId），正文被改过、样式改了、
+ * 尺寸或排版方向变了都会自然失效，不会读到过期分页。
+ * 容量刻意保持很小：单章分页结果只是若干偏移区间，但长期累积没有意义。
+ */
+object ReaderPageCache {
+    private const val MAX_ENTRIES = 4
+
+    private val entries = object : LinkedHashMap<String, List<ReaderPage>>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<ReaderPage>>,
+        ): Boolean = size > MAX_ENTRIES
+    }
+
+    fun keyOf(
+        contentHash: Int,
+        textLength: Int,
+        style: TextStyle,
+        widthPx: Int,
+        heightPx: Int,
+        layoutDirection: LayoutDirection,
+    ): String = buildString(64) {
+        append(contentHash).append('#')
+        append(textLength).append('#')
+        append(style.hashCode()).append('#')
+        append(widthPx).append('x').append(heightPx).append('#')
+        append(layoutDirection)
+    }
+
+    @Synchronized
+    fun get(key: String): List<ReaderPage>? = entries[key]
+
+    @Synchronized
+    fun put(key: String, pages: List<ReaderPage>) {
+        entries[key] = pages
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+}

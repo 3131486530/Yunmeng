@@ -41,6 +41,7 @@ import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.reader.ReaderDisplayText
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderPageCache
 import com.Yunmeng.love.core.reader.ReaderPaginator
 import com.Yunmeng.love.feature.editor.PagedLineRules
 import com.Yunmeng.love.feature.editor.rememberEditorBodyTextStyle
@@ -193,14 +194,24 @@ fun EditorReaderPagedBody(
             (maxHeight - verticalPadding * 2 - footerHeight - bottomPadding).roundToPx().coerceAtLeast(0)
         }
         val paginated = remember(styledChapter, bodyStyle, textWidthPx, textHeightPx, layoutDirection) {
-            ReaderPaginator.paginate(
+            // 整章排版是进页的主要成本：同样式同尺寸下命中缓存就直接复用偏移区间，
+            // 目录来回跳、从相邻章翻回都不再重新排版整章。
+            val cacheKey = ReaderPageCache.keyOf(
+                contentHash = styledChapter.hashCode(),
+                textLength = styledChapter.length,
+                style = bodyStyle,
+                widthPx = textWidthPx,
+                heightPx = textHeightPx,
+                layoutDirection = layoutDirection,
+            )
+            ReaderPageCache.get(cacheKey) ?: ReaderPaginator.paginate(
                 text = styledChapter,
                 measurer = measurer,
                 style = bodyStyle,
                 widthPx = textWidthPx,
                 heightPx = textHeightPx,
                 layoutDirection = layoutDirection,
-            )
+            ).also { pages -> ReaderPageCache.put(cacheKey, pages) }
         }
         LaunchedEffect(paginated) { onPaginated(paginated) }
 
