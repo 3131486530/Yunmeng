@@ -27,6 +27,14 @@ data class EditorInputSettings(
     val bracketEnterExitEnabled: Boolean = DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
     /** 正文下方是否常驻符号栏。 */
     val symbolBarVisible: Boolean = DEFAULT_SYMBOL_BAR_VISIBLE,
+    /**
+     * 段落开头按退格时并回上一段末尾。
+     *
+     * 自动空一行与段首缩进都是显示层插入的，正文里没有对应字符，
+     * 退格时必须由输入层把上一段末尾的换行（含手打的空行）一并吃掉，
+     * 否则删一下只会掉一行空白、光标仍停在空行上。
+     */
+    val paragraphStartBackspaceEnabled: Boolean = DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED,
 ) {
     /** 当前缩进单位是否为空，为空表示关闭自动首行缩进。 */
     val hasIndentUnit: Boolean get() = indentUnit.isNotEmpty()
@@ -36,6 +44,7 @@ data class EditorInputSettings(
         const val DEFAULT_BRACKET_ENTER_EXIT_ENABLED = true
         const val DEFAULT_DISPLAY_FIRST_LINE_INDENT = false
         const val DEFAULT_SYMBOL_BAR_VISIBLE = true
+        const val DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED = true
 
         /** 中文写作的首行缩进习惯是两个全角空格。 */
         const val DEFAULT_INDENT_UNIT = "\u3000\u3000"

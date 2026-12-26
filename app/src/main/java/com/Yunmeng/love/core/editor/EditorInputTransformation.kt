@@ -43,10 +43,36 @@ class EditorInputTransformation(
         }
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
         if (settings.bracketEnterExitEnabled && retryBracketExit()) return
-        // 这里刻意不做「段首退格自动并段」：InputTransformation 在点击正文移动光标时
-        // 同样会被调用一次，且这次调用里正文没有改动，与真正的退格完全同形，
-        // 一旦据此外并段，点一下下一段缩进区就会把上一段末尾的换行删掉、光标跳到上一段。
-        // 段首退格仍交给框架按字符删除处理，删除只发生在真正有字符被删掉的时候。
+        // 段首退格：把这一段并回上一段末尾，顺便把挡在中间的换行一起吃掉。
+        // 只认「这次编辑真的删掉了一个换行」这一种形态：点击正文移动光标时正文长度不变，
+        // 与退格不同形，所以点缩进区不会再误删上一段。
+        if (delta != null && mergeIntoPreviousParagraph(delta)) return
+    }
+
+    /**
+     * 段落开头按退格：删掉光标左侧那个换行后，若上一段与这里之间还隔着空行，
+     * 一并吃掉，光标直接落到上一段正文末尾，不要停在空行上。
+     *
+     * 判定依赖真实的编辑结果（长度正好少一、少掉的是换行、光标停在删除点），
+     * 因此点击正文移动光标（正文没变）不会被误判成退格。
+     */
+    private fun TextFieldBuffer.mergeIntoPreviousParagraph(delta: EditorInputDelta): Boolean {
+        if (!settings.paragraphStartBackspaceEnabled) return false
+        if (delta.removedLength != 1 || delta.inserted.isNotEmpty()) return false
+        if (delta.start <= 0 || delta.start >= originalText.length) return false
+        // 被删掉的就是编辑起点那个字符，它必须是换行，否则只是段中的普通退格
+        if (originalText[delta.start] != NEWLINE_CHAR) return false
+        if (!selection.collapsed || selection.start != delta.start) return false
+        val current = asCharSequence()
+        // 删掉的那个换行就是光标左侧的换行，说明这次退格发生在段落开头。
+        // 上一段末尾若是手打的空行，剩下的换行继续删，直到贴着上一段正文。
+        var caret = delta.start
+        while (caret > 0 && caret <= current.length && current[caret - 1] == NEWLINE_CHAR) {
+            replace(caret - 1, caret, "")
+            caret--
+        }
+        selection = TextRange(caret)
+        return true
     }
 
     /** 本次编辑末尾若是新插入的换行，返回该换行的下标。 */

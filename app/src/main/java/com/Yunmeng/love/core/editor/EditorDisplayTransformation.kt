@@ -405,8 +405,11 @@ class EditorDisplayTransformation(
             val n = source.length
             // 这一行本身就是空行（整行没有正文，换行紧跟在前一个换行之后）：它已经是空行，
             // 再补一个就把用户手打的空行撑成两行，所以跳过。
+            if (position > n) return false
             if (position < n && source[position] == '\n') return false
-            if (position >= n || source[position - 1] != '\n') return false
+            // 段落起点前面必须是上一段末尾那个换行。正文末尾那个「等待输入的段落」同理：
+            // 回车一落地就要看到空行，不能等打了第一个字才补出来。
+            if (source[position - 1] != '\n') return false
             // 上一段末尾之后已经有手打空行（连续换行），不再叠加显示层空行。
             var cursor = position - 2
             if (cursor >= 0 && source[cursor] == '\r') cursor--

@@ -1230,13 +1230,6 @@ private fun ColumnScope.EditorBodyArea(
     val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
-    // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
-    var bodyFocused by remember { mutableStateOf(false) }
-    // 自绘光标高度：按字号略放宽一点，贴住文字而不是撑满整行
-    val caretHeight = with(LocalDensity.current) {
-        (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
-    }
-
     // 进页落位：整章一次性装载，装完把页面直接摆到上次退出的滚动位置。
     // 不遮罩、不预览、不等待、不试探，进页即正文。
     LaunchedEffect(bodyLoaded, savedScroll) {
@@ -1245,14 +1238,6 @@ private fun ColumnScope.EditorBodyArea(
     }
 
     Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
-        val bodyTextPadding = Modifier
-            .fillMaxSize()
-            .padding(
-                start = bodyHorizontalPadding,
-                end = bodyHorizontalPadding,
-                top = 4.dp,
-                bottom = 16.dp + bodyBottomPadding,
-            )
         BasicTextField(
             state = viewModel.textState,
             modifier = Modifier
@@ -1264,11 +1249,11 @@ private fun ColumnScope.EditorBodyArea(
                     end = bodyHorizontalPadding,
                     top = 4.dp,
                     bottom = 16.dp + bodyBottomPadding,
-                )
-                .onFocusChanged { focus -> bodyFocused = focus.isFocused },
+                ),
             textStyle = bodyStyle,
-            // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
-            cursorBrush = SolidColor(Color.Transparent),
+            // 用原生光标：显示层插入的缩进与空行由框架自己换算，光标与系统选择手柄位置始终一致，
+            // 不再自绘一根会和手柄错位的方条。
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             lineLimits = TextFieldLineLimits.MultiLine(),
             outputTransformation = transformation,
             inputTransformation = inputTransformation,
@@ -1279,24 +1264,6 @@ private fun ColumnScope.EditorBodyArea(
             },
             scrollState = scrollState,
         )
-        if (bodyFocused) {
-            EditorCaret(
-                layoutState = lineLayoutState,
-                // 光标位置与正文改成 lambda，在光标层内部才真正读取：
-                // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己。
-                caretOffset = { viewModel.textState.selection.end },
-                sourceText = { viewModel.textState.text.toString() },
-                indentChars = effectiveIndentChars,
-                autoBlankLine = editorStyle.autoBlankLineEnabled,
-                scrollState = scrollState,
-                color = MaterialTheme.colorScheme.primary,
-                caretHeight = caretHeight,
-                visible = true,
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .then(bodyTextPadding),
-            )
-        }
         // 行间线条跟着正文排版走
         if (editorStyle.lineRuleEnabled) {
             EditorLineRules(

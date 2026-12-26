@@ -1,11 +1,5 @@
 package com.Yunmeng.love.feature.editor
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -51,9 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -1061,77 +1053,6 @@ internal fun EditorQuickActionsSheet(
             text = stringResource(R.string.editor_quick_configure_footer),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** 自绘光标的宽度，两像素宽与系统光标观感一致。 */
-private val CARET_BAR_WIDTH = 2.dp
-
-/**
- * 自绘录入光标。
- *
- * BasicTextField 自带光标的高度直接取行高，行高倍数一调大，光标就比字高出一大截，
- * 只改 TextStyle 的 includeFontPadding 与 LineHeightStyle 完全管不到它。
- * 这里把原生光标设成透明，按文字布局自己画一根高度贴合字号的光标：
- * 垂直方向在当前行居中，水平取文字布局给出的插入点；段间空行属于显示层插入，
- * 位置统一走 [EditorDisplayTransformation.displayOffset] 换算，避免上下错行。
- */
-@Composable
-internal fun EditorCaret(
-    layoutState: State<TextLayoutResult?>,
-    caretOffset: () -> Int,
-    sourceText: () -> String,
-    indentChars: Int = 0,
-    autoBlankLine: Boolean = false,
-    scrollState: ScrollState,
-    color: Color,
-    caretHeight: Dp,
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    if (!visible) return
-    val transition = rememberInfiniteTransition(label = "caret")
-    val blinkAlpha by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 560, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "caretAlpha",
-    )
-    // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
-    // 光标闪烁动画每帧都会触发重绘，等于每秒六十次整篇扫描，长章节里光标输入会明显发涩。
-    // 这里把它提到绘制块外，只在正文或光标位置变化时重算，闪烁只改透明度。
-    //
-    // 正文与光标改为在光标图层内部读取：原来由编辑器整屏把 textState.text 与 selection.end
-    // 当作参数算好再传进来，等于每敲一个字都让整屏订阅正文变化、连带顶栏底栏一起重组；
-    // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
-    val caretPosition = caretOffset()
-    val source = sourceText()
-    val displayOffset = remember(source, caretPosition, indentChars, autoBlankLine) {
-        EditorDisplayTransformation.displayOffset(
-            source = source,
-            position = caretPosition,
-            indentChars = indentChars,
-            autoBlankLine = autoBlankLine,
-        )
-    }
-    Canvas(modifier.clipToBounds()) {
-        val layout = layoutState.value ?: return@Canvas
-        val maxOffset = layout.layoutInput.text.length
-        val caretRect = layout.getCursorRect(displayOffset.coerceIn(0, maxOffset))
-        val barHeight = caretHeight.toPx()
-        val centerY = caretRect.center.y - scrollState.value
-        val top = centerY - barHeight / 2f
-        if (top + barHeight < 0f || top > size.height) return@Canvas
-        val barWidth = CARET_BAR_WIDTH.toPx()
-        drawRoundRect(
-            color = color.copy(alpha = color.alpha * blinkAlpha),
-            topLeft = Offset(caretRect.left, top),
-            size = Size(barWidth, barHeight),
-            cornerRadius = CornerRadius(barWidth / 2f),
         )
     }
 }
