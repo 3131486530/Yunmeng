@@ -316,6 +316,14 @@ class EditorDisplayTransformation(
          */
         fun paragraphIndents(source: CharSequence): IntArray = indentPositions(source)
 
+        /**
+         * 段间空行位置：单换行分段且下一行非空的位置，编辑器显示层会在这里补一个空行。
+         *
+         * 阅读页是只读文本，没有输入缓冲区可做显示变换，靠这里拿到同一份位置表，
+         * 保证两边的段间空行落在同一处。
+         */
+        fun paragraphGapPositions(source: CharSequence): IntArray = paragraphGaps(source)
+
         private fun indentPositions(source: CharSequence): IntArray {
             val result = IntList(16)
             val n = source.length

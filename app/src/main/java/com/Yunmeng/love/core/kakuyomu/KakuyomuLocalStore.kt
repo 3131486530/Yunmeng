@@ -39,7 +39,14 @@ private const val SORT_KEY = "favorites.sort"
 private const val SEARCH_KEY = "search"
 private const val PUBLICATION_KEY = "publication"
 private const val PROGRESS_PREFIX = "progress."
+private const val EPISODE_PAGE_PREFIX = "episodePage."
 private const val SEPARATOR = "|"
+
+/** 每话页码表里条目之间的分隔符，条目内部仍是「话ID|页码」。 */
+private const val ENTRY_SEPARATOR = ";"
+
+/** 每话页码最多记住的话数：新的在前，超出丢弃最旧的，避免长期积累。 */
+private const val EPISODE_PAGE_KEEP = 60
 
 /**
  * 首页的搜索与筛选条件：关掉页面再回来还是上次那一批。
@@ -66,6 +73,9 @@ data class KakuyomuSearchPrefs(
 class KakuyomuLocalStore(context: Context) {
 
     private val data = context.applicationContext.kakuyomuDataStore
+
+    /** 从后一话往回翻的目标话：作品 ID 到话 ID，内存态，翻过去读完就清掉。 */
+    private val entryFromNext = mutableMapOf<String, String>()
 
     suspend fun readProgress(workId: String): KakuyomuProgress? {
         if (workId.isEmpty()) return null
@@ -101,6 +111,62 @@ class KakuyomuLocalStore(context: Context) {
         if (workId.isEmpty()) return
         val key = progressKey(workId)
         data.edit { prefs -> prefs.remove(key) }
+    }
+
+    /**
+     * 某一话上次读到的页码。
+     *
+     * 原来的进度每条作品只存「当前这一话 + 页码」，翻到别的话就把上一话的页码覆盖掉了，
+     * 从下一话往回翻时读不到上一话的页码，只能退回第一页。这里按话各记一条，翻回来还是原来那页。
+     */
+    suspend fun readEpisodePage(workId: String, episodeId: String): Int? {
+        if (workId.isEmpty() || episodeId.isEmpty()) return null
+        val raw = data.data.first()[episodePageKey(workId)]
+        if (raw.isNullOrEmpty()) return null
+        for (entry in raw.split(ENTRY_SEPARATOR)) {
+            val cut = entry.lastIndexOf(SEPARATOR)
+            if (cut <= 0) continue
+            if (entry.substring(0, cut) != episodeId) continue
+            return entry.substring(cut + 1).toIntOrNull()?.coerceAtLeast(0)
+        }
+        return null
+    }
+
+    /** 记录某一话读到第几页，只保留最近 [EPISODE_PAGE_KEEP] 话。 */
+    suspend fun saveEpisodePage(workId: String, episodeId: String, page: Int) {
+        if (workId.isEmpty() || episodeId.isEmpty()) return
+        val key = episodePageKey(workId)
+        val safe = page.coerceAtLeast(0)
+        val entry = episodeId + SEPARATOR + safe
+        data.edit { prefs ->
+            val kept = prefs[key].orEmpty()
+                .split(ENTRY_SEPARATOR)
+                .filter { it.isNotEmpty() }
+                .filterNot { it.substringBeforeLast(SEPARATOR) == episodeId }
+                .toMutableList()
+            kept.add(0, entry)
+            while (kept.size > EPISODE_PAGE_KEEP) kept.removeAt(kept.lastIndex)
+            prefs[key] = kept.joinToString(ENTRY_SEPARATOR)
+        }
+    }
+
+    /**
+     * 标记「接下来这一话是从后一话往回翻进来的」。
+     *
+     * 只放在内存里：翻页是同步动作，紧接着就要读页码，走盘会让导航与读取抢先后。
+     * 进程重启后重新从目录进也仍然按记住的页码打开，不会因为丢了标记退回首读的第一页。
+     */
+    fun markEntryFromNextEpisode(workId: String, episodeId: String) {
+        if (workId.isEmpty() || episodeId.isEmpty()) return
+        entryFromNext[workId] = episodeId
+    }
+
+    /** 取出并清除 [markEntryFromNextEpisode] 的标记，返回本次是否从后一话翻进来。 */
+    fun consumeEntryFromNextEpisode(workId: String, episodeId: String): Boolean {
+        if (workId.isEmpty() || episodeId.isEmpty()) return false
+        if (entryFromNext[workId] != episodeId) return false
+        entryFromNext.remove(workId)
+        return true
     }
 
     suspend fun favorites(): List<KakuyomuFavorite> = readFavorites()
@@ -217,6 +283,8 @@ class KakuyomuLocalStore(context: Context) {
     }
 
     private fun progressKey(workId: String) = stringPreferencesKey(PROGRESS_PREFIX + workId)
+
+    private fun episodePageKey(workId: String) = stringPreferencesKey(EPISODE_PAGE_PREFIX + workId)
 
     /** 收藏列表的实时流：收藏页与入口卡片都靠它刷新，增删一次只读一遍盘。 */
     fun favoritesFlow(): Flow<List<KakuyomuFavorite>> =

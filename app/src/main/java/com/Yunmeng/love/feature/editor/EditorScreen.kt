@@ -1213,8 +1213,10 @@ private fun ColumnScope.EditorBodyArea(
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = effectiveIndentChars,
-            paragraphGapEnabled = false,
-            paragraphGap = TextUnit.Unspecified,
+            // 段间空行和段首缩进一样由显示层插入：正文里不写空行，也就删不掉。
+            paragraphGapEnabled = true,
+            // 空行高度取一整行，段间空行高度没单独设过（默认 0）时也看得见。
+            paragraphGap = maxOf(editorStyle.paragraphGapLineHeight, editorStyle.fontSizeSp.toFloat()).sp,
             matches = findMatches.matches,
             activeMatch = activeMatch,
             matchColor = matchColor,
@@ -1286,7 +1288,7 @@ private fun ColumnScope.EditorBodyArea(
                 // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己。
                 caretOffset = { viewModel.textState.selection.end },
                 sourceText = { viewModel.textState.text.toString() },
-                paragraphGapEnabled = false,
+                paragraphGapEnabled = true,
                 indentChars = effectiveIndentChars,
                 scrollState = scrollState,
                 color = MaterialTheme.colorScheme.primary,

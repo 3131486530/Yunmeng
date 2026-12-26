@@ -624,12 +624,7 @@ fun EditorStyleSheet(
             }
 
             PanelSectionTitle(stringResource(R.string.editor_style_sec_paragraph))
-            // 段首缩进已由显示层固定渲染且删不掉，这里不再提供自动缩进开关。
-            StyleSwitchRow(
-                label = stringResource(R.string.editor_style_row_auto_blank_line),
-                checked = paragraphSettings.blankLine,
-                onCheckedChange = { scope.launch { paragraphPreferences.setBlankLine(it) } },
-            )
+            // 段首缩进与段间空行都由显示层固定渲染、删不掉，这里不再提供自动空行开关。
             Text(
                 text = stringResource(R.string.editor_style_row_break_marks),
                 style = MaterialTheme.typography.bodyMedium,

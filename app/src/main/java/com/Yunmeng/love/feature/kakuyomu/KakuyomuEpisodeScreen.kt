@@ -11,16 +11,20 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -45,9 +49,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorStyle
+import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
+import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeContent
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.translate.AutoTranslate
+import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.feature.reader.EditorReaderPagedBody
 import com.Yunmeng.love.feature.reader.rememberEditorReaderTextStyles
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -91,6 +99,8 @@ fun KakuyomuEpisodeScreen(
     // 与章节编辑器的阅读模式一致：进入默认显示顶栏，点正文中部切换。
     var chromeVisible by remember { mutableStateOf(true) }
     var commentsOpen by remember(episodeId) { mutableStateOf(false) }
+    var catalogOpen by remember(episodeId) { mutableStateOf(false) }
+    val catalogEpisodes = rememberEpisodeCatalog(workId = workId, enabled = catalogOpen)
     val comments = rememberEpisodeComments(workId = workId, episodeId = episodeId, enabled = commentsOpen)
     // 评论随整章一起翻好，面板里直接显示译文。
     val commentTranslations = rememberCommentTranslations(episodeId = episodeId)
@@ -158,6 +168,7 @@ fun KakuyomuEpisodeScreen(
                                 initialPage = initialPage,
                                 onPageChanged = viewModel::savePage,
                                 onOpenEpisode = onOpenEpisode,
+                                onMarkEntryFromNext = viewModel::markEntryFromNextEpisode,
                                 onTapBody = { chromeVisible = !chromeVisible },
                             )
                         }
@@ -172,21 +183,39 @@ fun KakuyomuEpisodeScreen(
                             .pointerInput(Unit) { detectTapGestures { } },
                         onBack = onBack,
                         actions = {
-                            IconButton(
+                            // 图标按钮统一走 EditorIconButton：短按执行，长按显示图标名。
+                            EditorIconButton(
+                                icon = Icons.Outlined.ChatBubbleOutline,
+                                label = stringResource(R.string.kakuyomu_comments_open),
                                 onClick = { commentsOpen = true },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = stringResource(R.string.kakuyomu_comments_open),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                                buttonSize = 34.dp,
+                            )
+                            EditorIconButton(
+                                icon = Icons.Outlined.FormatListBulleted,
+                                label = stringResource(R.string.kakuyomu_catalog),
+                                onClick = { catalogOpen = true },
+                                buttonSize = 34.dp,
+                            )
                         },
                     )
                 }
             }
         }
+    }
+    // 阅读页目录：底部面板，点一行跳到那一话，当前话高亮并自动滚到眼前。
+    ExpressiveMenuSheet(
+        expanded = catalogOpen,
+        onDismissRequest = { catalogOpen = false },
+        title = stringResource(R.string.kakuyomu_catalog),
+    ) {
+        CatalogContent(
+            episodes = catalogEpisodes,
+            currentId = episodeId,
+            onOpen = { episode ->
+                catalogOpen = false
+                onOpenEpisode(workId, episode.id, AutoTranslate.episodeTitle(episode.id, episode.title))
+            },
+        )
     }
     // 本话读者评论：底部面板，读者名字点一下进作者主页。
     ExpressiveMenuSheet(
@@ -206,6 +235,72 @@ fun KakuyomuEpisodeScreen(
         next = content?.next,
         enabled = display.settled,
     )
+}
+
+/** 整部作品的目录：面板第一次打开时拉一次，拉不到就给空列表。 */
+@Composable
+private fun rememberEpisodeCatalog(workId: String, enabled: Boolean): List<KakuyomuEpisode> {
+    var episodes by remember(workId) { mutableStateOf<List<KakuyomuEpisode>>(emptyList()) }
+    LaunchedEffect(workId, enabled) {
+        if (!enabled || episodes.isNotEmpty()) return@LaunchedEffect
+        val loaded = runCatching { KakuyomuClient.fetchAllEpisodes(workId) }.getOrDefault(emptyList())
+        if (loaded.isNotEmpty()) episodes = loaded
+    }
+    return episodes
+}
+
+/** 目录面板内容：当前话高亮，打开时把当前话滚到眼前。 */
+@Composable
+private fun CatalogContent(
+    episodes: List<KakuyomuEpisode>,
+    currentId: String,
+    onOpen: (KakuyomuEpisode) -> Unit,
+) {
+    // 译文落缓存后重新取标题，读一次版本号即可在重组时拿到最新译名。
+    val titleRevision = AutoTranslate.revision.intValue
+    val listState = rememberLazyListState()
+    val currentIndex = episodes.indexOfFirst { it.id == currentId }
+    LaunchedEffect(episodes, currentIndex) {
+        if (currentIndex > 2) listState.scrollToItem(currentIndex - 2)
+    }
+    if (episodes.isEmpty()) {
+        Text(
+            text = stringResource(R.string.kakuyomu_episode_loading),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        )
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+            state = listState,
+        ) {
+            items(episodes, key = { "${it.id}#$titleRevision" }) { episode ->
+                val selected = episode.id == currentId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(episode) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = AutoTranslate.episodeTitle(episode.id, episode.title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 评论区内容：加载中、失败、空评论与评论列表四种状态。 */
@@ -349,6 +444,7 @@ private fun EpisodeReaderBody(
     initialPage: Int,
     onPageChanged: (Int) -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
+    onMarkEntryFromNext: (episodeId: String) -> Unit,
     onTapBody: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -364,7 +460,12 @@ private fun EpisodeReaderBody(
         if (pages.isEmpty()) return@LaunchedEffect
         val safe = pageIndex.coerceIn(0, pages.lastIndex)
         if (!restored) {
-            pageIndex = initialPage.coerceIn(0, pages.lastIndex)
+            // 从下一话往回翻时停在上一话最后一页；LAST_PAGE 只是占位，真实页数要等分页完才知道。
+            pageIndex = if (initialPage == KakuyomuEpisodeViewModel.LAST_PAGE) {
+                pages.lastIndex
+            } else {
+                initialPage.coerceIn(0, pages.lastIndex)
+            }
             restored = true
         } else if (safe != pageIndex) {
             pageIndex = safe
@@ -388,7 +489,11 @@ private fun EpisodeReaderBody(
             when {
                 target in pages.indices -> pageIndex = target
                 delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
-                delta < 0 && previous != null -> onOpenEpisode(workId, previous.id, previous.title)
+                delta < 0 && previous != null -> {
+                    // 从下一话往回翻：上一话要停在它最后一页，不是它自己上次读到的第一页。
+                    onMarkEntryFromNext(previous.id)
+                    onOpenEpisode(workId, previous.id, previous.title)
+                }
             }
         },
         onTapBody = onTapBody,

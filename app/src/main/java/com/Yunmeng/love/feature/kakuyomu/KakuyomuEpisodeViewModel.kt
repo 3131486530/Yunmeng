@@ -46,7 +46,15 @@ class KakuyomuEpisodeViewModel(
         viewModelScope.launch {
             _state.value = KakuyomuEpisodeUiState.Loading
             val saved = runCatching { store.readProgress(workId) }.getOrNull()
-            val page = saved?.takeIf { it.episodeId == episodeId }?.page ?: 0
+            // 从后一话往回翻进来时停在上一话的最后一页：页数要等分页完才知道，先用标记值占位。
+            val fromNext = store.consumeEntryFromNextEpisode(workId, episodeId)
+            val episodePage = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull()
+            val page = when {
+                fromNext -> LAST_PAGE
+                episodePage != null -> episodePage
+                saved?.episodeId == episodeId -> saved.page
+                else -> 0
+            }
             _initialPage.value = page
             savedPage = page
             val result = runCatching {
@@ -66,9 +74,12 @@ class KakuyomuEpisodeViewModel(
                         episodeId = episodeId,
                         index = content.index,
                         readAt = System.currentTimeMillis(),
-                        page = page,
+                        // 占位值不落盘：进度里的页码只记真实页，落到末页后由 savePage 覆盖。
+                        page = if (page == LAST_PAGE) 0 else page,
                     ),
                 )
+                // 只知道「末页」这种占位页码时先不记，等真正落到某一页再写，免得写下 Int.MAX_VALUE。
+                if (page != LAST_PAGE) store.saveEpisodePage(workId, episodeId, page)
             }
         }
     }
@@ -89,7 +100,19 @@ class KakuyomuEpisodeViewModel(
                     page = safe,
                 ),
             )
+            // 按话各记一条页码，从下一话翻回来才能回到这一页而不是第一页。
+            store.saveEpisodePage(workId, episodeId, safe)
         }
+    }
+
+    /** 从后一话往回翻进入 [previousEpisodeId] 之前调用，标记这一话要停在最后一页。 */
+    fun markEntryFromNextEpisode(previousEpisodeId: String) {
+        store.markEntryFromNextEpisode(workId, previousEpisodeId)
+    }
+
+    companion object {
+        /** [initialPage] 取这个值表示「打开时停在最后一页」，页数要等分页完才知道。 */
+        const val LAST_PAGE = Int.MAX_VALUE
     }
 }
 

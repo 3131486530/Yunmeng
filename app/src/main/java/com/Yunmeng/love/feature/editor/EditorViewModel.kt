@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.editor
 
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
@@ -22,6 +23,7 @@ import com.Yunmeng.love.core.editor.ParagraphFormatter
 import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.core.text.ChapterTitleRule
 import com.Yunmeng.love.core.text.TextMetrics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 enum class SaveState {
     Idle,
@@ -65,6 +68,9 @@ class EditorViewModel(
 
     /** 正文编辑状态，界面直接把它交给 BasicTextField。 */
     val textState: TextFieldState = TextFieldState()
+
+    /** 是否正处在一次正文编辑块里，用来挡住嵌套编辑。 */
+    private var editing = false
 
     /**
      * 章节标题状态，独立于正文持有。
@@ -143,7 +149,7 @@ class EditorViewModel(
      * 不分批、不延时、不让帧：进页面即全文，整篇排版只走一次。
      */
     private fun loadChapterContent(content: String) {
-        textState.edit {
+        editText {
             replace(0, length, content)
             selection = TextRange(0)
         }
@@ -191,6 +197,28 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * 正文文本编辑的唯一入口。
+     *
+     * [TextFieldState] 不允许并发或嵌套编辑：显示变换、快照通知、输入法提交都可能在
+     * 一次编辑块还没关闭时回调进来再改文本，抛出
+     * "TextFieldState does not support concurrent or nested editing"。
+     * 这里用 [editing] 标记挡住重入，命中时改投到主线程队列（Dispatchers.Main 会重新派发，
+     * 不会像 Main.immediate 那样在当前编辑块里直接执行），等编辑块结束后再改。
+     */
+    private fun editText(block: TextFieldBuffer.() -> Unit) {
+        if (editing) {
+            viewModelScope.launch(Dispatchers.Main) { editText(block) }
+            return
+        }
+        editing = true
+        try {
+            textState.edit(block)
+        } finally {
+            editing = false
+        }
+    }
+
     private fun observeTextChanges() {
         viewModelScope.launch {
             // 只盯正文文本本身。原来把光标位置一起包进 Pair，点击定位、方向键移动光标都会
@@ -199,22 +227,28 @@ class EditorViewModel(
             snapshotFlow { textState.text.toString() }
                 .drop(1)
                 .collect { text ->
-                    if (!loaded) return@collect
-                    // 内容与上一轮相同说明只是光标或选区变了，不必重跑下游逻辑
-                    if (text == lastObservedText) return@collect
-                    val caret = textState.selection.end
-                    val previous = lastObservedText
-                    lastObservedText = text
-                    // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
-                    // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
-                    if (repairBracketExit(previous, text, caret)) return@collect
-                    scheduleAutoSave(text)
-                    scheduleWordCount(text)
-                    // 查找面板没展开时正文变化不需要任何全文检索；
-                    // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
-                    if (findPanelVisible) scheduleMatchRefresh()
+                    // 快照通知可能在某次编辑块还没关的时候就送到，这时再去改文本就是嵌套编辑。
+                    // Dispatchers.Main（非 immediate）会重新派发一次，把处理挪到当前编辑块之后。
+                    withContext(Dispatchers.Main) { handleTextChanged(text) }
                 }
         }
+    }
+
+    private fun handleTextChanged(text: String) {
+        if (!loaded) return
+        // 内容与上一轮相同说明只是光标或选区变了，不必重跑下游逻辑
+        if (text == lastObservedText) return
+        val caret = textState.selection.end
+        val previous = lastObservedText
+        lastObservedText = text
+        // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
+        // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
+        if (repairBracketExit(previous, text, caret)) return
+        scheduleAutoSave(text)
+        scheduleWordCount(text)
+        // 查找面板没展开时正文变化不需要任何全文检索；
+        // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
+        if (findPanelVisible) scheduleMatchRefresh()
     }
 
     /**
@@ -232,7 +266,7 @@ class EditorViewModel(
         if (previous != null && newlineIndex < previous.length && previous[newlineIndex] == '\n') return false
         val closeIndex = EditorBracketRule.exitCloseIndex(text, newlineIndex)
         if (closeIndex < caret) return false
-        textState.edit {
+        editText {
             replace(newlineIndex, caret, "")
             selection = TextRange(closeIndex.coerceIn(0, length))
         }
@@ -358,7 +392,7 @@ class EditorViewModel(
             selectionStart = start,
             selectionEnd = end,
         )
-        textState.edit {
+        editText {
             replace(start, end, insertion.text)
             selection = TextRange(
                 insertion.selectionStart.coerceIn(0, length),
@@ -386,10 +420,11 @@ class EditorViewModel(
             caret = caret,
             breakMarks = settings.breakMarks,
             indent = settings.indent,
-            blankLine = settings.blankLine,
+            // 段间空行由显示层插入（跟段首缩进一样删不掉），正文里不再物理写空行。
+            blankLine = false,
         )
         if (output.text == current) return ParagraphFormatOutcome.Unchanged
-        textState.edit {
+        editText {
             replace(0, length, output.text)
             val target = output.cursor.coerceIn(0, length)
             selection = TextRange(target)
@@ -482,7 +517,7 @@ class EditorViewModel(
         val list = _matches.value.matches
         if (index !in list.indices) return null
         val match = list[index]
-        textState.edit { selection = TextRange(match.start, match.end) }
+        editText { selection = TextRange(match.start, match.end) }
         _activeMatchIndex.value = index
         return match
     }
@@ -492,7 +527,7 @@ class EditorViewModel(
         val match = activeMatch() ?: return false
         val current = textState.text.toString()
         val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
-        textState.edit {
+        editText {
             replace(0, length, newText)
             selection = TextRange(caret.coerceIn(0, length))
         }
@@ -515,7 +550,7 @@ class EditorViewModel(
             caseSensitive = _caseSensitive.value,
             matches = found,
         ) ?: return 0
-        textState.edit {
+        editText {
             replace(0, length, replaced)
             selection = TextRange(0)
         }
@@ -530,7 +565,7 @@ class EditorViewModel(
     fun selectCurrentLine(): Boolean {
         val current = textState.text.toString()
         val range = LineEditingEngine.currentLineSelection(current, textState.selection.end) ?: return false
-        textState.edit { selection = TextRange(range.first, range.last + 1) }
+        editText { selection = TextRange(range.first, range.last + 1) }
         return true
     }
 
@@ -538,7 +573,7 @@ class EditorViewModel(
     fun deleteCurrentLine(): Boolean {
         val current = textState.text.toString()
         val result = LineEditingEngine.deleteLine(current, textState.selection.end) ?: return false
-        textState.edit {
+        editText {
             replace(0, length, result.text)
             selection = TextRange(result.cursor.coerceIn(0, length))
         }
@@ -550,7 +585,7 @@ class EditorViewModel(
     fun moveCurrentLine(up: Boolean): Boolean {
         val current = textState.text.toString()
         val result = LineEditingEngine.moveLine(current, textState.selection.end, up) ?: return false
-        textState.edit {
+        editText {
             replace(0, length, result.text)
             selection = TextRange(result.cursor.coerceIn(0, length))
         }
@@ -561,7 +596,7 @@ class EditorViewModel(
     /** 恢复上次退出时的光标位置。 */
     fun restoreCursor(cursor: Int) {
         val max = textState.text.length
-        textState.edit { selection = TextRange(cursor.coerceIn(0, max)) }
+        editText { selection = TextRange(cursor.coerceIn(0, max)) }
     }
 
     private suspend fun persist(text: String) {

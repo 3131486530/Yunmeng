@@ -1,6 +1,5 @@
 package com.Yunmeng.love.feature.reader
 
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -126,8 +125,12 @@ fun rememberEditorReaderTextStyles(
         )
     }
     val indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
-    val displayText = remember(chapterText, indentChars) {
-        ReaderDisplayText.displayTextOf(chapterText, indentChars)
+    // 段间空行与编辑器同一份规则：空行由显示层插入，正文里不写空行。
+    val paragraphGap = remember(style.paragraphGapLineHeight, style.fontSizeSp) {
+        maxOf(style.paragraphGapLineHeight, style.fontSizeSp.toFloat()).sp
+    }
+    val displayText = remember(chapterText, indentChars, paragraphGap) {
+        ReaderDisplayText.displayTextOf(chapterText, indentChars, paragraphGap)
     }
     // 整章只构建一次带样式的文本：句首放大改变字宽，分页必须按带样式的文本排版。
     val styledChapter = remember(
@@ -137,6 +140,7 @@ fun rememberEditorReaderTextStyles(
         sentenceLeadStyle,
         style.dialogueHighlightEnabled,
         dialogueColor,
+        paragraphGap,
     ) {
         ReaderDisplayText.styleOf(
             source = chapterText,
@@ -144,6 +148,7 @@ fun rememberEditorReaderTextStyles(
             indentChars = indentChars,
             sentenceLeadStyle = sentenceLeadStyle,
             dialogueColor = if (style.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
+            paragraphGap = paragraphGap,
         )
     }
     // 段落起点按展示文本计算：缩进不增删换行符，段落索引与原始正文一致。
@@ -160,8 +165,9 @@ fun rememberEditorReaderTextStyles(
 
 /**
  * 阅读模式正文：按可用尺寸把整章带样式文本分页，点击左/右三分之一翻页、点击中间回调
- * [onTapBody]、横向滑动翻页，并绘制与编辑器同源的行间线条。
+ * [onTapBody]，并绘制与编辑器同源的行间线条。
  *
+ * 只保留点击翻页：横向滑动会和系统返回手势抢事件，翻页不再用手势。
  * 页码、进度、跨章与朗读高亮都由调用方持有，本组件只负责测量、渲染与手势。
  */
 @Composable
@@ -241,20 +247,6 @@ fun EditorReaderPagedBody(
                             }
                         }
                     }
-                    .pointerInput(paginated.size, pageIndex) {
-                        val threshold = READER_SWIPE_THRESHOLD_DP.dp.toPx()
-                        var accumulated = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { accumulated = 0f },
-                            onDragEnd = {
-                                when {
-                                    accumulated <= -threshold -> onRequestPage(1)
-                                    accumulated >= threshold -> onRequestPage(-1)
-                                }
-                                accumulated = 0f
-                            },
-                        ) { _, dragAmount -> accumulated += dragAmount }
-                    },
             ) {
                 if (paginated.isEmpty()) {
                     Text(
@@ -290,6 +282,3 @@ fun EditorReaderPagedBody(
         overlay?.invoke(this)
     }
 }
-
-/** 横向滑动翻页的触发阈值，与阅读页保持同一个手感。 */
-private const val READER_SWIPE_THRESHOLD_DP = 48
