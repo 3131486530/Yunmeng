@@ -109,6 +109,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1270,6 +1272,17 @@ private fun ColumnScope.EditorBodyArea(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
+                    // 段首退格与点击句首对正文的改动完全一样，只能靠「手指碰没碰过正文」区分。
+                    // 这里只在 Initial 阶段旁观指针事件、一律不消费，输入变换据此跳过点击带来的
+                    // 零变化编辑；键盘退格与输入法自身同步选区都不会留下触摸信号。
+                    .pointerInput(inputTransformation) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                inputTransformation.touchSignal.onTouch()
+                            }
+                        }
+                    }
                     // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
                     .padding(
                         start = bodyHorizontalPadding,
