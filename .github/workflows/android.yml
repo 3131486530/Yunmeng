@@ -72,9 +72,10 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          # 编译任务如果从 build cache 恢复，报告目录不会产出文件，所以这里强制重跑一次编译。
+          gradle :app:compileDebugKotlin --no-daemon --no-build-cache --rerun-tasks --stacktrace || true
           echo "== compose 报告落点 =="
-          find app/build -maxdepth 4 -type d -name "compose_compiler" -print 2>/dev/null || true
-          find app/build -maxdepth 6 -type f \( -name "*-module.json" -o -name "*-composables.txt" \) -print 2>/dev/null | head -20 || true
+          find app/build -maxdepth 6 -type f \( -name "*-module.json" -o -name "*-composables.txt" -o -name "*-classes.txt" \) -print 2>/dev/null | head -20 || true
           python3 - <<'PY'
           import glob, json, os
           jsons = sorted(glob.glob('app/build/**/*-module.json', recursive=True))
@@ -93,6 +94,11 @@ jobs:
                   if line.lstrip().startswith('restartable skippable'):
                       skippable += 1
               print(f'== {os.path.basename(path)}: {total} composables, {skippable} skippable')
+          for path in sorted(glob.glob('app/build/**/*-classes.txt', recursive=True)):
+              unstable = [l.strip() for l in open(path, encoding='utf-8') if 'unstable class' in l]
+              print(f'== {os.path.basename(path)}: {len(unstable)} unstable classes')
+              for line in unstable[:40]:
+                  print('   ', line)
           PY
 
       - name: Upload debug apk
