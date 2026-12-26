@@ -56,11 +56,11 @@ class EditorInputTransformation(
      * 与常见写作软件里删段落标记的直觉一致。
      */
     private fun TextFieldBuffer.mergeIntoPreviousParagraph(): Boolean {
-        // 只有「这次编辑没有改动正文」才是退格被缩进吞掉的情形，正常输入不改动这里
+        // 只有「这次编辑没改动正文」才是退格被缩进吞掉的情形；正常输入与替换都会改变内容
         if (length != originalText.length) return false
+        if (!asCharSequence().contentEquals(originalText)) return false
         if (!selection.collapsed) return false
         val caret = selection.start
-        if (caret != originalText.selection.start) return false
         if (caret <= 0 || caret > length) return false
         // 光标左侧是换行，说明这段就是段落开头；左边还有上一段，才做并段
         if (originalText[caret - 1] != NEWLINE_CHAR) return false
