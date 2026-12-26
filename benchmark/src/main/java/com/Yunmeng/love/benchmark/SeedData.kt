@@ -1,6 +1,7 @@
 package com.Yunmeng.love.benchmark
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -91,7 +92,7 @@ internal fun seedLibraryIfNeeded(device: UiDevice, packageName: String) {
     seeded = true
 }
 
-private fun UiDevice.find(selector: By, what: String): UiObject2 {
+private fun UiDevice.find(selector: BySelector, what: String): UiObject2 {
     return requireNotNull(wait(Until.findObject(selector), SEED_WAIT_MS)) {
         "播种时找不到$what"
     }
