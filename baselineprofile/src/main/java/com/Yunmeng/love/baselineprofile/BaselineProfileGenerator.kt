@@ -72,11 +72,13 @@ class BaselineProfileGenerator {
             }
             device.waitForIdle()
 
-            // 场景5：书架滚动。放在最后，滚完不再点任何控件，滚出屏幕也不会影响后续步骤
-            device.pressBack()
-            device.waitForIdle()
-            device.pressBack()
-            device.waitForIdle()
+            // 场景5：书架滚动。放在最后，滚完不再点任何控件，滚出屏幕也不会影响后续步骤。
+            // 回退次数按界面状态判断，写死两次可能把应用退到桌面。
+            var back = 0
+            while (back++ < 4 && !device.hasObject(By.res(BOOKSHELF_CARD))) {
+                device.pressBack()
+                device.waitForIdle()
+            }
             awaitTag(BOOKSHELF_CARD)
             repeat(2) { device.scrollDownOnce() }
             device.waitForIdle()
@@ -205,23 +207,29 @@ private fun seedLibraryIfNeeded(device: UiDevice) {
     // 8. 打字场景需要正文里有内容，空章节翻页场景也翻不出第二页，这里先写一段
     device.seedBodyText()
 
-    // 9. 章节落库自检：模拟器写库偏慢，章节没落盘的话采集阶段会整轮白跑
-    device.pressBack()
-    device.waitForIdle()
-    if (!device.wait(Until.hasObject(By.res(CHAPTER_CARD_TAG)), SEED_WAIT_MS)) {
-        // 退回书架再进一次，强制重新读库；仍没有就明确报错，别等采集阶段再失败
+    // 9. 退回书架。按界面状态退、不按固定次数退：编辑器返回可能落到作品页也可能直接回书架，
+    //    写死 pressBack 两次，多退那一次就把应用退到桌面，下一轮就找不到任何锚点。
+    var guard = 0
+    while (guard++ < 4 && !device.hasObject(By.res(BOOKSHELF_CARD_TAG))) {
         device.pressBack()
         device.waitForIdle()
+    }
+    check(device.hasObject(By.res(BOOKSHELF_CARD_TAG))) {
+        "播种后回不到书架；当前界面文本：${device.uiTexts()}"
+    }
+
+    // 10. 章节落库自检：模拟器写库偏慢，章节没落盘的话采集阶段会整轮白跑
+    if (!device.hasObject(By.res(CHAPTER_CARD_TAG))) {
         device.find(By.res(BOOKSHELF_CARD_TAG), "书架作品卡片").click()
         device.waitForIdle()
         check(device.wait(Until.hasObject(By.res(CHAPTER_CARD_TAG)), SEED_WAIT_MS)) {
             "播种后作品页仍没有章节卡片，章节没有落库；当前界面文本：${device.uiTexts()}"
         }
+        device.pressBack()
+        device.waitForIdle()
     }
 
-    // 10. 退回书架，把界面留在干净状态
-    device.pressBack()
-    device.waitForIdle()
+    // 11. 界面留在书架
     device.pressHome()
     device.waitForIdle()
 }
@@ -275,18 +283,18 @@ private fun UiDevice.find(selector: BySelector, what: String): UiObject2 {
  * 失败日志里就能直接看到卡在哪一屏，省掉一整轮重跑。
  */
 private fun UiDevice.uiTexts(): String {
+    // executeShellCommand 不经过 shell 解析，写 >/dev/null 或管道会被当成 uiautomator 的参数，
+    // dump 直接失败、读到的永远是空，失败现场也就查不出来。这里只用不带重定向的命令。
     val dump = runCatching {
-        executeShellCommand("uiautomator dump /sdcard/ui_dump.xml >/dev/null 2>&1")
+        executeShellCommand("uiautomator dump /sdcard/ui_dump.xml")
         executeShellCommand("cat /sdcard/ui_dump.xml")
     }.getOrDefault("")
-    // uiautomator dump 在某些镜像上会返回空，附上当前焦点窗口，至少能看出卡在哪个界面
-    val focus = runCatching {
-        executeShellCommand("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").trim().take(400)
-    }.getOrDefault("")
+    // 进程为空说明应用已经崩了，不是界面慢
+    val pid = runCatching { executeShellCommand("pidof $SEED_PACKAGE").trim() }.getOrDefault("")
     fun grab(attr: String) =
         Regex("$attr=\"([^\"]+)\"").findAll(dump).map { it.groupValues[1] }.distinct().take(30).toList()
     val texts = runCatching { "text=${grab("text")} desc=${grab("content-desc")}" }.getOrDefault(dump.take(2_000))
-    return "$texts focus=[$focus]"
+    return "$texts appPid=[$pid]"
 }
 
 private fun UiDevice.clickText(text: String) {
