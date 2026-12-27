@@ -171,25 +171,34 @@ class BookshelfViewModel(
 private const val MAX_IMPORTED_CHAPTER_CHARS = 6_000
 
 /**
- * 中文章节标题：第X章/节/回/卷/篇/部/集/话/幕、Chapter N、纯数字序号（001、1. 之类）、
- * 序章番外尾声等。允许全角空格与前后空白，标题正文之间常见「第1章 穿越啦」这种写法。
+ * 强章节标记：第X章/节/回/卷/篇/部/集/话/幕、Chapter N、序章番外尾声等。
+ *
+ * 这类写法本身就是章节名，句末带「？」「！」也照样是标题，
+ * 例如「第2章 我不会是反派吧？」不能被当成正文句子排除。
  */
-private val CHAPTER_TITLE_PATTERN = Regex(
+private val STRONG_CHAPTER_TITLE = Regex(
     "^[\\s\\u3000]*(" +
-        // 第1章 / 第十二节 / 第3话 这类，后面可以跟标题文字
         "第[\\s\\u3000]*[0-9０-９零〇一二三四五六七八九十百千万两]+[\\s\\u3000]*[章节回卷篇部集话幕][^\\n]{0,40}|" +
         "[Cc]hapter[\\s]*[0-9０-９]+[^\\n]{0,40}|" +
-        // 纯数字行：001
-        "[0-9０-９]{1,6}|" +
-        // 数字加分隔符：1. 开端、001、相遇
-        "[0-9０-９]{1,6}[\\s\\u3000]*[.、,，:：][^\\n]{0,40}|" +
-        // 数字加空格再接标题：001 穿越啦
-        "[0-9０-９]{1,6}[\\s\\u3000]+[^\\n]{0,40}|" +
         "序章[^\\n]{0,10}|序言[^\\n]{0,10}|楔子[^\\n]{0,10}|序幕[^\\n]{0,10}|" +
-        "尾声[^\\n]{0,10}|终章[^\\n]{0,10}|后记[^\\n]{0,10}|尾记[^\\n]{0,10}|" +
-        "番外[^\\n]{0,10}" +
+        "尾声[^\\n]{0,10}|终章[^\\n]{0,10}|后记[^\\n]{0,10}|尾记[^\\n]{0,10}|番外[^\\n]{0,15}" +
         ")[\\s\\u3000]*$",
 )
+
+/**
+ * 弱章节标记：纯数字或数字加分隔符。这类写法与正文的「2025年夏天……」容易混，
+ * 所以额外要求整行不以句末标点收尾。
+ */
+private val WEAK_CHAPTER_TITLE = Regex(
+    "^[\\s\\u3000]*(" +
+        "[0-9０-９]{1,6}|" +
+        "[0-9０-９]{1,6}[\\s\\u3000]*[.、,，:：][^\\n]{0,40}|" +
+        "[0-9０-９]{1,6}[\\s\\u3000]+[^\\n]{0,40}" +
+        ")[\\s\\u3000]*$",
+)
+
+/** 以这些标点收尾的行更像正文句子，弱标记据此排除。 */
+private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
 
 /** 以这些标点收尾的行是正文句子，不是标题。 */
 private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
@@ -206,18 +215,20 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
     var buffer = StringBuilder()
 
     fun flush() {
-        if (buffer.isNotBlank()) blocks += (currentTitle ?: "正文") to buffer
+        if (buffer.isNotBlank()) blocks += (currentTitle ?: "第1章") to buffer
         buffer = StringBuilder()
     }
 
     for (line in text.lines()) {
         val trimmed = line.trim()
         val looksLikeSentence = trimmed.lastOrNull() in SENTENCE_TAILS
-        if (trimmed.isNotEmpty() &&
+        val isChapterTitle = trimmed.isNotEmpty() &&
             trimmed.length <= 50 &&
-            !looksLikeSentence &&
-            CHAPTER_TITLE_PATTERN.matches(trimmed)
-        ) {
+            (
+                STRONG_CHAPTER_TITLE.matches(trimmed) ||
+                    (!looksLikeSentence && WEAK_CHAPTER_TITLE.matches(trimmed))
+                )
+        if (isChapterTitle) {
             flush()
             currentTitle = trimmed
         } else {
@@ -244,5 +255,5 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
             part++
         }
     }
-    return out.ifEmpty { listOf("正文" to text) }
+    return out.ifEmpty { listOf("第1章" to text) }
 }
