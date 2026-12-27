@@ -105,6 +105,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import kotlin.math.max
 import kotlin.math.min
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.drawscope.translate
 
 
 
@@ -570,34 +572,37 @@ private fun DrawScope.drawGraphNode(
     }
     val radius = GraphMetrics.NODE_RADIUS * scale
     val corner = CornerRadius(radius, radius)
-    drawRoundRect(
-        color = shadow,
-        topLeft = topLeft + Offset(0f, 3f * scale),
-        size = nodeSize,
-        cornerRadius = corner,
-    )
-    drawRoundRect(color = surface, topLeft = topLeft, size = nodeSize, cornerRadius = corner)
+    // 卡片右半圈保持圆角，左边改成直边：这条直边本身就是带颜色的边框，不再往里叠一条色带。
+    val cardShape = Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = topLeft.x,
+                top = topLeft.y,
+                right = topLeft.x + nodeSize.width,
+                bottom = topLeft.y + nodeSize.height,
+                topLeftCornerRadius = CornerRadius.Zero,
+                topRightCornerRadius = corner,
+                bottomRightCornerRadius = corner,
+                bottomLeftCornerRadius = CornerRadius.Zero,
+            ),
+        )
+    }
+    translate(top = 3f * scale) {
+        drawPath(path = cardShape, color = shadow)
+    }
+    drawPath(path = cardShape, color = surface)
     val barWidth = min(nodeSize.width, max(2f, GraphMetrics.NODE_BAR_WIDTH * scale))
-    drawRoundRect(
-        color = accent,
-        topLeft = topLeft,
-        size = Size(barWidth, nodeSize.height),
-        cornerRadius = corner,
-    )
+    drawRect(color = accent, topLeft = topLeft, size = Size(barWidth, nodeSize.height))
     if (selected || linking) {
-        drawRoundRect(
+        drawPath(
+            path = cardShape,
             color = accent,
-            topLeft = topLeft,
-            size = nodeSize,
-            cornerRadius = corner,
             style = Stroke(width = max(1.5f, 2.4f * scale)),
         )
     } else {
-        drawRoundRect(
+        drawPath(
+            path = cardShape,
             color = outline,
-            topLeft = topLeft,
-            size = nodeSize,
-            cornerRadius = corner,
             style = Stroke(width = max(0.8f, 1f * scale)),
         )
     }
