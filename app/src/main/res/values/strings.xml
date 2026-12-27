@@ -551,6 +551,7 @@
     <string name="graph_entry">白板</string>
     <string name="graph_node_summary">%1$d 个节点 · %2$d 条连线</string>
     <string name="graph_untitled">未命名节点</string>
+    <string name="graph_note_empty">暂无备注</string>
     <string name="graph_empty_title">白板还是空的</string>
     <string name="graph_empty_desc">点右下角加号放一个节点，双击空白也能在落点新建</string>
     <string name="graph_new_node">新建节点</string>

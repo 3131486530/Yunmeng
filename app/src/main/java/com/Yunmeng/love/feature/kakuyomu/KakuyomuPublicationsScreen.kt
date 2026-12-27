@@ -95,6 +95,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.Yunmeng.love.ui.ExpressiveTopMenu
 import com.Yunmeng.love.ui.ExpressiveFilterIconButton
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 
 
@@ -153,31 +154,23 @@ fun KakuyomuPublicationsScreen(
                 title = state.genre.label,
                 onBack = onBack,
                 actions = {
-                    IconButton(
+                                        EditorIconButton(
+                        icon = if (wall) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                        label = stringResource(
+                                if (wall) R.string.kakuyomu_publication_list_view_compact else R.string.kakuyomu_publication_list_view_wall,
+                            ),
                         onClick = {
                             viewModel.setView(if (wall) KakuyomuPublicationView.Compact else KakuyomuPublicationView.Wall)
                         },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (wall) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
-                            contentDescription = stringResource(
-                                if (wall) R.string.kakuyomu_publication_list_view_compact else R.string.kakuyomu_publication_list_view_wall,
-                            ),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(
+                        buttonSize = 34.dp,
+                    )
+                                        EditorIconButton(
+                        icon = Icons.Filled.Refresh,
+                        label = null,
                         onClick = viewModel::refresh,
                         enabled = !state.refreshing && !state.loading,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                        buttonSize = 34.dp,
+                    )
                     GenreKindBar(
                         genre = state.genre,
                         onGenre = viewModel::setGenre,

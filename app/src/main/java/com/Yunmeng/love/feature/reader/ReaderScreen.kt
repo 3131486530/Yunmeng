@@ -86,6 +86,7 @@ import com.Yunmeng.love.ui.expressiveMenuPanelMaxHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -534,23 +535,21 @@ private fun ReaderTopBar(
         modifier = modifier.consumeReaderOverlayTouches(),
         onBack = onBack,
         actions = {
-            IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = if (speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
-                    contentDescription = stringResource(
+                        EditorIconButton(
+                icon = if (speaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                label = stringResource(
                         if (speaking) R.string.reader_speak_stop else R.string.reader_speak,
                     ),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+                onClick = onSpeak,
+                buttonSize = 34.dp,
+            )
             Box {
-                IconButton(onClick = onToc, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Menu,
-                        contentDescription = stringResource(R.string.reader_toc),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                                EditorIconButton(
+                    icon = Icons.Filled.Menu,
+                    label = stringResource(R.string.reader_toc),
+                    onClick = onToc,
+                    buttonSize = 34.dp,
+                )
                 ExpressiveMenuSheet(
                     expanded = tocExpanded,
                     onDismissRequest = onTocDismiss,

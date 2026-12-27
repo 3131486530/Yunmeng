@@ -108,6 +108,7 @@ import kotlin.math.max
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.ToggleFloatingActionButton
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 
 
@@ -326,25 +327,50 @@ private fun BookshelfTopBar(
         title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
         actions = {
             if (batchMode) {
-                IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Checklist, contentDescription = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = onDelete, enabled = selectedCount > 0, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(20.dp), tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = onExit, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.bookshelf_exit_batch), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                                EditorIconButton(
+                    icon = Icons.Filled.Checklist,
+                    label = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all),
+                    onClick = onSelectAll,
+                    buttonSize = 34.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                                EditorIconButton(
+                    icon = Icons.Filled.Delete,
+                    label = stringResource(R.string.action_delete),
+                    onClick = onDelete,
+                    enabled = selectedCount > 0,
+                    buttonSize = 34.dp,
+                    tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                                EditorIconButton(
+                    icon = Icons.Filled.Close,
+                    label = stringResource(R.string.bookshelf_exit_batch),
+                    onClick = onExit,
+                    buttonSize = 34.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                IconButton(onClick = onOpenRecycle, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.recycle_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = onOpenStats, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.BarChart, contentDescription = stringResource(R.string.stats_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                                EditorIconButton(
+                    icon = Icons.Filled.DeleteOutline,
+                    label = stringResource(R.string.recycle_title),
+                    onClick = onOpenRecycle,
+                    buttonSize = 34.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                                EditorIconButton(
+                    icon = Icons.Filled.BarChart,
+                    label = stringResource(R.string.stats_title),
+                    onClick = onOpenStats,
+                    buttonSize = 34.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                                EditorIconButton(
+                    icon = Icons.Filled.Settings,
+                    label = stringResource(R.string.settings_title),
+                    onClick = onOpenSettings,
+                    buttonSize = 34.dp,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
     )

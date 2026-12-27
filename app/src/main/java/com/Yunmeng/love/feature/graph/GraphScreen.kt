@@ -107,6 +107,11 @@ import kotlin.math.max
 import kotlin.math.min
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.drawscope.translate
+import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.core.editor.EditorPreferences
+import com.Yunmeng.love.core.editor.EditorStyle
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 
 
 
@@ -157,11 +162,24 @@ fun GraphScreen(
     val linkSourceId by viewModel.linkSourceId.collectAsStateWithLifecycle()
     val editingId by viewModel.editingNodeId.collectAsStateWithLifecycle()
 
-    // 卡片高度按内容量出来：只随标题/正文变化重算，拖动时坐标变化不触发重新测量
+    // 节点标题跟随章节标题字体，备注在底部面板里跟随章节正文字体
+    val appContext = LocalContext.current
+    val editorPreferences = remember(appContext) { EditorPreferences(appContext) }
+    val editorStyle by editorPreferences.style.collectAsStateWithLifecycle(initialValue = EditorStyle())
+    val chapterHeaderFontFamily = remember(appContext, editorStyle.chapterHeaderFontId) {
+        EditorFontCatalog.familyOf(appContext, editorStyle.chapterHeaderFontId)
+    }
+    val bodyFontFamily = remember(appContext, editorStyle.fontId) {
+        EditorFontCatalog.familyOf(appContext, editorStyle.fontId)
+    }
+
+    // 卡片高度按标题量出来：只随标题变化重算，拖动时坐标变化不触发重新测量
     val textMeasurer = rememberTextMeasurer()
     val untitledLabel = stringResource(R.string.graph_untitled)
-    val nodeHeights = remember(nodes.map { Triple(it.id, it.title, it.body) }, untitledLabel) {
-        nodes.associate { node -> node.id to measureGraphNodeHeight(node, untitledLabel, textMeasurer) }
+    val nodeHeights = remember(nodes.map { it.id to it.title }, untitledLabel, chapterHeaderFontFamily) {
+        nodes.associate { node ->
+            node.id to measureGraphNodeHeight(node, untitledLabel, textMeasurer, chapterHeaderFontFamily)
+        }
     }
     val hitIndex = remember(nodes, nodeHeights) { GraphHitIndex(nodes, nodeHeights) }
     val cameraState = rememberUpdatedState(camera)
@@ -190,6 +208,8 @@ fun GraphScreen(
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var arrangeMenuOpen by remember { mutableStateOf(false) }
+    // 双击节点后弹出备注面板的节点 id
+    var noteNodeId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val selectedNode = nodes.firstOrNull { it.id == selectedId }
     val editingNode = nodes.firstOrNull { it.id == editingId }
@@ -283,7 +303,7 @@ fun GraphScreen(
             val titleColor = MaterialTheme.colorScheme.onSurface
             val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
             val shadowColor = Color.Black.copy(alpha = 0.10f)
-            val titleStyle = TextStyle(fontWeight = FontWeight.Medium)
+            val titleStyle = TextStyle(fontWeight = FontWeight.Medium, fontFamily = chapterHeaderFontFamily)
 
             Canvas(
                 modifier = Modifier
@@ -298,6 +318,7 @@ fun GraphScreen(
                             viewModel.cancelLink()
                         },
                         onDoubleTapEmpty = viewModel::addNode,
+                        onDoubleTapNode = { id -> noteNodeId = id },
                         onDrag = viewModel::dragTo,
                         onDragEnd = viewModel::commitDrag,
                         onTransform = viewModel::applyCamera,
@@ -398,6 +419,29 @@ fun GraphScreen(
         }
     }
 
+    val noteNode = nodes.firstOrNull { it.id == noteNodeId }
+    if (noteNode != null) {
+        ExpressiveModalBottomSheet(onDismissRequest = { noteNodeId = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            ) {
+                Text(
+                    text = noteNode.title.ifBlank { untitledLabel },
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = chapterHeaderFontFamily),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = noteNode.body.ifBlank { stringResource(R.string.graph_note_empty) },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = bodyFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
     if (editingNode != null) {
         NodeEditorDialog(
             node = editingNode,
@@ -423,12 +467,17 @@ private fun Modifier.graphCanvasGestures(
     onTapNode: (Long) -> Unit,
     onTapEmpty: () -> Unit,
     onDoubleTapEmpty: (Offset) -> Unit,
+    onDoubleTapNode: (Long) -> Unit,
     onDrag: (Long, Offset) -> Unit,
     onDragEnd: (Long) -> Unit,
     onTransform: (zoom: Float, pan: Offset, pivot: Offset) -> Unit,
 ): Modifier = pointerInput(Unit) {
     var lastTapAt = 0L
     var lastTapPosition = Offset.Zero
+    // 节点上的双击单独计时：同一张卡片连续两次点击才算双击
+    var lastNodeTapAt = 0L
+    var lastNodeTapPosition = Offset.Zero
+    var lastNodeTapId = 0L
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val camera = cameraState.value
@@ -451,7 +500,20 @@ private fun Modifier.graphCanvasGestures(
             if (dragging) {
                 onDragEnd(hitNode.id)
             } else {
-                onTapNode(hitNode.id)
+                val now = System.currentTimeMillis()
+                val doubleTap = lastNodeTapAt != 0L &&
+                    lastNodeTapId == hitNode.id &&
+                    now - lastNodeTapAt <= GraphMetrics.DOUBLE_TAP_MS &&
+                    (down.position - lastNodeTapPosition).getDistance() <= GraphMetrics.DOUBLE_TAP_SLOP
+                if (doubleTap) {
+                    lastNodeTapAt = 0L
+                    onDoubleTapNode(hitNode.id)
+                } else {
+                    lastNodeTapAt = now
+                    lastNodeTapPosition = down.position
+                    lastNodeTapId = hitNode.id
+                    onTapNode(hitNode.id)
+                }
             }
         } else {
             var maxPointers = 1
@@ -591,7 +653,7 @@ private fun DrawScope.drawGraphNode(
         drawPath(path = cardShape, color = shadow)
     }
     drawPath(path = cardShape, color = surface)
-    val barWidth = min(nodeSize.width, max(2f, GraphMetrics.NODE_BAR_WIDTH * scale))
+    val barWidth = nodeSize.width * GraphMetrics.NODE_BAR_RATIO
     drawRect(color = accent, topLeft = topLeft, size = Size(barWidth, nodeSize.height))
     if (selected || linking) {
         drawPath(
@@ -609,7 +671,8 @@ private fun DrawScope.drawGraphNode(
     if (scale < GraphMetrics.LOD_TITLE_SCALE) return
 
     val padding = GraphMetrics.NODE_PADDING * scale
-    val contentLeft = topLeft.x + barWidth + padding
+    // 标题居中铺满整卡，色带只作底色，文字可压在色带上
+    val contentLeft = topLeft.x + padding
     val contentRight = topLeft.x + nodeSize.width - padding
     val contentWidth = (contentRight - contentLeft).toInt().coerceAtLeast(16)
     val contentTop = topLeft.y + padding
@@ -625,22 +688,17 @@ private fun DrawScope.drawGraphNode(
         maxLines = GraphMetrics.NODE_TITLE_MAX_LINES,
         constraints = Constraints(maxWidth = contentWidth),
     )
-    val bodyLayout = if (scale >= GraphMetrics.LOD_BODY_SCALE && node.body.isNotBlank()) {
-        textMeasurer.measure(
-            text = node.body,
-            style = titleStyle.copy(
-                fontWeight = FontWeight.Normal,
-                fontSize = max(5f, GraphMetrics.NODE_BODY_FONT * scale).sp,
-                color = bodyColor,
-            ),
-            overflow = TextOverflow.Ellipsis,
-            maxLines = GraphMetrics.NODE_BODY_MAX_LINES,
-            constraints = Constraints(maxWidth = contentWidth),
-        )
-    } else {
-        null
+    // 标题水平与垂直都居中；备注不再画在卡片上，改由双击后的底部面板展示
+    val titleX = topLeft.x + (nodeSize.width - titleLayout.size.width) / 2f
+    val titleY = topLeft.y + (nodeSize.height - titleLayout.size.height) / 2f
+    clipRect(
+        left = topLeft.x,
+        top = topLeft.y,
+        right = topLeft.x + nodeSize.width,
+        bottom = topLeft.y + nodeSize.height,
+    ) {
+        drawText(titleLayout, topLeft = Offset(titleX, titleY))
     }
-    // 卡片高度按同一套字号量出来，这里再裁一刀，缩放中字号被下限抬大时也不会画到卡片外
     clipRect(
         left = contentLeft,
         top = contentTop,

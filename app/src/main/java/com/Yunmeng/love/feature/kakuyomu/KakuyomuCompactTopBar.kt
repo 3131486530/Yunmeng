@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 /**
  * 全站统一的紧凑自绘固定头：与底部 CompactBottomBar 使用同一套阴影与层次，
@@ -67,13 +68,12 @@ internal fun KakuyomuCompactTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                                                EditorIconButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            label = null,
+                            onClick = onBack,
+                            buttonSize = 34.dp,
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

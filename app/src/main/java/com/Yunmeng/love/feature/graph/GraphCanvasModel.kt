@@ -13,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
+import androidx.compose.ui.text.font.FontFamily
 
 /**
  * 画布相机：屏幕坐标 = 世界坐标 * [scale] + [offset]。
@@ -69,13 +70,13 @@ internal object GraphMetrics {
 
     /** 卡片内边距与左侧色条宽度（世界单位）。 */
     const val NODE_PADDING = 12f
-    const val NODE_BAR_WIDTH = 6f
+    const val NODE_BAR_RATIO = 1f / 3f
 
     /** 标题与正文之间的世界间距。 */
     const val NODE_TEXT_GAP = 4f
 
     /** 文本可用的世界宽度：卡片宽度扣掉色条与左右内边距。 */
-    const val NODE_TEXT_WIDTH = NODE_WIDTH - NODE_BAR_WIDTH - NODE_PADDING * 2f
+    const val NODE_TEXT_WIDTH = NODE_WIDTH - NODE_PADDING * 2f
 
     /** 相机缩放为 1 时的字号（世界单位）。 */
     const val NODE_TITLE_FONT = 13f
@@ -180,29 +181,22 @@ internal fun measureGraphNodeHeight(
     node: GraphNodeEntity,
     untitledLabel: String,
     textMeasurer: TextMeasurer,
+    titleFontFamily: FontFamily? = null,
 ): Float {
     val maxWidth = GraphMetrics.NODE_TEXT_WIDTH.toInt()
     val titleLayout = textMeasurer.measure(
         text = node.title.ifBlank { untitledLabel },
         style = TextStyle(
             fontWeight = FontWeight.Medium,
+            fontFamily = titleFontFamily,
             fontSize = GraphMetrics.NODE_TITLE_FONT.sp,
         ),
         overflow = TextOverflow.Ellipsis,
         maxLines = GraphMetrics.NODE_TITLE_MAX_LINES,
         constraints = Constraints(maxWidth = maxWidth),
     )
-    var height = GraphMetrics.NODE_PADDING * 2f + titleLayout.size.height
-    if (node.body.isNotBlank()) {
-        val bodyLayout = textMeasurer.measure(
-            text = node.body,
-            style = TextStyle(fontSize = GraphMetrics.NODE_BODY_FONT.sp),
-            overflow = TextOverflow.Ellipsis,
-            maxLines = GraphMetrics.NODE_BODY_MAX_LINES,
-            constraints = Constraints(maxWidth = maxWidth),
-        )
-        height += GraphMetrics.NODE_TEXT_GAP + bodyLayout.size.height
-    }
+    // 卡片上只显示标题，备注改由双击后的底部面板展示，这里不再为备注留高度。
+    val height = GraphMetrics.NODE_PADDING * 2f + titleLayout.size.height
     return height.coerceIn(GraphMetrics.NODE_HEIGHT, GraphMetrics.NODE_MAX_HEIGHT)
 }
 

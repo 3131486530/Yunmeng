@@ -59,6 +59,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 
 
@@ -132,20 +133,18 @@ fun RecycleBinScreen(
                 actions = {
                         if (!batchMode && (books.isNotEmpty() || chapters.isNotEmpty())) {
                             // 顶栏标题行只有 34dp 高，文字按钮的内容会被上下裁掉一半，统一改成与全站顶栏一致的图标按钮。
-                            IconButton(onClick = { batchMode = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(
-                                    imageVector = Icons.Filled.Checklist,
-                                    contentDescription = stringResource(R.string.recycle_batch),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            IconButton(onClick = { confirmEmpty = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteSweep,
-                                    contentDescription = stringResource(R.string.recycle_empty_action),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                                                        EditorIconButton(
+                                icon = Icons.Filled.Checklist,
+                                label = stringResource(R.string.recycle_batch),
+                                onClick = { batchMode = true },
+                                buttonSize = 34.dp,
+                            )
+                                                        EditorIconButton(
+                                icon = Icons.Filled.DeleteSweep,
+                                label = stringResource(R.string.recycle_empty_action),
+                                onClick = { confirmEmpty = true },
+                                buttonSize = 34.dp,
+                            )
                         }
                 },
             )
