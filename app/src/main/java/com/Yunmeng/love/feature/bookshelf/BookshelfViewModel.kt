@@ -168,13 +168,31 @@ class BookshelfViewModel(
 }
 
 /** 单章最多容纳的字数，超过就继续切分，保证单行正文远小于游标窗口上限。 */
-private const val MAX_IMPORTED_CHAPTER_CHARS = 20_000
+private const val MAX_IMPORTED_CHAPTER_CHARS = 6_000
 
-/** 常见中文章节标题：第X章/节/回/卷/部、Chapter N、序章楔子尾声后记等。 */
+/**
+ * 中文章节标题：第X章/节/回/卷/篇/部/集/话/幕、Chapter N、纯数字序号（001、1. 之类）、
+ * 序章番外尾声等。允许全角空格与前后空白，标题正文之间常见「第1章 穿越啦」这种写法。
+ */
 private val CHAPTER_TITLE_PATTERN = Regex(
-    "^\\s*(第[0-9零〇一二三四五六七八九十百千万两]+[章节回卷篇部]|" +
-        "Chapter\\s*\\d+|CHAPTER\\s*\\d+|序章|楔子|尾声|后记)[^\\n]{0,30}$",
+    "^[\\s\\u3000]*(" +
+        // 第1章 / 第十二节 / 第3话 这类，后面可以跟标题文字
+        "第[\\s\\u3000]*[0-9０-９零〇一二三四五六七八九十百千万两]+[\\s\\u3000]*[章节回卷篇部集话幕][^\\n]{0,40}|" +
+        "[Cc]hapter[\\s]*[0-9０-９]+[^\\n]{0,40}|" +
+        // 纯数字行：001
+        "[0-9０-９]{1,6}|" +
+        // 数字加分隔符：1. 开端、001、相遇
+        "[0-9０-９]{1,6}[\\s\\u3000]*[.、,，:：][^\\n]{0,40}|" +
+        // 数字加空格再接标题：001 穿越啦
+        "[0-9０-９]{1,6}[\\s\\u3000]+[^\\n]{0,40}|" +
+        "序章[^\\n]{0,10}|序言[^\\n]{0,10}|楔子[^\\n]{0,10}|序幕[^\\n]{0,10}|" +
+        "尾声[^\\n]{0,10}|终章[^\\n]{0,10}|后记[^\\n]{0,10}|尾记[^\\n]{0,10}|" +
+        "番外[^\\n]{0,10}" +
+        ")[\\s\\u3000]*$",
 )
+
+/** 以这些标点收尾的行是正文句子，不是标题。 */
+private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
 
 /**
  * 把导入的整本文本拆成多章。
@@ -194,7 +212,12 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
 
     for (line in text.lines()) {
         val trimmed = line.trim()
-        if (trimmed.isNotEmpty() && trimmed.length <= 40 && CHAPTER_TITLE_PATTERN.matches(trimmed)) {
+        val looksLikeSentence = trimmed.lastOrNull() in SENTENCE_TAILS
+        if (trimmed.isNotEmpty() &&
+            trimmed.length <= 50 &&
+            !looksLikeSentence &&
+            CHAPTER_TITLE_PATTERN.matches(trimmed)
+        ) {
             flush()
             currentTitle = trimmed
         } else {
