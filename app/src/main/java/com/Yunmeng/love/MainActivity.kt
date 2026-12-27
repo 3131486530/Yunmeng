@@ -21,7 +21,7 @@ import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.ui.YunmengApp
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.theme.YunmengTheme
-import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
         return runCatching {
             runBlocking {
                 withTimeoutOrNull(BENCH_ROUTE_LOOKUP_TIMEOUT_MS) {
-                    val novel = appContainer.novelDao.observeAll().firstOrNull()
+                    val novel = appContainer.novelDao.observeAll().first().firstOrNull()
                         ?: return@withTimeoutOrNull null
                     val chapter = appContainer.chapterDao.firstChapterOf(novel.id)
                         ?: return@withTimeoutOrNull null
