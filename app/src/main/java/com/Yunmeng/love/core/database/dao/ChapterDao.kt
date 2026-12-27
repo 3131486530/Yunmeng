@@ -36,7 +36,7 @@ interface ChapterDao {
     suspend fun findById(id: Long): ChapterEntity?
 
     /** 只取章节元信息，不含正文：正文可能远超游标窗口，写回时由调用方另行提供。 */
-    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at FROM chapters WHERE id = :id AND deleted_at = 0")
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE id = :id AND deleted_at = 0")
     suspend fun findMeta(id: Long): ChapterEntity?
 
     /** 正文长度，用于分段读取与超大章节识别。 */
@@ -99,8 +99,7 @@ interface ChapterDao {
     suspend fun purgeRecycledBatch(ids: List<Long>): Int
 
     @Query(
-        "SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit" +
-            "OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit",
+        "SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit",
     )
     suspend fun search(keyword: String, limit: Int): List<ChapterEntity>
 
