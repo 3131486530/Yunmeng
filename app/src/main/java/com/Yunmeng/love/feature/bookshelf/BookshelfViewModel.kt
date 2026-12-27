@@ -217,10 +217,13 @@ private val WEAK_CHAPTER_TITLE = Regex(
  * 强标记（第X章、Chapter N、序章番外等）本身已经能确认是章节，结尾带感叹号、括号都不影响；
  * 弱标记（数字开头）只排除句号收尾的叙述句，避免把「3个人走了进来。」误当标题。
  */
-private const val SENTENCE_TAIL = '。'
-
-/** 行尾是百分号的是收集度、进度这类数据行，不是章节。 */
-private val DATA_TAILS = setOf('%', '％')
+/**
+ * 弱标记（数字开头）的行尾排除项。
+ *
+ * 句号、百分号、问号结尾的短行更像叙述句或数据行，不当章节；
+ * 强标记（第X章、Chapter N、序章番外）不受这里影响，带问号照样是章节。
+ */
+private val WEAK_TAIL_EXCLUDES = setOf('。', '%', '％', '？', '?')
 
 /**
  * 把导入的整本文本拆成多章。
@@ -247,8 +250,7 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
             (
                 // 强标记不看结尾标点：第1章 穿越啦！ 也算章节
                 STRONG_CHAPTER_TITLE.matches(trimmed) ||
-                    (trimmed.lastOrNull() != SENTENCE_TAIL &&
-                        trimmed.lastOrNull() !in DATA_TAILS &&
+                    (trimmed.lastOrNull() !in WEAK_TAIL_EXCLUDES &&
                         WEAK_CHAPTER_TITLE.matches(trimmed))
                 )
         if (isChapterTitle) {

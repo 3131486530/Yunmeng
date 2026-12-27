@@ -91,40 +91,6 @@ fun StatsScreen(
                     cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                 ) {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            StatTile(
-                                value = stats.novelCount.toString(),
-                                label = stringResource(R.string.workspace_stat_novels),
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatTile(
-                                value = stats.chapterCount.toString(),
-                                label = stringResource(R.string.workspace_stat_chapters),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            StatTile(
-                                value = stats.totalWordCount.toString(),
-                                label = stringResource(R.string.workspace_stat_words),
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatTile(
-                                value = stats.todayWordCount.toString(),
-                                label = stringResource(R.string.stats_today_words),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    item {
                         WritingTrendCard(
                             trend = stats.trend,
                             streakDays = stats.streakDays,
