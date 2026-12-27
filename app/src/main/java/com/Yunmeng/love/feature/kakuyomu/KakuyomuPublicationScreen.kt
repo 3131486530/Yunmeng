@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.BorderStroke
@@ -52,6 +54,8 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
 import com.Yunmeng.love.core.kakuyomu.kakuyomuDaysUntilRelease
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 /** 简介超过这个字数才折叠，短文不占按钮。 */
@@ -107,7 +111,7 @@ fun KakuyomuPublicationScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator()
+                            LoadingIndicator()
                         }
 
                         is KakuyomuPublicationUiState.Failure -> Column(

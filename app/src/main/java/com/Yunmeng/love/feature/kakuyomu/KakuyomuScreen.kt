@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.BorderStroke
@@ -87,6 +89,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 
@@ -406,7 +410,7 @@ private fun FeedBody(
 ) {
     if (state.initialLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            LoadingIndicator()
         }
         return
     }

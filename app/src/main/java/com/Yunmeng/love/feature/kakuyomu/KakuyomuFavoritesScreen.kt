@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.background
@@ -95,6 +97,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 
@@ -267,7 +271,7 @@ fun KakuyomuFavoritesScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator()
+                            LoadingIndicator()
                         }
 
                         state.total == 0 -> EmptyState(

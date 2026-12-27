@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +36,8 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 
@@ -72,7 +76,7 @@ fun KakuyomuTagWorksScreen(
                             .padding(padding),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        LoadingIndicator()
                     }
 
                     is KakuyomuTagWorksUiState.Failure -> Column(

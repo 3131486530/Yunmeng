@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.clickable
@@ -59,6 +61,8 @@ import com.Yunmeng.love.feature.reader.consumeReaderOverlayTouches
 import com.Yunmeng.love.feature.reader.rememberEditorReaderTextStyles
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 /**
  * 正文页：一话正文，与章节编辑器的阅读模式完全同源（样式、分页、翻页交互、页码位置一致）。
@@ -118,7 +122,7 @@ fun KakuyomuEpisodeScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                CircularProgressIndicator()
+                                LoadingIndicator()
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
                                     text = stringResource(R.string.kakuyomu_episode_loading),

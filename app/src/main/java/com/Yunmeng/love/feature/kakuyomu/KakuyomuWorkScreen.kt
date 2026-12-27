@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.BorderStroke
@@ -82,6 +84,8 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 private const val INTRO_FOLD_THRESHOLD = 240
@@ -193,7 +197,7 @@ fun KakuyomuWorkScreen(
 @Composable
 private fun LoadingState(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
+        LoadingIndicator()
     }
 }
 

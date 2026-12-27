@@ -105,6 +105,9 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import java.io.InputStream
 import kotlin.math.floor
 import kotlin.math.max
+import androidx.compose.material3.FloatingActionButtonMenu
+import androidx.compose.material3.FloatingActionButtonMenuItem
+import androidx.compose.material3.ToggleFloatingActionButton
 
 
 
@@ -655,7 +658,10 @@ private fun EmptyBookshelf(
     }
 }
 
-/** 悬浮按钮组：收起时只有一个主按钮，点击后向上展开三个操作按钮。 */
+/**
+ * 悬浮按钮组：Material3 Expressive 的 FAB Menu。
+ * 收起时只有一个主按钮，点击后主按钮自身在主色与关闭图标之间动画过渡，三个操作项依次向上弹出。
+ */
 @Composable
 private fun FloatingActionGroup(
     expanded: Boolean,
@@ -665,69 +671,52 @@ private fun FloatingActionGroup(
     onBatchMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    FloatingActionButtonMenu(
+        expanded = expanded,
         modifier = modifier,
-        horizontalAlignment = Alignment.End,
-    ) {
-        if (expanded) {
-            SmallFloatingActionButton(
-                onClick = onBatchMode,
-                modifier = Modifier.size(46.dp),
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+        button = {
+            ToggleFloatingActionButton(
+                checked = expanded,
+                onCheckedChange = onExpandedChange,
+                containerColor = { MaterialTheme.colorScheme.primary },
             ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.Close else Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.bookshelf_new_novel),
+                )
+            }
+        },
+    ) {
+        FloatingActionButtonMenuItem(
+            onClick = onBatchMode,
+            text = { Text(stringResource(R.string.bookshelf_batch)) },
+            icon = {
                 Icon(
                     imageVector = Icons.Filled.Checklist,
                     contentDescription = stringResource(R.string.bookshelf_batch),
-                    modifier = Modifier.size(26.dp),
                 )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            SmallFloatingActionButton(
-                onClick = onImportNovel,
-                modifier = Modifier.size(46.dp),
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
-            ) {
+            },
+        )
+        FloatingActionButtonMenuItem(
+            onClick = onImportNovel,
+            text = { Text(stringResource(R.string.bookshelf_import_book)) },
+            icon = {
                 Icon(
                     imageVector = Icons.Filled.FileDownload,
                     contentDescription = stringResource(R.string.bookshelf_import_book),
-                    modifier = Modifier.size(26.dp),
                 )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            SmallFloatingActionButton(
-                onClick = onCreateNovel,
-                modifier = Modifier.size(46.dp),
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
-            ) {
+            },
+        )
+        FloatingActionButtonMenuItem(
+            onClick = onCreateNovel,
+            text = { Text(stringResource(R.string.bookshelf_new_novel)) },
+            icon = {
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = stringResource(R.string.bookshelf_new_novel),
-                    modifier = Modifier.size(26.dp),
                 )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-        FloatingActionButton(
-            onClick = { onExpandedChange(!expanded) },
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
-        ) {
-            Icon(
-                imageVector = if (expanded) Icons.Filled.Close else Icons.Filled.Add,
-                contentDescription = stringResource(R.string.bookshelf_new_novel),
-            )
-        }
+            },
+        )
     }
 }
 

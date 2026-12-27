@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.clickable
@@ -66,6 +68,8 @@ import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 
 
 
@@ -683,7 +687,7 @@ private fun UserEventLoadingRow() {
             .padding(vertical = 40.dp),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        LoadingIndicator()
     }
 }
 
