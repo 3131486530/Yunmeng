@@ -95,7 +95,8 @@ class BaselineProfileGenerator {
 
     private companion object {
         const val PACKAGE_NAME = "com.Yunmeng.love"
-        const val WAIT_MS = 5_000L
+        // 采集跑在无 GPU 的模拟器上，首次进作品页要读库 + 做首次组合，5s 会误判成锚点缺失
+        const val WAIT_MS = 15_000L
         const val TYPED_CHARS = 40
         const val FLIP_COUNT = 3
 
