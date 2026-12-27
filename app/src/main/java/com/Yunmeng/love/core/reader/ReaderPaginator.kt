@@ -153,7 +153,7 @@ object ReaderPaginator {
  * 容量刻意保持很小：单章分页结果只是若干偏移区间，但长期累积没有意义。
  */
 object ReaderPageCache {
-    private const val MAX_ENTRIES = 4
+    private const val MAX_ENTRIES = 2
 
     private val entries = object : LinkedHashMap<String, List<ReaderPage>>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(

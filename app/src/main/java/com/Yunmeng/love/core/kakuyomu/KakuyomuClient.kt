@@ -258,24 +258,29 @@ object KakuyomuClient {
      *
      * 结果做了一次最近最少使用缓存：详情页打开某话再返回时不必重拉目录。
      */
-    suspend fun fetchWorkDetail(workId: String): KakuyomuWorkDetail = withContext(Dispatchers.IO) {
-        detailCache[workId]?.let { return@withContext it }
-        val data = postGraphql(WORK_DETAIL_QUERY, JSONObject().put("id", workId))
-        val work = data.optJSONObject("work")
-            ?: throw KakuyomuException(MESSAGE_WORK_MISSING)
-        val detail = parseWorkDetail(work)
+    suspend fun fetchWorkDetail(workId: String): KakuyomuWorkDetail {
+        detailCache[workId]?.let { return it }
+        // 网络请求排在 IO，JSON 解析是纯计算，排到 Default，不占 IO 线程池。
+        val data = withContext(Dispatchers.IO) {
+            postGraphql(WORK_DETAIL_QUERY, JSONObject().put("id", workId))
+        }
+        val detail = withContext(Dispatchers.Default) {
+            val work = data.optJSONObject("work")
+                ?: throw KakuyomuException(MESSAGE_WORK_MISSING)
+            parseWorkDetail(work)
+        }
         detailCache[workId] = detail
-        detail
+        return detail
     }
 
     /** 章节正文：站点把正文按段落放在章节页的 .widget-episodeBody 里。 */
-    suspend fun fetchEpisodeText(workId: String, episodeId: String): String =
-        withContext(Dispatchers.IO) {
-            val html = getText("/works/$workId/episodes/$episodeId")
-            val text = parseEpisodeBody(html)
-            if (text.isBlank()) throw KakuyomuException(MESSAGE_EPISODE_EMPTY)
-            text
-        }
+    suspend fun fetchEpisodeText(workId: String, episodeId: String): String {
+        // 正文页 HTML 最大，Jsoup 解析开销集中在 Default 上，IO 线程只负责把字节拉回来。
+        val html = withContext(Dispatchers.IO) { getText("/works/$workId/episodes/$episodeId") }
+        val text = withContext(Dispatchers.Default) { parseEpisodeBody(html) }
+        if (text.isBlank()) throw KakuyomuException(MESSAGE_EPISODE_EMPTY)
+        return text
+    }
 
     /** 目录里展平后的全部话，复用详情缓存，不再单独请求。 */
     suspend fun fetchAllEpisodes(workId: String): List<KakuyomuEpisode> =
@@ -305,11 +310,13 @@ object KakuyomuClient {
      * 站点把评论放在章节页的 `episode_comments_panel` 片段里，单独请求这个片段即可，
      * 一次拿到第一页（最多 20 条）；作者关闭评论时片段里没有评论，返回空列表。
      */
-    suspend fun fetchEpisodeComments(workId: String, episodeId: String): List<KakuyomuEpisodeComment> =
-        withContext(Dispatchers.IO) {
-            if (workId.isBlank() || episodeId.isBlank()) return@withContext emptyList()
-            parseEpisodeComments(getText("/works/$workId/episodes/$episodeId/episode_comments_panel"))
+    suspend fun fetchEpisodeComments(workId: String, episodeId: String): List<KakuyomuEpisodeComment> {
+        if (workId.isBlank() || episodeId.isBlank()) return emptyList()
+        val html = withContext(Dispatchers.IO) {
+            getText("/works/$workId/episodes/$episodeId/episode_comments_panel")
         }
+        return withContext(Dispatchers.Default) { parseEpisodeComments(html) }
+    }
 
     private fun parseEpisodeComments(html: String): List<KakuyomuEpisodeComment> {
         if (html.isBlank()) return emptyList()
