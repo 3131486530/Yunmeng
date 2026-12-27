@@ -21,7 +21,7 @@ jobs:
   generate:
     name: Generate and commit baseline profile
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -100,6 +100,8 @@ jobs:
           path: |
             app/src/release/generated/baselineProfiles/**
             app/build/generated/baselineProfiles/**
+            baselineprofile/build/outputs/androidTest-results/**
+            baselineprofile/build/reports/androidTests/**
           if-no-files-found: warn
           overwrite: true
 
