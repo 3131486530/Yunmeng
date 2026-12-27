@@ -20,4 +20,10 @@ object BenchmarkTags {
 
     /** 阅读模式的翻页容器，翻页场景靠它判断页面已就绪。 */
     const val READER_PAGER = "benchmark_reader_pager"
+
+    /** 写作台主页的内容容器，空库时也存在，用作直达入口落地成功的判据。 */
+    const val WORKSPACE_HOME = "benchmark_workspace_home"
+
+    /** 阅读器主页（挑作品那一屏）的内容容器，空库时也存在，同样用作直达落点判据。 */
+    const val READER_HOME = "benchmark_reader_home"
 }
