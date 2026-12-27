@@ -1,6 +1,7 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.5.0"
+baselineProfile = "1.6.0-alpha04"
 ksp = "2.3.16"
 composeBom = "2026.12.00"
 coreKtx = "1.20.0"
@@ -51,6 +52,8 @@ coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil"
 
 
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
+
+androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "baselineProfile" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

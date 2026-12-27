@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // 仅消费已有 profile 产物：把 src/release/generated/baselineProfiles 随 release 包发布
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val releaseKeystore = file("release-upload.p12")
