@@ -67,8 +67,15 @@ import com.Yunmeng.love.ui.navigation.TopLevelDestination
 /** 连续两次返回键的间隔阈值，超过则重新计时，与旧版一致。 */
 private const val BACK_EXIT_INTERVAL_MS = 2_000L
 
+/**
+ * 应用根组合。
+ *
+ * @param startRoute 仅压测包会传：`am start` 带 extra 时直接把这个路由当起始页，
+ *   用来在没有 GPU 的模拟器上绕开书架/作品页的点击链路，采集写作台与阅读器的 profile。
+ *   正式包恒为 null，起始页仍是书架。
+ */
 @Composable
-fun YunmengApp() {
+fun YunmengApp(startRoute: String? = null) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -110,7 +117,8 @@ fun YunmengApp() {
         ) { innerPadding ->
             NavHost(
                 navController = navController,
-                startDestination = Routes.BOOKSHELF,
+                // 压测包带 extra 时直达指定根页面，否则照常从书架起
+                startDestination = startRoute ?: Routes.BOOKSHELF,
                 modifier = Modifier.padding(innerPadding),
                 // 页面切换直接换，不做滑动或淡入淡出：站点内容本身有加载态，
                 // 过渡动画只会额外多出一段「页面在动、内容还没来」的等待观感。
