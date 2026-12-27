@@ -211,8 +211,13 @@ private val WEAK_CHAPTER_TITLE = Regex(
         ")[\\s\\u3000]*$",
 )
 
-/** 以这些标点收尾的行更像正文句子，弱标记据此排除。 */
-private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
+/**
+ * 行尾是这些符号的一律判为正文句子。
+ *
+ * 问号不在其中：章节名常写成「第2章 我不会是反派吧？」，带问号仍然算章节；
+ * 而句号、逗号、感叹号收尾的短行基本都是叙述句。
+ */
+private val NON_TITLE_TAILS = setOf('。', '，', '！', '；', '…', '”', '）', '》')
 
 /**
  * 把导入的整本文本拆成多章。
@@ -232,13 +237,11 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
 
     for (line in text.lines()) {
         val trimmed = line.trim()
-        val looksLikeSentence = trimmed.lastOrNull() in SENTENCE_TAILS
+        val endsWithSentenceMark = trimmed.lastOrNull() in NON_TITLE_TAILS
         val isChapterTitle = trimmed.isNotEmpty() &&
             trimmed.length <= 50 &&
-            (
-                STRONG_CHAPTER_TITLE.matches(trimmed) ||
-                    (!looksLikeSentence && WEAK_CHAPTER_TITLE.matches(trimmed))
-                )
+            !endsWithSentenceMark &&
+            (STRONG_CHAPTER_TITLE.matches(trimmed) || WEAK_CHAPTER_TITLE.matches(trimmed))
         if (isChapterTitle) {
             flush()
             currentTitle = trimmed
