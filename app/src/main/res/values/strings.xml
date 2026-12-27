@@ -496,6 +496,13 @@
     <string name="editor_more_name_gen">随机取名</string>
     <string name="name_gen_title">随机取名</string>
     
+    
+    <string name="name_gen_role_label">角色定位</string>
+    <string name="name_gen_role_any">不限</string>
+    <string name="name_gen_role_elder">长者·师傅</string>
+    <string name="name_gen_role_villain">反派</string>
+    <string name="name_gen_role_youth">少年</string>
+    <string name="name_gen_role_female_elder">女性长辈</string>
     <string name="name_gen_surname">姓氏</string>
     <string name="name_gen_surname_hint">留空则随机</string>
     <string name="name_gen_given_label">名字字数</string>

@@ -19,6 +19,7 @@ import com.Yunmeng.love.core.theme.ThemePreferences
 import com.Yunmeng.love.core.sync.WebDavClient
 import com.Yunmeng.love.core.translate.TranslateClient
 import com.Yunmeng.love.core.translate.TranslatePreferences
+import com.Yunmeng.love.core.naming.NamePreferences
 
 /**
  * 手动依赖容器。以最小依赖链承载 Room/KSP 生成链路，
@@ -51,6 +52,9 @@ class AppContainer(context: Context) {
 
     /** 写作台排版偏好：设置页的全局字体也会写进这里，两处正文保持一致。 */
     val editorPreferences: EditorPreferences by lazy { EditorPreferences(appContext) }
+
+    /** 取名面板的偏好，与编辑器偏好分开存。 */
+    val namePreferences: NamePreferences by lazy { NamePreferences(appContext) }
 
     /** 作品封面文件仓库，数据库只存文件名，文件本体由它管理。 */
     val coverStore: CoverStore by lazy { CoverStore(appContext) }

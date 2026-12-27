@@ -50,6 +50,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.naming.NameGender
+import com.Yunmeng.love.core.naming.NameRole
+import com.Yunmeng.love.core.naming.NameGenSettings
 
 
 
@@ -71,12 +73,42 @@ fun NameGenDialog(
     val dao = application.container.generatedNameDao
     val scope = rememberCoroutineScope()
 
+    val namePreferences = application.container.namePreferences
+    val stored by namePreferences.settings.collectAsStateWithLifecycle(
+        initialValue = NameGenSettings(),
+    )
+
     var style by remember { mutableStateOf(NameStyle.Classic) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
-    // 姓氏留空表示随机；名字字数 0 表示不限；性别只影响候选字优先级
+    // 姓氏留空表示随机；名字字数 0 表示不限；性别与角色只影响候选字优先级
     var surname by remember { mutableStateOf("") }
     var givenLength by remember { mutableIntStateOf(0) }
     var gender by remember { mutableStateOf(NameGender.Any) }
+    var role by remember { mutableStateOf(NameRole.Any) }
+    var restored by remember { mutableStateOf(false) }
+
+    // 首次打开沿用上次的设置，之后每次改动都写回
+    LaunchedEffect(stored) {
+        if (restored) return@LaunchedEffect
+        restored = true
+        style = NameStyle.ofKey(stored.styleKey)
+        surname = stored.surname
+        givenLength = stored.givenLength
+        gender = NameGender.ofKey(stored.genderKey)
+        role = NameRole.ofKey(stored.roleKey)
+    }
+    LaunchedEffect(style, surname, givenLength, gender, role) {
+        if (!restored) return@LaunchedEffect
+        namePreferences.save(
+            NameGenSettings(
+                styleKey = style.key,
+                surname = surname,
+                givenLength = givenLength,
+                genderKey = gender.key,
+                roleKey = role.key,
+            ),
+        )
+    }
 
     fun regenerate() {
         scope.launch {
@@ -88,6 +120,7 @@ fun NameGenDialog(
                 surname = surname,
                 givenLength = givenLength,
                 gender = gender,
+                role = role,
             )
             if (names.isNotEmpty()) {
                 val now = System.currentTimeMillis()
@@ -179,6 +212,29 @@ fun NameGenDialog(
                         FilterChip(
                             selected = gender == value,
                             onClick = { gender = value },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = stringResource(R.string.name_gen_role_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        NameRole.Any to R.string.name_gen_role_any,
+                        NameRole.Elder to R.string.name_gen_role_elder,
+                        NameRole.Villain to R.string.name_gen_role_villain,
+                        NameRole.Youth to R.string.name_gen_role_youth,
+                        NameRole.FemaleElder to R.string.name_gen_role_female_elder,
+                    ).forEach { (value, labelRes) ->
+                        FilterChip(
+                            selected = role == value,
+                            onClick = { role = value },
                             label = { Text(stringResource(labelRes)) },
                         )
                     }

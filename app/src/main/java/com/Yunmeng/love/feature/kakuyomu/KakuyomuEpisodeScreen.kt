@@ -63,6 +63,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
+import com.Yunmeng.love.feature.reader.ReaderPagingController
 
 /**
  * 正文页：一话正文，与章节编辑器的阅读模式完全同源（样式、分页、翻页交互、页码位置一致）。
@@ -457,8 +458,10 @@ private fun EpisodeReaderBody(
     val editorStyle by application.container.editorPreferences.style
         .collectAsStateWithLifecycle(initialValue = EditorStyle())
     val readerStyles = rememberEditorReaderTextStyles(chapterText = text, style = editorStyle)
-    var pages by remember(text) { mutableStateOf<List<ReaderPage>>(emptyList()) }
-    var pageIndex by remember(text) { mutableIntStateOf(0) }
+    // 与章节编辑器阅读共用同一套翻页规则：分页带内容标识、换话冻结页码、回翻停末页
+    val paging = remember(text) { ReaderPagingController() }
+    val pages = paging.pages
+    val pageIndex = paging.pageIndex
     var restored by remember(text) { mutableStateOf(false) }
     // 从下一话往回翻进来的话要停在上一话真正的末页。LAST_PAGE 只是占位，真实页数要等分页完
     // 才知道，而分页会随译文替换、字体与可用高度再算一次，页数可能先少一页再补齐；
@@ -467,19 +470,23 @@ private fun EpisodeReaderBody(
         mutableStateOf(initialPage == KakuyomuEpisodeViewModel.LAST_PAGE)
     }
     // 分页完成后回到上次读到的那一页；译文替换原文后重新分页时只做越界收敛，不再跳回。
-    LaunchedEffect(pages, initialPage, pinnedToLastPage) {
+    LaunchedEffect(pages, paging.pagesKey, initialPage, pinnedToLastPage, text) {
+        if (!paging.isReady(text)) return@LaunchedEffect
         if (pages.isEmpty()) return@LaunchedEffect
-        val safe = pageIndex.coerceIn(0, pages.lastIndex)
         when {
             pinnedToLastPage -> {
-                pageIndex = pages.lastIndex
+                paging.jumpTo(pages.lastIndex)
                 restored = true
             }
             !restored -> {
-                pageIndex = initialPage.coerceIn(0, pages.lastIndex)
+                val target = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
+                paging.jumpTo(target)
                 restored = true
             }
-            safe != pageIndex -> pageIndex = safe
+            else -> {
+                // 页码越界（译文替换导致页数变化）时收敛
+                if (pageIndex > pages.lastIndex) paging.jumpTo(pages.lastIndex)
+            }
         }
     }
     LaunchedEffect(pageIndex, restored) {
@@ -492,21 +499,20 @@ private fun EpisodeReaderBody(
         lineRuleColor = readerStyles.lineRuleColor,
         pageIndex = pageIndex,
         emptyText = stringResource(R.string.reader_chapter_empty),
-        onPaginated = { paginated -> pages = paginated },
+        onPaginated = { paginated -> paging.onPaginated(text, paginated) },
         onRequestPage = { delta ->
-            val target = pageIndex + delta
-            val next = content.next
-            val previous = content.previous
-            when {
-                target in pages.indices -> {
-                    pinnedToLastPage = false
-                    pageIndex = target
-                }
-                delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
-                delta < 0 && previous != null -> {
-                    // 从下一话往回翻：上一话要停在它最后一页，不是它自己上次读到的第一页。
-                    onMarkEntryFromNext(previous.id)
-                    onOpenEpisode(workId, previous.id, previous.title)
+            if (paging.turn(delta)) {
+                pinnedToLastPage = false
+            } else {
+                val next = content.next
+                val previous = content.previous
+                when {
+                    delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
+                    delta < 0 && previous != null -> {
+                        // 从下一话往回翻：上一话要停在它最后一页，不是它自己上次读到的第一页。
+                        onMarkEntryFromNext(previous.id)
+                        onOpenEpisode(workId, previous.id, previous.title)
+                    }
                 }
             }
         },

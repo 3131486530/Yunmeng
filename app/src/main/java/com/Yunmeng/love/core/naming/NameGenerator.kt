@@ -14,6 +14,36 @@ enum class NameGender(val key: String) {
     }
 }
 
+/** 角色定位：比性别更贴近写作场景，同样只影响候选字优先级。 */
+enum class NameRole(val key: String) {
+    Any("any"),
+
+    /** 长者、师傅一类，字面偏稳重。 */
+    Elder("elder"),
+
+    /** 反派，字面偏凌厉阴冷。 */
+    Villain("villain"),
+
+    /** 少年主角一类，字面清爽。 */
+    Youth("youth"),
+
+    /** 女性长辈，字面偏温厚。 */
+    FemaleElder("female_elder"),
+    ;
+
+    companion object {
+        fun ofKey(raw: String?): NameRole = entries.firstOrNull { it.key == raw } ?: Any
+    }
+}
+
+/** 各角色定位的倾向用字。 */
+private val ROLE_CHARS: Map<NameRole, String> = mapOf(
+    NameRole.Elder to "德仁厚重恒伯翁公长元明清正守承朴远山松鹤",
+    NameRole.Villain to "枭煞厉戾屠戮幽冥鬼邪狂傲寒刺锋shadow",
+    NameRole.Youth to "轩宇晨风清朗阳光逸飞扬帆初行野舟",
+    NameRole.FemaleElder to "淑贤惠慈蓉嬷嬷婉和顺贞静兰芝",
+)
+
 /** 偏男性用字，用于在词池里优先挑选。 */
 private const val MALE_CHARS =
     "伟强军磊勇毅刚峰豪杰斌鹏浩然的轩泽宇俊天佑嘉昊越铭轩霆毅锋震宇"
@@ -149,6 +179,14 @@ object NameGenerator {
 
     private const val MAX_ATTEMPTS_PER_NAME = 40
 
+    /** 按角色定位挑候选字，同样命中不到就退回原词池。 */
+    private fun preferRole(pool: List<String>, role: NameRole): List<String> {
+        if (role == NameRole.Any) return pool
+        val chars = ROLE_CHARS[role] ?: return pool
+        val preferred = pool.filter { it in chars }
+        return preferred.ifEmpty { pool }
+    }
+
     /** 按性别倾向挑候选字：命中不到就退回完整词池，保证还能生成。 */
     private fun preferGender(pool: List<String>, gender: NameGender): List<String> {
         val chars = when (gender) {
@@ -174,13 +212,14 @@ object NameGenerator {
         surname: String? = null,
         givenLength: Int = 0,
         gender: NameGender = NameGender.Any,
+        role: NameRole = NameRole.Any,
         random: Random = Random.Default,
     ): List<String> {
         if (count <= 0) return emptyList()
         val pool = NamePools.poolOf(style)
         val surnames = pool.surnames.filter { it.isNotBlank() }
-        val firstPool = preferGender(pool.first.filter { it.isNotBlank() }, gender)
-        val secondPool = preferGender(pool.second.filter { it.isNotBlank() }, gender)
+        val firstPool = preferRole(preferGender(pool.first.filter { it.isNotBlank() }, gender), role)
+        val secondPool = preferRole(preferGender(pool.second.filter { it.isNotBlank() }, gender), role)
         val fixedSurname = surname?.trim()?.takeIf { it.isNotEmpty() }
         if (surnames.isEmpty() && fixedSurname == null) return emptyList()
         if (firstPool.isEmpty() || secondPool.isEmpty()) return emptyList()
