@@ -61,6 +61,16 @@ class BaselineProfileGenerator {
                 label = "阅读正文页",
                 flipPages = true,
             )
+            // 编辑器主链路是「点正文 → 打字」，输入变换、光标绘制、IME 与排版测量都在这条路上。
+            // 上面那段点书架进编辑器的链路在无 GPU 模拟器上一直拿不到章节卡片，
+            // 所以这里同样用直达：落地后聚焦正文再逐个按键，把输入路径真正走一遍。
+            collectDirectEntry(
+                device = device,
+                route = ROUTE_EDITOR_DEEP,
+                anchorTag = EDITOR_BODY,
+                label = "编辑器正文",
+                typeChars = true,
+            )
 
             // 回到不带 extra 的干净冷启动实例，再继续走「书架 → 作品页 → 编辑器」的点击链路
             runCatching { device.executeShellCommand("am start -n $PACKAGE_NAME/.MainActivity") }
@@ -149,6 +159,7 @@ class BaselineProfileGenerator {
         anchorTag: String,
         label: String,
         flipPages: Boolean = false,
+        typeChars: Boolean = false,
     ) {
         val started = runCatching {
             device.executeShellCommand(
@@ -177,6 +188,21 @@ class BaselineProfileGenerator {
                     bounds.centerY(),
                     12,
                 )
+                device.waitForIdle()
+            }
+        }
+        // 编辑器：先点正文让输入框拿到焦点，再逐个按键。
+        // 每个按键都会重跑一遍显示变换、光标定位与整篇排版测量，正是要做 AOT 的热点。
+        if (typeChars) {
+            val body = device.findObject(By.res(anchorTag))
+            if (body == null) {
+                println("降级：直达$label 后正文输入区已不可见，跳过打字场景")
+            } else {
+                body.click()
+                device.waitForIdle()
+                repeat(TYPED_CHARS) {
+                    device.pressKeyCode(KeyEvent.KEYCODE_A)
+                }
                 device.waitForIdle()
             }
         }
@@ -234,6 +260,13 @@ class BaselineProfileGenerator {
          * 这个值不是最终路由，压测包里会先查库拿作品 ID 与章节 ID，再拼成 reader/{novelId}?chapterId={chapterId}。
          */
         const val ROUTE_READER_DEEP = "reader_deep"
+
+        /**
+         * 与 MainActivity.BENCH_ROUTE_EDITOR_DEEP 一致：章节编辑器正文。
+         *
+         * 同样不是最终路由，压测包里先查库拿作品 ID 与章节 ID，再拼成 editor/{novelId}/{chapterId}。
+         */
+        const val ROUTE_EDITOR_DEEP = "editor_deep"
 
         /** 直达后等落点锚点的上限，模拟器慢，给得比普通锚点更宽。 */
         const val DIRECT_ENTRY_WAIT_MS = 20_000L

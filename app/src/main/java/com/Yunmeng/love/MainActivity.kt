@@ -102,21 +102,29 @@ class MainActivity : ComponentActivity() {
         Routes.READER -> Routes.READER
         // 正文页要作品与章节 ID，先落在阅读器主页，再由 deepLinkRoute 推入
         BENCH_ROUTE_READER_DEEP -> Routes.READER
+        // 编辑器同样要作品与章节 ID，起点就是书架，等 NavHost 挂好再推入
         else -> null
     }
 
-    /** 起始页之后再推入的路由：目前只有阅读正文页需要。 */
-    private fun benchmarkDeepLinkRoute(requested: String?): String? =
-        if (requested == BENCH_ROUTE_READER_DEEP) benchmarkReaderDeepRoute() else null
+    /** 起始页之后再推入的路由：正文页与编辑器都需要作品与章节 ID。 */
+    private fun benchmarkDeepLinkRoute(requested: String?): String? = when (requested) {
+        BENCH_ROUTE_READER_DEEP -> benchmarkChapterRoute { novelId, chapterId ->
+            Routes.reader(novelId, chapterId)
+        }
+        BENCH_ROUTE_EDITOR_DEEP -> benchmarkChapterRoute { novelId, chapterId ->
+            Routes.editor(novelId, chapterId)
+        }
+        else -> null
+    }
 
     /**
-     * 阅读正文页不是根路由，必须带 novelId 与 chapterId，没法像写作台那样写死。
+     * 阅读正文页与编辑器都不是根路由，必须带 novelId 与 chapterId，没法像写作台那样写死。
      *
-     * 采集前播种已经建好一本书和一章，这里直接从库里取最新一本书的第一章拼出实际路由。
-     * 取不到（空库、超时、数据库异常）返回 null：调用方已经落在阅读器主页，
-     * 不会推入正文页，但整个采集流程不受影响。
+     * 采集前播种已经建好一本书和一章，这里直接从库里取最新一本书的第一章、按调用方给的
+     * 路由构造函数拼出实际路由。取不到（空库、超时、数据库异常）返回 null：
+     * 调用方仍停在起始页，不会推入，但整个采集流程不受影响。
      */
-    private fun benchmarkReaderDeepRoute(): String? {
+    private fun benchmarkChapterRoute(build: (Long, Long) -> String): String? {
         val appContainer = (application as YunmengApplication).container
         return runCatching {
             runBlocking {
@@ -125,7 +133,7 @@ class MainActivity : ComponentActivity() {
                         ?: return@withTimeoutOrNull null
                     val chapter = appContainer.chapterDao.firstChapterOf(novel.id)
                         ?: return@withTimeoutOrNull null
-                    Routes.reader(novel.id, chapter.id)
+                    build(novel.id, chapter.id)
                 }
             }
         }.getOrNull()
@@ -142,6 +150,14 @@ class MainActivity : ComponentActivity() {
          * 现查数据库拼出来。与 BaselineProfileGenerator 里的 ROUTE_READER_DEEP 必须保持一致。
          */
         const val BENCH_ROUTE_READER_DEEP = "reader_deep"
+
+        /**
+         * 压测直达：落到章节编辑器正文。
+         *
+         * 与 reader_deep 一样由 [benchmarkChapterRoute] 现查数据库拼出 editor/{novelId}/{chapterId}。
+         * 与 BaselineProfileGenerator 里的 ROUTE_EDITOR_DEEP 必须保持一致。
+         */
+        const val BENCH_ROUTE_EDITOR_DEEP = "editor_deep"
 
         /** 拼阅读正文路由时查库的上限，超时直接退回阅读器主页，避免拖住首帧 */
         private const val BENCH_ROUTE_LOOKUP_TIMEOUT_MS = 3_000L
