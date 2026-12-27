@@ -114,7 +114,13 @@ fun ReaderScreen(
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.reader_title),
             )
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    // 压测锚点：直达入口落到阅读器主页后靠它确认页面已就绪
+                    .testTag(BenchmarkTags.READER_HOME),
+            ) {
                 if (novels.isEmpty()) {
                     ReaderEmpty(modifier = Modifier.padding(padding))
                 } else {
