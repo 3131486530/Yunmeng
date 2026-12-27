@@ -109,6 +109,7 @@ import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.ToggleFloatingActionButton
 import com.Yunmeng.love.feature.editor.EditorIconButton
+import com.Yunmeng.love.core.text.decodeTextBytes
 
 
 
@@ -176,8 +177,9 @@ fun BookshelfScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val name = queryDisplayName(context, uri)
+        // 中文 txt 很多是 GBK/ANSI，按 UTF-8 直接读会整本乱码，这里先嗅探编码再解码
         val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            context.contentResolver.openInputStream(uri)?.use { decodeTextBytes(it.readBytes()) }
         }.getOrNull()
         if (!text.isNullOrBlank()) {
             viewModel.importNovel(fileName = name, content = text)
