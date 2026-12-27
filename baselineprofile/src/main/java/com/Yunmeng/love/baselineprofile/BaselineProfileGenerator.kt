@@ -149,6 +149,9 @@ private const val SEED_CHAPTER_TITLE = "第一章"
 
 private const val SEED_WAIT_MS = 25_000L
 
+/** 冷启动等首屏的上限，模拟器首帧慢，给足 90 秒。 */
+private const val SEED_LAUNCH_MS = 90_000L
+
 /** Compose 的可编辑文本在无障碍树里就是 EditText 类名。 */
 private const val EDIT_FIELD_CLASS = "android.widget.EditText"
 
@@ -159,10 +162,10 @@ private const val EDIT_FIELD_CLASS = "android.widget.EditText"
  * 所以靠界面状态判断：书架已经有卡片就直接返回，播种逻辑天然幂等。
  */
 private fun seedLibraryIfNeeded(device: UiDevice) {
-    device.executeShellCommand("am start -W -n $SEED_PACKAGE/.MainActivity")
-    device.waitForIdle()
+    device.launchAndAwaitBookshelf()
 
-    if (device.wait(Until.hasObject(By.res(BOOKSHELF_CARD_TAG)), 3_000L)) {
+    // 已经有作品就不用再播种
+    if (device.hasObject(By.res(BOOKSHELF_CARD_TAG))) {
         device.pressHome()
         device.waitForIdle()
         return
@@ -238,6 +241,27 @@ private fun UiDevice.seedBodyText() {
     waitForIdle()
 }
 
+/**
+ * 冷启动应用并等书架真正画出来。
+ *
+ * 无 GPU 的模拟器首帧动辄二三十秒，固定等一个短时窗会把“还没画完”误判成
+ * “界面变了”，整轮采集白跑；这里放宽到 90 秒，中途再补一次 am start 拉起。
+ */
+private fun UiDevice.launchAndAwaitBookshelf() {
+    executeShellCommand("am start -W -n $SEED_PACKAGE/.MainActivity")
+    waitForIdle()
+    var waited = 0L
+    while (waited < SEED_LAUNCH_MS) {
+        if (hasObject(By.res(BOOKSHELF_CARD_TAG)) || hasObject(By.text(CREATE_NOVEL_TEXT))) return
+        if (waited in listOf(30_000L, 60_000L)) {
+            executeShellCommand("am start -W -n $SEED_PACKAGE/.MainActivity")
+        }
+        Thread.sleep(2_000L)
+        waited += 2_000L
+    }
+    error("启动后 ${SEED_LAUNCH_MS / 1000} 秒内书架既没有作品卡片也没有创建入口；当前界面文本：${uiTexts()}")
+}
+
 private fun UiDevice.find(selector: BySelector, what: String): UiObject2 {
     return requireNotNull(wait(Until.findObject(selector), SEED_WAIT_MS)) {
         "播种时找不到$what；当前界面文本：${uiTexts()}"
@@ -255,9 +279,14 @@ private fun UiDevice.uiTexts(): String {
         executeShellCommand("uiautomator dump /sdcard/ui_dump.xml >/dev/null 2>&1")
         executeShellCommand("cat /sdcard/ui_dump.xml")
     }.getOrDefault("")
+    // uiautomator dump 在某些镜像上会返回空，附上当前焦点窗口，至少能看出卡在哪个界面
+    val focus = runCatching {
+        executeShellCommand("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").trim().take(400)
+    }.getOrDefault("")
     fun grab(attr: String) =
         Regex("$attr=\"([^\"]+)\"").findAll(dump).map { it.groupValues[1] }.distinct().take(30).toList()
-    return runCatching { "text=${grab("text")} desc=${grab("content-desc")}" }.getOrDefault(dump.take(2_000))
+    val texts = runCatching { "text=${grab("text")} desc=${grab("content-desc")}" }.getOrDefault(dump.take(2_000))
+    return "$texts focus=[$focus]"
 }
 
 private fun UiDevice.clickText(text: String) {
