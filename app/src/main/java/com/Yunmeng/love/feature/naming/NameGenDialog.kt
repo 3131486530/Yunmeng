@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.naming.NameGender
 import com.Yunmeng.love.core.naming.NameRole
 import com.Yunmeng.love.core.naming.NameGenSettings
+import androidx.compose.runtime.LaunchedEffect
 
 
 
