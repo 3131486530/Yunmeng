@@ -71,8 +71,8 @@ class ReadingViewModel(
 
     /** 当前章节正文：按块读取后拼接，避免单章过大时读取崩溃。 */
     val currentChapterText: StateFlow<String> =
-        _currentChapterId
-            .map { id -> if (id == null) "" else chapterDao.readChapterContent(id) }
+        currentChapter
+            .map { chapter -> chapter?.let { chapterDao.readChapterContent(it.id) }.orEmpty() }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000L),

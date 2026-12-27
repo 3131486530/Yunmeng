@@ -212,12 +212,12 @@ private val WEAK_CHAPTER_TITLE = Regex(
 )
 
 /**
- * 行尾是这些符号的一律判为正文句子。
+ * 弱标记的唯一排除项：句号。
  *
- * 问号不在其中：章节名常写成「第2章 我不会是反派吧？」，带问号仍然算章节；
- * 而句号、逗号、感叹号收尾的短行基本都是叙述句。
+ * 强标记（第X章、Chapter N、序章番外等）本身已经能确认是章节，结尾带感叹号、括号都不影响；
+ * 弱标记（数字开头）只排除句号收尾的叙述句，避免把「3个人走了进来。」误当标题。
  */
-private val NON_TITLE_TAILS = setOf('。', '，', '！', '；', '…', '”', '）', '》')
+private const val SENTENCE_TAIL = '。'
 
 /**
  * 把导入的整本文本拆成多章。
@@ -236,18 +236,22 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
     }
 
     for (line in text.lines()) {
+        // 行首缩进与空行一律丢掉：显示层会按段落统一补缩进和空行，
+        // 原文自带的缩进会让排版误判为「已经缩进过的行」而不再补空行。
         val trimmed = line.trim()
-        val endsWithSentenceMark = trimmed.lastOrNull() in NON_TITLE_TAILS
-        val isChapterTitle = trimmed.isNotEmpty() &&
-            trimmed.length <= 50 &&
-            !endsWithSentenceMark &&
-            (STRONG_CHAPTER_TITLE.matches(trimmed) || WEAK_CHAPTER_TITLE.matches(trimmed))
+        if (trimmed.isEmpty()) continue
+        val isChapterTitle = trimmed.length <= 50 &&
+            (
+                // 强标记不看结尾标点：第1章 穿越啦！ 也算章节
+                STRONG_CHAPTER_TITLE.matches(trimmed) ||
+                    (trimmed.lastOrNull() != SENTENCE_TAIL && WEAK_CHAPTER_TITLE.matches(trimmed))
+                )
         if (isChapterTitle) {
             flush()
             currentTitle = trimmed
         } else {
             if (buffer.isNotEmpty()) buffer.append('\n')
-            buffer.append(line)
+            buffer.append(trimmed)
         }
     }
     flush()
