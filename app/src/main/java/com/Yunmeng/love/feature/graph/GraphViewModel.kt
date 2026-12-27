@@ -59,9 +59,6 @@ class GraphViewModel(
         return out.toString()
     }
 
-    private companion object {
-        const val NODE_BODY_CHUNK = 128 * 1024
-    }
 
     private val dragOverrides = MutableStateFlow<Map<Long, Offset>>(emptyMap())
 
@@ -334,5 +331,8 @@ class GraphViewModel(
 
         /** 抬指后等待数据库回流的兜底时长，超时也撤掉覆盖层，避免覆盖永久残留。 */
         private const val DRAG_SETTLE_TIMEOUT_MS = 1500L
+
+        /** 备注分段读取的块大小，远小于 CursorWindow 的 2MB 上限。 */
+        private const val NODE_BODY_CHUNK = 128 * 1024
     }
 }
