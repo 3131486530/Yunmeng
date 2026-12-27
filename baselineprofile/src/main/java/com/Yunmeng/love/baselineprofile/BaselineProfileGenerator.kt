@@ -121,6 +121,9 @@ private fun UiDevice.scrollDownOnce() {
 /** 书架空状态的主按钮。 */
 private const val CREATE_NOVEL_TEXT = "新建小说"
 
+/** 书架右下角新建入口的无障碍描述。 */
+private const val CREATE_NOVEL_DESC = "新建作品"
+
 /** 作品页顶栏新建章节图标的无障碍描述。 */
 private const val NEW_CHAPTER_DESC = "新建章节"
 
@@ -136,7 +139,7 @@ private const val SEED_PACKAGE = "com.Yunmeng.love"
 /** 播种用章节名。 */
 private const val SEED_CHAPTER_TITLE = "第一章"
 
-private const val SEED_WAIT_MS = 15_000L
+private const val SEED_WAIT_MS = 25_000L
 
 /** Compose 的可编辑文本在无障碍树里就是 EditText 类名。 */
 private const val EDIT_FIELD_CLASS = "android.widget.EditText"
@@ -157,8 +160,12 @@ private fun seedLibraryIfNeeded(device: UiDevice) {
         return
     }
 
-    // 1. 书架空状态 → 新建小说
-    device.find(By.text(CREATE_NOVEL_TEXT), "书架空状态的「$CREATE_NOVEL_TEXT」按钮").click()
+    // 1. 书架空状态 → 新建小说。空状态按钮和右下角 FAB 文案不同，两者都认：
+    //    首次冷启动在模拟器上可能还停在过渡态，多给一个入口就少一次整轮采集白跑。
+    val createEntry = device.wait(Until.findObject(By.text(CREATE_NOVEL_TEXT)), SEED_WAIT_MS)
+        ?: device.wait(Until.findObject(By.desc(CREATE_NOVEL_DESC)), SEED_WAIT_MS)
+        ?: error("播种时找不到创建入口；当前界面文本：${device.uiTexts()}")
+    createEntry.click()
     device.waitForIdle()
 
     // 2. 弹窗里填作品名
@@ -213,13 +220,29 @@ private fun UiDevice.seedBodyText() {
 
 private fun UiDevice.find(selector: BySelector, what: String): UiObject2 {
     return requireNotNull(wait(Until.findObject(selector), SEED_WAIT_MS)) {
-        "播种时找不到$what"
+        "播种时找不到$what；当前界面文本：${uiTexts()}"
     }
+}
+
+/**
+ * 把当前窗口的文本与无障碍描述抓成一行。
+ *
+ * 采集跑在一次性模拟器里，失败后没法再回看现场；把界面现状塞进断言信息，
+ * 失败日志里就能直接看到卡在哪一屏，省掉一整轮重跑。
+ */
+private fun UiDevice.uiTexts(): String {
+    val dump = runCatching {
+        executeShellCommand("uiautomator dump /sdcard/ui_dump.xml >/dev/null 2>&1")
+        executeShellCommand("cat /sdcard/ui_dump.xml")
+    }.getOrDefault("")
+    fun grab(attr: String) =
+        Regex("$attr=\"([^\"]+)\"").findAll(dump).map { it.groupValues[1] }.distinct().take(30).toList()
+    return runCatching { "text=${grab("text")} desc=${grab("content-desc")}" }.getOrDefault(dump.take(2_000))
 }
 
 private fun UiDevice.clickText(text: String) {
     val node = requireNotNull(wait(Until.findObject(By.text(text)), SEED_WAIT_MS)) {
-        "播种时找不到文案为「$text」的按钮"
+        "播种时找不到文案为「$text」的按钮；当前界面文本：${uiTexts()}"
     }
     node.click()
     waitForIdle()
