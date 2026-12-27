@@ -383,6 +383,19 @@ class EditorViewModel(
 
     // ---- 插入符号栏 ----
 
+    /** 从取名面板插入一个人名到光标处，有选区时替换选区。 */
+    fun insertName(name: String) {
+        if (name.isBlank()) return
+        val source = textState.text
+        val sel = textState.selection
+        val start = minOf(sel.start, sel.end).coerceIn(0, source.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, source.length)
+        editText {
+            replace(start, end, name)
+            selection = TextRange(start + name.length)
+        }
+    }
+
     /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
     fun insertSymbol(symbol: EditorSymbol) {
         val source = textState.text

@@ -48,6 +48,8 @@ import com.Yunmeng.love.core.naming.NameGenerator
 import com.Yunmeng.love.core.naming.NameStyle
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import kotlinx.coroutines.launch
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableIntStateOf
 
 
 
@@ -60,7 +62,10 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NameGenDialog(onDismiss: () -> Unit) {
+fun NameGenDialog(
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
     val context = LocalContext.current
     val application = context.applicationContext as YunmengApplication
     val dao = application.container.generatedNameDao
@@ -68,12 +73,23 @@ fun NameGenDialog(onDismiss: () -> Unit) {
 
     var style by remember { mutableStateOf(NameStyle.Classic) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
+    // 姓氏留空表示随机；名字字数 0 表示不限；性别只影响候选字优先级
+    var surname by remember { mutableStateOf("") }
+    var givenLength by remember { mutableIntStateOf(0) }
+    var gender by remember { mutableStateOf(NameGender.Any) }
     val saved by dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
 
     fun regenerate() {
         scope.launch {
             val exclude = dao.listNames().toSet()
-            val names = NameGenerator.generate(style = style, count = BATCH_SIZE, exclude = exclude)
+            val names = NameGenerator.generate(
+                style = style,
+                count = BATCH_SIZE,
+                exclude = exclude,
+                surname = surname,
+                givenLength = givenLength,
+                gender = gender,
+            )
             if (names.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 dao.insertIgnore(
@@ -122,6 +138,58 @@ fun NameGenDialog(onDismiss: () -> Unit) {
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = surname,
+                    onValueChange = { input -> surname = input.take(4) },
+                    label = { Text(stringResource(R.string.name_gen_surname)) },
+                    placeholder = { Text(stringResource(R.string.name_gen_surname_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = stringResource(R.string.name_gen_given_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        0 to R.string.name_gen_given_any,
+                        1 to R.string.name_gen_given_one,
+                        2 to R.string.name_gen_given_two,
+                    ).forEach { (value, labelRes) ->
+                        FilterChip(
+                            selected = givenLength == value,
+                            onClick = { givenLength = value },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = stringResource(R.string.name_gen_gender_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        NameGender.Any to R.string.name_gen_gender_any,
+                        NameGender.Male to R.string.name_gen_gender_male,
+                        NameGender.Female to R.string.name_gen_gender_female,
+                    ).forEach { (value, labelRes) ->
+                        FilterChip(
+                            selected = gender == value,
+                            onClick = { gender = value },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,11 +220,18 @@ fun NameGenDialog(onDismiss: () -> Unit) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         batch.forEach { name ->
                             AssistChip(
-                                onClick = { copyName(context, name) },
+                                // 点名字直接插入正文，比复制粘贴少一步
+                                onClick = { onPick(name) },
                                 label = { Text(name) },
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.name_gen_pick_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))

@@ -2,6 +2,26 @@ package com.Yunmeng.love.core.naming
 
 import kotlin.random.Random
 
+/** 名字性别倾向。 */
+enum class NameGender(val key: String) {
+    Any("any"),
+    Male("male"),
+    Female("female"),
+    ;
+
+    companion object {
+        fun ofKey(raw: String?): NameGender = entries.firstOrNull { it.key == raw } ?: Any
+    }
+}
+
+/** 偏男性用字，用于在词池里优先挑选。 */
+private const val MALE_CHARS =
+    "伟强军磊勇毅刚峰豪杰斌鹏浩然的轩泽宇俊天佑嘉昊越铭轩霆毅锋震宇"
+
+/** 偏女性用字。 */
+private const val FEMALE_CHARS =
+    "芳娟敏静丽艳娜秀霞玲桂兰凤洁梅琳雪琴思雨欣怡雅梦瑶佳颖诗芷若婉清语嫣萱"
+
 /** 取名风格。 */
 enum class NameStyle(val key: String) {
     Classic("classic"),
@@ -129,31 +149,59 @@ object NameGenerator {
 
     private const val MAX_ATTEMPTS_PER_NAME = 40
 
+    /** 按性别倾向挑候选字：命中不到就退回完整词池，保证还能生成。 */
+    private fun preferGender(pool: List<String>, gender: NameGender): List<String> {
+        val chars = when (gender) {
+            NameGender.Any -> return pool
+            NameGender.Male -> MALE_CHARS
+            NameGender.Female -> FEMALE_CHARS
+        }
+        val preferred = pool.filter { it in chars }
+        return preferred.ifEmpty { pool }
+    }
+
+    /**
+     * 生成人名。
+     *
+     * @param surname 指定姓氏，留空则从词池随机取
+     * @param givenLength 名的字数：0 不限、1 单字、2 双字
+     * @param gender 性别倾向，只影响候选字的优先级，词池不足时仍可回退
+     */
     fun generate(
         style: NameStyle,
         count: Int,
         exclude: Set<String> = emptySet(),
+        surname: String? = null,
+        givenLength: Int = 0,
+        gender: NameGender = NameGender.Any,
         random: Random = Random.Default,
     ): List<String> {
         if (count <= 0) return emptyList()
         val pool = NamePools.poolOf(style)
         val surnames = pool.surnames.filter { it.isNotBlank() }
-        val first = pool.first.filter { it.isNotBlank() }
-        val second = pool.second.filter { it.isNotBlank() }
-        if (surnames.isEmpty() || first.isEmpty() || second.isEmpty()) return emptyList()
+        val firstPool = preferGender(pool.first.filter { it.isNotBlank() }, gender)
+        val secondPool = preferGender(pool.second.filter { it.isNotBlank() }, gender)
+        val fixedSurname = surname?.trim()?.takeIf { it.isNotEmpty() }
+        if (surnames.isEmpty() && fixedSurname == null) return emptyList()
+        if (firstPool.isEmpty() || secondPool.isEmpty()) return emptyList()
+        val surnameSource = fixedSurname?.let { listOf(it) } ?: surnames
 
         val picked = LinkedHashSet<String>()
         var attempts = 0
         val limit = count * MAX_ATTEMPTS_PER_NAME
         while (picked.size < count && attempts < limit) {
             attempts++
-            val surname = surnames[random.nextInt(surnames.size)]
-            val given = if (random.nextInt(10) < 3) {
-                first[random.nextInt(first.size)]
-            } else {
-                first[random.nextInt(first.size)] + second[random.nextInt(second.size)]
+            val pickedSurname = surnameSource[random.nextInt(surnameSource.size)]
+            val given = when (givenLength) {
+                1 -> firstPool[random.nextInt(firstPool.size)]
+                2 -> firstPool[random.nextInt(firstPool.size)] + secondPool[random.nextInt(secondPool.size)]
+                else -> if (random.nextInt(10) < 3) {
+                    firstPool[random.nextInt(firstPool.size)]
+                } else {
+                    firstPool[random.nextInt(firstPool.size)] + secondPool[random.nextInt(secondPool.size)]
+                }
             }
-            val name = surname + given
+            val name = pickedSurname + given
             if (name in exclude || picked.contains(name)) continue
             picked.add(name)
         }

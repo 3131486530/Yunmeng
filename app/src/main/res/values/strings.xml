@@ -495,6 +495,18 @@
     <string name="editor_dialogue_color_gray">灰</string>
     <string name="editor_more_name_gen">随机取名</string>
     <string name="name_gen_title">随机取名</string>
+    
+    <string name="name_gen_surname">姓氏</string>
+    <string name="name_gen_surname_hint">留空则随机</string>
+    <string name="name_gen_given_label">名字字数</string>
+    <string name="name_gen_given_any">不限</string>
+    <string name="name_gen_given_one">单字</string>
+    <string name="name_gen_given_two">双字</string>
+    <string name="name_gen_gender_label">性别</string>
+    <string name="name_gen_gender_any">不限</string>
+    <string name="name_gen_gender_male">偏男</string>
+    <string name="name_gen_gender_female">偏女</string>
+    <string name="name_gen_pick_hint">点名字可直接插入正文</string>
     <string name="name_gen_hint">离线词库生成，点名字即可复制到剪贴板</string>
     <string name="name_gen_close">关闭</string>
     <string name="name_gen_generate">换一批</string>

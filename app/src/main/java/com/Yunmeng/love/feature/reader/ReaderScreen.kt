@@ -254,6 +254,8 @@ fun ReadingScreen(
 
     // 不随章节重置：换章时保留上一章的分页结果，等新章排版回传后再整体替换
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
+    // 当前分页结果属于哪一章；与当前章不一致时冻结页码，避免拿旧章分页算页码
+    var pagesChapterId by remember { mutableStateOf<Long?>(null) }
     var pageIndex by remember { mutableIntStateOf(0) }
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
@@ -362,13 +364,17 @@ fun ReadingScreen(
     }
 
     // 分页结果由阅读模式正文组件回传；页码定位、跨章续读与「上一章回退到末页」仍由阅读页负责。
-    LaunchedEffect(pages, currentChapter?.id) {
+    LaunchedEffect(pages, currentChapter?.id, pagesChapterId) {
+        // 换章途中旧章的分页结果不能用来算页码：那会把「回翻到末页」的意图提前消费掉，
+        // 表现为从第二章左翻，落到第一章的开头。
+        val chapterId = currentChapter?.id ?: return@LaunchedEffect
+        if (pagesChapterId != chapterId) return@LaunchedEffect
         if (pages.isEmpty() || paragraphStarts.isEmpty()) {
             pageIndex = 0
             return@LaunchedEffect
         }
-        val chapterChanged = lastChapterId != currentChapter?.id
-        lastChapterId = currentChapter?.id
+        val chapterChanged = lastChapterId != chapterId
+        lastChapterId = chapterId
         val targetOffset = if (chapterChanged) {
             val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
             paragraphStarts[paragraphIndex]
@@ -413,7 +419,10 @@ fun ReadingScreen(
                     lineRuleColor = lineRuleColor,
                     pageIndex = pageIndex,
                     emptyText = stringResource(R.string.reader_chapter_empty),
-                    onPaginated = { paginated -> pages = paginated },
+                    onPaginated = { paginated ->
+                        pages = paginated
+                        pagesChapterId = currentChapter?.id
+                    },
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,

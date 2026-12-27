@@ -788,7 +788,13 @@ fun EditorScreen(
     }
 
     if (showNameGen) {
-        NameGenDialog(onDismiss = { showNameGen = false })
+        NameGenDialog(
+            onDismiss = { showNameGen = false },
+            onPick = { name ->
+                viewModel.insertName(name)
+                showNameGen = false
+            },
+        )
     }
 
     EditorQuickActionsSheet(
