@@ -26,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,7 +36,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
-import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
@@ -79,8 +77,6 @@ fun WorkspaceScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    // 压测锚点：直达入口落到写作台后靠它确认页面已就绪
-                    .testTag(BenchmarkTags.WORKSPACE_HOME),
             ) {
                 LazyColumn(
                     modifier = Modifier.padding(innerPadding).fillMaxSize(),

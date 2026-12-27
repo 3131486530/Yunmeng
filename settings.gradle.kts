@@ -22,5 +22,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "Yunmeng"
 include(":app")
-include(":benchmark")
-include(":baselineprofile")

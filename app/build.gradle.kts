@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     // 作为 baseline profile 的消费方：生成产物随包发布，装完包就能受益
-    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val releaseKeystore = file("release-upload.p12")
@@ -19,8 +18,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 951
-        versionName = "5.5.71"
+        versionCode = 952
+        versionName = "5.5.72"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -42,8 +41,6 @@ android {
         debug {
             applicationIdSuffix = ""
             isMinifyEnabled = false
-            // 压测直达入口：debug 包允许用 intent extra 直接落到指定页面
-            buildConfigField("boolean", "BENCHMARK_ENTRY", "true")
         }
         release {
             if (hasReleaseKeystore) {
@@ -51,42 +48,12 @@ android {
             }
             isMinifyEnabled = true
             isShrinkResources = true
-            // 用户手上的正式包不带压测入口，避免被外部拉起任意页面
-            buildConfigField("boolean", "BENCHMARK_ENTRY", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
         }
 
-        /**
-         * macrobenchmark 的被测变体：与 release 同等的 R8 与资源压缩，只把签名换成 debug 便于安装。
-         * 不加这个变体，benchmark 测出来的就不是用户手上那个包。
-         */
-        create("benchmark") {
-            initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            matchingFallbacks += listOf("release")
-            isDebuggable = false
-        }
-
-        /**
-         * Baseline Profile 采集专用变体：R8 与资源压缩全关。
-         *
-         * 采集 profile 时被测包不能混淆：profile 里记的是方法签名，包一混淆签名就对不上，
-         * 采出来的规则会被静默丢弃，等于白采一场。出包时 R8 会按 mapping 把这份未混淆的
-         * profile 重写成混淆后的名字，所以这里关掉 minify 不影响最终 release 包受益。
-         */
-        create("nonMinifiedRelease") {
-            initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            matchingFallbacks += listOf("release")
-            isShrinkResources = false
-            isMinifyEnabled = false
-            isDebuggable = false
-            // 采集 profile 时靠这个开关用 am start 直达写作台/阅读器，绕开点击链路
-            buildConfigField("boolean", "BENCHMARK_ENTRY", "true")
-        }
     }
 
     compileOptions {
@@ -130,8 +97,6 @@ composeCompiler {
 }
 
 dependencies {
-    // 生成器模块产出的 profile 会自动合进 release 与 benchmark 变体
-    baselineProfile(project(":baselineprofile"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)

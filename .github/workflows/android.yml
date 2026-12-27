@@ -52,20 +52,6 @@ jobs:
       - name: Assemble debug
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      # macrobenchmark 只编译不跑：CI 机器没有可信的帧数据，真机由我自己采。
-      # 这一步的价值是保证压测代码与锚点跟着业务代码一起编译通过，防止悄悄烂掉。
-      - name: Compile macrobenchmark (compile only)
-        run: |
-          set -euo pipefail
-          gradle :benchmark:assembleBenchmark --no-daemon --stacktrace
-
-      # Baseline Profile 采集器同样只编译不跑：它要模拟器/真机才出 profile，
-      # 但编译通过能保证界面锚点与采集流程没跟着业务代码一起烂掉。
-      - name: Compile baseline profile generator
-        run: |
-          set -euo pipefail
-          gradle :baselineprofile:assembleNonMinifiedRelease --no-daemon --stacktrace
-
       # Compose 编译指标：可跳过（skippable）与可重启的比例直接决定一屏会不会连带重组。
       # 数字留在这里，改动前后有对照，不用靠肉眼猜哪里没加 @Immutable。
       - name: Dump compose compiler metrics

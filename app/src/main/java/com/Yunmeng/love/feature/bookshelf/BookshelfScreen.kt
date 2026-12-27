@@ -75,7 +75,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,7 +91,6 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
-import com.Yunmeng.love.core.benchmark.BenchmarkTags
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.image.YunmengImageLoader
 import com.Yunmeng.love.core.startup.StartupGate
@@ -439,8 +437,6 @@ private fun BookCoverItem(
             modifier = Modifier
                 .width(width)
                 .height(height)
-                // 压测锚点：macrobenchmark 用 By.res 定位第一张封面卡片，不依赖书名文案
-                .testTag(BenchmarkTags.BOOKSHELF_CARD)
                 .clip(RoundedCornerShape(8.dp))
                 .combinedClickable(
                     interactionSource = interactionSource,

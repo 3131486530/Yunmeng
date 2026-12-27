@@ -19,13 +19,10 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -71,15 +68,9 @@ private const val BACK_EXIT_INTERVAL_MS = 2_000L
 /**
  * 应用根组合。
  *
- * @param startRoute 仅压测包会传：`am start` 带 extra 时直接把这个路由当起始页，
- *   用来在没有 GPU 的模拟器上绕开书架/作品页的点击链路，采集写作台与阅读器的 profile。
- *   正式包恒为 null，起始页仍是书架。
- * @param deepLinkRoute 仅压测包会传：需要作品/章节 ID 的页面（如阅读正文页）不能当起始页，
- *   因为起始目的地不会解析路径参数，`novelId` 会退成 0。这里改成起始页组合完成后再 navigate 推入。
- *   正式包恒为 null。
  */
 @Composable
-fun YunmengApp(startRoute: String? = null, deepLinkRoute: String? = null) {
+fun YunmengApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -106,9 +97,7 @@ fun YunmengApp(startRoute: String? = null, deepLinkRoute: String? = null) {
         }
     }
 
-    // testTagsAsResourceId 让 Compose 的 testTag 出现在无障碍树的 resource-id 上，
-    // 压测脚本才能靠稳定锚点定位控件，而不是靠中文文案或屏幕坐标。
-    Box(modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
                 if (isRootPage) {
@@ -122,7 +111,7 @@ fun YunmengApp(startRoute: String? = null, deepLinkRoute: String? = null) {
             NavHost(
                 navController = navController,
                 // 压测包带 extra 时直达指定根页面，否则照常从书架起
-                startDestination = startRoute ?: Routes.BOOKSHELF,
+                startDestination = Routes.BOOKSHELF,
                 modifier = Modifier.padding(innerPadding),
                 // 页面切换直接换，不做滑动或淡入淡出：站点内容本身有加载态，
                 // 过渡动画只会额外多出一段「页面在动、内容还没来」的等待观感。
@@ -527,13 +516,6 @@ fun YunmengApp(startRoute: String? = null, deepLinkRoute: String? = null) {
             }
         }
 
-        // 压测包专用：带 ID 的页面要靠 navigate 推入，起始目的地不会解析路径参数。
-        // 放在 Scaffold 之后执行，此时 NavHost 已经设好图，navigate 才有落点。
-        LaunchedEffect(deepLinkRoute) {
-            if (deepLinkRoute != null) {
-                navController.navigate(deepLinkRoute) { launchSingleTop = true }
-            }
-        }
 
         // 状态栏区域统一涂成顶栏同色。
         // 各页面顶栏都位于根 Scaffold 的 content 内，而页面级 Scaffold 会消费 window insets，
