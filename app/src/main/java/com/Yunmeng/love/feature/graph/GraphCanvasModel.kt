@@ -58,7 +58,7 @@ data class GraphCamera(
 
 /** 节点卡片的固定世界尺寸与交互阈值，绘制时统一乘相机缩放。 */
 internal object GraphMetrics {
-    const val NODE_WIDTH = 168f
+    const val NODE_WIDTH = 224f
 
     /** 卡片最小世界高度：内容很少时也保持这个高度。 */
     const val NODE_HEIGHT = 84f
@@ -70,7 +70,7 @@ internal object GraphMetrics {
 
     /** 卡片内边距与左侧色条宽度（世界单位）。 */
     const val NODE_PADDING = 12f
-    const val NODE_BAR_RATIO = 1f / 3f
+    const val NODE_BAR_WIDTH = 10f
 
     /** 标题与正文之间的世界间距。 */
     const val NODE_TEXT_GAP = 4f

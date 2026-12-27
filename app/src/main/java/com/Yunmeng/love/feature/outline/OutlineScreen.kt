@@ -67,6 +67,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 
 
@@ -297,15 +298,15 @@ private fun OutlineNodeCard(
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 if (row.hasChildren) {
-                    IconButton(onClick = onToggleCollapse, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = if (node.collapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                            contentDescription = stringResource(
-                                if (node.collapsed) R.string.outline_expand else R.string.outline_collapse,
-                            ),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    EditorIconButton(
+                        icon = if (node.collapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                        label = stringResource(
+                            if (node.collapsed) R.string.outline_expand else R.string.outline_collapse,
+                        ),
+                        onClick = onToggleCollapse,
+                        iconSize = 20.dp,
+                        buttonSize = 32.dp,
+                    )
                 } else {
                     Box(modifier = Modifier.size(32.dp))
                 }
@@ -342,12 +343,11 @@ private fun OutlineNodeCard(
                 }
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = stringResource(R.string.outline_node_actions),
-                    )
-                }
+                EditorIconButton(
+                    icon = Icons.Filled.MoreVert,
+                    label = stringResource(R.string.outline_node_actions),
+                    onClick = { menuOpen = true },
+                )
                 // Expressive 菜单：结构操作与删除分成两组，删除项独立成块。
                 ExpressiveMenuSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {

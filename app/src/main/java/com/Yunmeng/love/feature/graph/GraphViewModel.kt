@@ -40,6 +40,29 @@ class GraphViewModel(
     private val novelId: Long,
 ) : ViewModel() {
 
+    /**
+     * 读取单个节点的备注。
+     *
+     * SQLite 的 CursorWindow 上限 2MB，超长备注一次取出会抛 SQLiteBlobTooBigException，
+     * 这里按分块 substr 拼接，块大小远小于上限。
+     */
+    suspend fun loadNodeBody(id: Long): String {
+        val total = graphDao.bodyLength(id) ?: return ""
+        if (total <= 0) return ""
+        val out = StringBuilder(total)
+        var start = 1
+        while (start <= total) {
+            val chunk = graphDao.bodyChunk(id, start, NODE_BODY_CHUNK) ?: break
+            out.append(chunk)
+            start += NODE_BODY_CHUNK
+        }
+        return out.toString()
+    }
+
+    private companion object {
+        const val NODE_BODY_CHUNK = 128 * 1024
+    }
+
     private val dragOverrides = MutableStateFlow<Map<Long, Offset>>(emptyMap())
 
     private val persistedNodes: StateFlow<List<GraphNodeEntity>> = graphDao.observeNodes(novelId)
@@ -171,7 +194,7 @@ class GraphViewModel(
 
     fun saveNode(id: Long, title: String, body: String, chapterId: Long?) {
         viewModelScope.launch {
-            val current = graphDao.findNode(id) ?: return@launch
+            val current = graphDao.findNodeMeta(id) ?: return@launch
             graphDao.updateNode(
                 current.copy(
                     title = title.trim(),

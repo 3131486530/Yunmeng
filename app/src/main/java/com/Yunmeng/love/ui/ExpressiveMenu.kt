@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.statusBars
+import com.Yunmeng.love.feature.editor.EditorTooltip
 
 /**
  * 菜单项形状：组内项一律为直角矩形，圆角只由所属分组容器裁切，
@@ -417,15 +418,18 @@ fun ExpressiveFilterIconButton(
     active: Boolean = false,
     imageVector: ImageVector = Icons.Filled.Category,
 ) {
-    IconButton(
-        onClick = onClick,
-        modifier = modifier.size(ExpressiveTopBarHeight - 4.dp),
-    ) {
-        Icon(
-            imageVector = imageVector,
-            contentDescription = contentDescription,
-            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
+    // 长按显示图标名，短按执行
+    EditorTooltip(contentDescription.orEmpty()) {
+        IconButton(
+            onClick = onClick,
+            modifier = modifier.size(ExpressiveTopBarHeight - 4.dp),
+        ) {
+            Icon(
+                imageVector = imageVector,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }

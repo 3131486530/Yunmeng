@@ -112,6 +112,7 @@ import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
+import com.Yunmeng.love.feature.editor.EditorIconButton
 
 
 
@@ -223,30 +224,27 @@ fun GraphScreen(
                 subtitle = summaryLabel,
                 onBack = onBack,
                 actions = {
-                    IconButton(onClick = { viewModel.startLinkFromSelected() }) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = linkModeLabel,
-                            tint = if (linkSourceId != null) {
+                                        EditorIconButton(
+                        icon = Icons.Filled.Share,
+                        label = linkModeLabel,
+                        onClick = { viewModel.startLinkFromSelected() },
+                        tint = if (linkSourceId != null) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
-                        )
-                    }
-                    IconButton(onClick = { viewModel.autoArrange() }) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = arrangeLabel,
-                        )
-                    }
+                    )
+                                        EditorIconButton(
+                        icon = Icons.Filled.AutoAwesome,
+                        label = arrangeLabel,
+                        onClick = { viewModel.autoArrange() },
+                    )
                     Box {
-                        IconButton(onClick = { arrangeMenuOpen = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.graph_more_actions),
-                            )
-                        }
+                                                EditorIconButton(
+                            icon = Icons.Filled.MoreVert,
+                            label = stringResource(R.string.graph_more_actions),
+                            onClick = { arrangeMenuOpen = true },
+                        )
                         // Expressive 菜单：单项菜单取独立圆角面板。
                         ExpressiveMenuSheet(
                             expanded = arrangeMenuOpen,
@@ -420,6 +418,10 @@ fun GraphScreen(
     }
 
     val noteNode = nodes.firstOrNull { it.id == noteNodeId }
+    var noteBody by remember(noteNodeId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(noteNodeId) {
+        noteBody = noteNodeId?.let { viewModel.loadNodeBody(it) }
+    }
     if (noteNode != null) {
         ExpressiveModalBottomSheet(onDismissRequest = { noteNodeId = null }) {
             Column(
@@ -434,7 +436,8 @@ fun GraphScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = noteNode.body.ifBlank { stringResource(R.string.graph_note_empty) },
+                    text = noteBody?.ifBlank { stringResource(R.string.graph_note_empty) }
+                        ?: stringResource(R.string.graph_note_loading),
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = bodyFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -450,6 +453,7 @@ fun GraphScreen(
             onConfirm = { title, body, chapterId ->
                 viewModel.saveNode(editingNode.id, title, body, chapterId)
             },
+            loadBody = { id -> viewModel.loadNodeBody(id) },
         )
     }
 }
@@ -653,7 +657,7 @@ private fun DrawScope.drawGraphNode(
         drawPath(path = cardShape, color = shadow)
     }
     drawPath(path = cardShape, color = surface)
-    val barWidth = nodeSize.width * GraphMetrics.NODE_BAR_RATIO
+    val barWidth = min(nodeSize.width, max(2f, GraphMetrics.NODE_BAR_WIDTH * scale))
     drawRect(color = accent, topLeft = topLeft, size = Size(barWidth, nodeSize.height))
     if (selected || linking) {
         drawPath(
@@ -877,9 +881,12 @@ private fun NodeEditorDialog(
     chapters: List<ChapterEntity>,
     onDismiss: () -> Unit,
     onConfirm: (title: String, body: String, chapterId: Long?) -> Unit,
+    loadBody: suspend (Long) -> String,
 ) {
     var title by remember(node.id) { mutableStateOf(node.title) }
-    var body by remember(node.id) { mutableStateOf(node.body) }
+    // 画布列表不携带备注（大字段会撑爆游标窗口），备注在这里单独分段取出
+    var body by remember(node.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(node.id) { body = loadBody(node.id) }
     var chapterId by remember(node.id) { mutableStateOf(node.chapterId) }
     var chapterMenuOpen by remember { mutableStateOf(false) }
     val chapterLabel = chapters.firstOrNull { it.id == chapterId }?.title
@@ -898,15 +905,25 @@ private fun NodeEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text(stringResource(R.string.graph_field_body)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 88.dp),
-                    maxLines = 4,
-                )
+                val bodyValue = body
+                if (bodyValue == null) {
+                    Text(
+                        text = stringResource(R.string.graph_note_loading),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = bodyValue,
+                        onValueChange = { body = it },
+                        label = { Text(stringResource(R.string.graph_field_body)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 88.dp),
+                        maxLines = 4,
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Box {
                     TextButton(onClick = { chapterMenuOpen = true }) {
@@ -955,7 +972,7 @@ private fun NodeEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(title, body, chapterId) }) {
+            TextButton(onClick = { onConfirm(title, body.orEmpty(), chapterId) }) {
                 Text(text = stringResource(R.string.graph_save))
             }
         },

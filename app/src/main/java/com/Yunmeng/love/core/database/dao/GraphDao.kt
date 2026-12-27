@@ -13,17 +13,38 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface GraphDao {
 
-    @Query("SELECT * FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC")
+    // 画布只需要标题与位置，备注不进列表：单个节点的备注可能超过 CursorWindow 的 2MB 上限，
+    // 一次把整表备注读进游标会直接抛 SQLiteBlobTooBigException。
+    @Query(
+        "SELECT id, novel_id, title, '' AS body, x, y, color_index, chapter_id, created_at, updated_at " +
+            "FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC",
+    )
     fun observeNodes(novelId: Long): Flow<List<GraphNodeEntity>>
+
+    @Query("SELECT length(body) FROM graph_nodes WHERE id = :id")
+    suspend fun bodyLength(id: Long): Int?
+
+    @Query("SELECT substr(body, :start, :length) FROM graph_nodes WHERE id = :id")
+    suspend fun bodyChunk(id: Long, start: Int, length: Int): String?
 
     @Query("SELECT * FROM graph_edges WHERE novel_id = :novelId ORDER BY id ASC")
     fun observeEdges(novelId: Long): Flow<List<GraphEdgeEntity>>
 
-    @Query("SELECT * FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC")
+    @Query(
+        "SELECT id, novel_id, title, '' AS body, x, y, color_index, chapter_id, created_at, updated_at " +
+            "FROM graph_nodes WHERE novel_id = :novelId ORDER BY id ASC",
+    )
     suspend fun listNodes(novelId: Long): List<GraphNodeEntity>
 
     @Query("SELECT * FROM graph_nodes WHERE id = :id")
     suspend fun findNode(id: Long): GraphNodeEntity?
+
+    /** 只取节点元信息，不含备注：写回时备注由调用方整段提供，无需先把旧备注读进游标。 */
+    @Query(
+        "SELECT id, novel_id, title, '' AS body, x, y, color_index, chapter_id, created_at, updated_at " +
+            "FROM graph_nodes WHERE id = :id",
+    )
+    suspend fun findNodeMeta(id: Long): GraphNodeEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNode(node: GraphNodeEntity): Long
