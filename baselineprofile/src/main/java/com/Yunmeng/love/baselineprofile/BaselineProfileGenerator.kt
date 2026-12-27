@@ -202,9 +202,21 @@ private fun seedLibraryIfNeeded(device: UiDevice) {
     // 8. 打字场景需要正文里有内容，空章节翻页场景也翻不出第二页，这里先写一段
     device.seedBodyText()
 
-    // 9. 退回书架，把界面留在干净状态
+    // 9. 章节落库自检：模拟器写库偏慢，章节没落盘的话采集阶段会整轮白跑
     device.pressBack()
     device.waitForIdle()
+    if (!device.wait(Until.hasObject(By.res(CHAPTER_CARD_TAG)), SEED_WAIT_MS)) {
+        // 退回书架再进一次，强制重新读库；仍没有就明确报错，别等采集阶段再失败
+        device.pressBack()
+        device.waitForIdle()
+        device.find(By.res(BOOKSHELF_CARD_TAG), "书架作品卡片").click()
+        device.waitForIdle()
+        check(device.wait(Until.hasObject(By.res(CHAPTER_CARD_TAG)), SEED_WAIT_MS)) {
+            "播种后作品页仍没有章节卡片，章节没有落库；当前界面文本：${device.uiTexts()}"
+        }
+    }
+
+    // 10. 退回书架，把界面留在干净状态
     device.pressBack()
     device.waitForIdle()
     device.pressHome()
