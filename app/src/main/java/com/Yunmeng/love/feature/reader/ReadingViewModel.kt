@@ -69,14 +69,25 @@ class ReadingViewModel(
             initialValue = null,
         )
 
-    /** 当前章节正文：按块读取后拼接，避免单章过大时读取崩溃。 */
-    val currentChapterText: StateFlow<String> =
+    /**
+     * 当前章节正文，与章节 id 绑定返回。
+     *
+     * 带上 id 是为了让界面判断「这段正文属于哪一章」：换章时正文还没读回来之前，
+     * 界面先保持上一章的画面，等新章文本就绪再整体替换，中间不会出现空白帧。
+     */
+    val currentChapterText: StateFlow<Pair<Long?, String>> =
         currentChapter
-            .map { chapter -> chapter?.let { chapterDao.readChapterContent(it.id) }.orEmpty() }
+            .map { chapter ->
+                if (chapter == null) {
+                    null to ""
+                } else {
+                    chapter.id to chapterDao.readChapterContent(chapter.id)
+                }
+            }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000L),
-                initialValue = "",
+                initialValue = null to "",
             )
 
     private var lastSavedParagraphIndex: Int = -1

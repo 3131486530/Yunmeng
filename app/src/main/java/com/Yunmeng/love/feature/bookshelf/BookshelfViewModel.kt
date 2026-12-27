@@ -219,6 +219,9 @@ private val WEAK_CHAPTER_TITLE = Regex(
  */
 private const val SENTENCE_TAIL = '。'
 
+/** 行尾是百分号的是收集度、进度这类数据行，不是章节。 */
+private val DATA_TAILS = setOf('%', '％')
+
 /**
  * 把导入的整本文本拆成多章。
  *
@@ -244,7 +247,9 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
             (
                 // 强标记不看结尾标点：第1章 穿越啦！ 也算章节
                 STRONG_CHAPTER_TITLE.matches(trimmed) ||
-                    (trimmed.lastOrNull() != SENTENCE_TAIL && WEAK_CHAPTER_TITLE.matches(trimmed))
+                    (trimmed.lastOrNull() != SENTENCE_TAIL &&
+                        trimmed.lastOrNull() !in DATA_TAILS &&
+                        WEAK_CHAPTER_TITLE.matches(trimmed))
                 )
         if (isChapterTitle) {
             flush()

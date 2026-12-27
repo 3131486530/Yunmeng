@@ -239,9 +239,17 @@ fun ReadingScreen(
     val palette = readerPalette()
     // 阅读正文完全调用章节编辑器的阅读模式：正文样式、显示层效果与分页渲染只有一份实现，
     // 阅读页不再维护自己的排版口径与设置项。
-    val chapterText by viewModel.currentChapterText.collectAsStateWithLifecycle()
+    val loadedChapterText by viewModel.currentChapterText.collectAsStateWithLifecycle()
+    // 只有「正文已经属于当前章节」时才替换显示内容，换章途中保持上一章画面，避免空白闪一下
+    var shownChapterText by remember { mutableStateOf("") }
+    LaunchedEffect(loadedChapterText, currentChapter?.id) {
+        val (textChapterId, text) = loadedChapterText
+        if (textChapterId != null && textChapterId == currentChapter?.id) {
+            shownChapterText = text
+        }
+    }
     val readerStyles = rememberEditorReaderTextStyles(
-        chapterText = chapterText,
+        chapterText = shownChapterText,
         style = style,
     )
     val bodyStyle = readerStyles.bodyStyle
@@ -249,8 +257,9 @@ fun ReadingScreen(
     val paragraphStarts = readerStyles.paragraphStarts
     val lineRuleColor = readerStyles.lineRuleColor
 
-    var pages by remember(currentChapter?.id) { mutableStateOf<List<ReaderPage>>(emptyList()) }
-    var pageIndex by remember(currentChapter?.id) { mutableIntStateOf(0) }
+    // 不随章节重置：换章时保留上一章的分页结果，等新章排版回传后再整体替换
+    var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
+    var pageIndex by remember { mutableIntStateOf(0) }
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
     var pendingLastPage by remember { mutableStateOf(false) }
