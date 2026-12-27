@@ -19,8 +19,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 952
-        versionName = "5.5.72"
+        versionCode = 953
+        versionName = "5.5.73"
 
         vectorDrawables { useSupportLibrary = true }
     }
@@ -96,7 +96,6 @@ composeCompiler {
     metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
 }
 dependencies {
-    // 生成器模块产出的 profile 会自动合进 release 与 benchmark 变体
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
