@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -92,8 +92,9 @@ internal fun KakuyomuCompactTopBar(
                             )
                         }
                     }
+                    // 最小高度 34dp 而非固定高度：普通图标按钮仍是 34dp，放 ButtonGroup（40dp）时自适应撑开，不裁切。
                     Box(
-                        modifier = Modifier.height(34.dp),
+                        modifier = Modifier.heightIn(min = 34.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) { actions() }
