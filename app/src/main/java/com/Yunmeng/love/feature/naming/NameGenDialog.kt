@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,7 +77,6 @@ fun NameGenDialog(
     var surname by remember { mutableStateOf("") }
     var givenLength by remember { mutableIntStateOf(0) }
     var gender by remember { mutableStateOf(NameGender.Any) }
-    val saved by dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
 
     fun regenerate() {
         scope.launch {
@@ -121,12 +119,6 @@ fun NameGenDialog(
                         Text(stringResource(R.string.name_gen_close))
                     }
                 }
-                Text(
-                    text = stringResource(R.string.name_gen_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(12.dp))
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -227,81 +219,14 @@ fun NameGenDialog(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.name_gen_pick_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider()
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.name_gen_saved),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (saved.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.name_gen_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                } else {
-                    saved.take(MAX_SAVED_ROWS).forEach { entity ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = entity.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = stringResource(NameStyle.ofKey(entity.style).labelRes()),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = { copyName(context, entity.name) }) {
-                                Text(
-                                    text = stringResource(R.string.name_gen_copy),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                            TextButton(
-                                onClick = { scope.launch { dao.setFavorite(entity.id, !entity.favorite) } },
-                            ) {
-                                Text(
-                                    text = if (entity.favorite) {
-                                        stringResource(R.string.name_gen_unfavorite)
-                                    } else {
-                                        stringResource(R.string.name_gen_favorite)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (entity.favorite) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                            TextButton(onClick = { scope.launch { dao.deleteById(entity.id) } }) {
-                                Text(
-                                    text = stringResource(R.string.name_gen_delete),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 
 private const val BATCH_SIZE = 12
-private const val MAX_SAVED_ROWS = 60
 
 private fun copyName(context: Context, name: String) {
     val manager = context.getSystemService(ClipboardManager::class.java)

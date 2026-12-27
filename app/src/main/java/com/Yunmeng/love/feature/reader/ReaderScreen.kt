@@ -252,14 +252,12 @@ fun ReadingScreen(
     val paragraphStarts = readerStyles.paragraphStarts
     val lineRuleColor = readerStyles.lineRuleColor
 
-    // 不随章节重置：换章时保留上一章的分页结果，等新章排版回传后再整体替换
-    var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
-    // 当前分页结果属于哪一章；与当前章不一致时冻结页码，避免拿旧章分页算页码
-    var pagesChapterId by remember { mutableStateOf<Long?>(null) }
-    var pageIndex by remember { mutableIntStateOf(0) }
+    // 翻页规则统一由共用控制器负责：分页带章节标识、换章冻结页码、回翻停末页
+    val paging = remember { ReaderPagingController() }
+    val pages = paging.pages
+    val pageIndex = paging.pageIndex
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
-    var pendingLastPage by remember { mutableStateOf(false) }
 
     // 换章时等正文就绪再整体替换，并把页码一次放到位：
     // 回翻用最大下标表示末页，其余从首页开始，避免出现「先闪第一页再跳末页」。
@@ -269,8 +267,9 @@ fun ReadingScreen(
         val isNewChapter = textChapterId != shownChapterId
         shownChapterId = textChapterId
         shownChapterText = text
-        if (isNewChapter) {
-            pageIndex = if (pendingLastPage) Int.MAX_VALUE else 0
+        if (isNewChapter && paging.isReady(textChapterId)) {
+            // 分页已跟上才定位，否则交给下面的收敛逻辑，避免用旧分页算页码
+            paging.settle(0)
         }
     }
 
@@ -326,19 +325,15 @@ fun ReadingScreen(
     }
 
     fun goPage(delta: Int) {
-        if (pages.isEmpty()) return
-        val target = pageIndex + delta
-        if (target in pages.indices) {
-            pageIndex = target
-            return
-        }
+        if (paging.turn(delta)) return
         if (delta > 0) {
             if (!canGoNext) return
-            pendingLastPage = false
+            paging.dropLastPageFlag()
             viewModel.nextChapter()
         } else {
             if (!canGoPrevious) return
-            pendingLastPage = true
+            // 回翻上一章要停在它的末页
+            paging.requestLastPage()
             viewModel.previousChapter()
         }
     }
@@ -364,13 +359,13 @@ fun ReadingScreen(
     }
 
     // 分页结果由阅读模式正文组件回传；页码定位、跨章续读与「上一章回退到末页」仍由阅读页负责。
-    LaunchedEffect(pages, currentChapter?.id, pagesChapterId) {
+    LaunchedEffect(pages, currentChapter?.id, paging.pagesKey) {
         // 换章途中旧章的分页结果不能用来算页码：那会把「回翻到末页」的意图提前消费掉，
         // 表现为从第二章左翻，落到第一章的开头。
         val chapterId = currentChapter?.id ?: return@LaunchedEffect
-        if (pagesChapterId != chapterId) return@LaunchedEffect
+        if (!paging.isReady(chapterId)) return@LaunchedEffect
         if (pages.isEmpty() || paragraphStarts.isEmpty()) {
-            pageIndex = 0
+            paging.jumpTo(0)
             return@LaunchedEffect
         }
         val chapterChanged = lastChapterId != chapterId
@@ -381,13 +376,8 @@ fun ReadingScreen(
         } else {
             anchorOffset
         }
-        val targetIndex = if (chapterChanged && pendingLastPage) {
-            pages.lastIndex
-        } else {
-            pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
-        }
-        pageIndex = targetIndex.coerceIn(0, pages.lastIndex)
-        pendingLastPage = false
+        val targetIndex = pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
+        paging.settle(targetIndex)
     }
 
     val headerNovelTitle = novel?.title.orEmpty()
@@ -419,10 +409,7 @@ fun ReadingScreen(
                     lineRuleColor = lineRuleColor,
                     pageIndex = pageIndex,
                     emptyText = stringResource(R.string.reader_chapter_empty),
-                    onPaginated = { paginated ->
-                        pages = paginated
-                        pagesChapterId = currentChapter?.id
-                    },
+                    onPaginated = { paginated -> paging.onPaginated(currentChapter?.id, paginated) },
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,
@@ -463,7 +450,7 @@ fun ReadingScreen(
                                         onClose = { showToc = false },
                                         onPick = { chapterId ->
                                             showToc = false
-                                            pendingLastPage = false
+                                            paging.dropLastPageFlag()
                                             viewModel.openChapter(chapterId)
                                         },
                                     )
