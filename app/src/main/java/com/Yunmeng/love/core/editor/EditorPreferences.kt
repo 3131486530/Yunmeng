@@ -137,7 +137,7 @@ data class EditorStyle(
         const val LINE_HEIGHT_STEP = 0.05f
 
         /** 字间距缺省 10%，行间更松一点，长段落不显拥挤。 */
-        const val DEFAULT_LETTER_SPACING = 0.1f
+        const val DEFAULT_LETTER_SPACING = 0.2f
         const val MIN_LETTER_SPACING = 0f
         const val MAX_LETTER_SPACING = 0.2f
         const val LETTER_SPACING_STEP = 0.02f

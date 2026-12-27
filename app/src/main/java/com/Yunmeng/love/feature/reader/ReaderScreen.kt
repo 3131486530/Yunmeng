@@ -242,10 +242,16 @@ fun ReadingScreen(
     val loadedChapterText by viewModel.currentChapterText.collectAsStateWithLifecycle()
     // 只有「正文已经属于当前章节」时才替换显示内容，换章途中保持上一章画面，避免空白闪一下
     var shownChapterText by remember { mutableStateOf("") }
+    var shownChapterId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(loadedChapterText, currentChapter?.id) {
         val (textChapterId, text) = loadedChapterText
-        if (textChapterId != null && textChapterId == currentChapter?.id) {
-            shownChapterText = text
+        if (textChapterId == null || textChapterId != currentChapter?.id) return@LaunchedEffect
+        val isNewChapter = textChapterId != shownChapterId
+        shownChapterId = textChapterId
+        shownChapterText = text
+        if (isNewChapter) {
+            // 换章第一帧就把页码放到位：回翻用最大下标表示末页，其余从首页开始
+            pageIndex = if (pendingLastPage) Int.MAX_VALUE else 0
         }
     }
     val readerStyles = rememberEditorReaderTextStyles(

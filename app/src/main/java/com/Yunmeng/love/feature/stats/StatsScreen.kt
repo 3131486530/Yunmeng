@@ -91,11 +91,13 @@ fun StatsScreen(
                     cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                 ) {
                     item {
+                        // 与下方「作品字数排行」标题的间距一致，卡片不贴顶
                         WritingTrendCard(
                             trend = stats.trend,
                             streakDays = stats.streakDays,
                             averageWords = stats.averageWords,
                             bestDay = stats.bestDay,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
                     item {
@@ -207,9 +209,10 @@ private fun WritingTrendCard(
     streakDays: Int,
     averageWords: Int,
     bestDay: DailyWords?,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))

@@ -215,7 +215,10 @@ fun EditorReaderPagedBody(
         }
         LaunchedEffect(paginated) { onPaginated(paginated) }
 
-        val page = paginated.getOrNull(pageIndex)
+        // 页码越界时落到最后一页：回翻上一章用最大下标表示「末页」意图，
+        // 新章分页一出来就直接落在末页，不会先闪第一页再跳过去。
+        val safePageIndex = if (paginated.isEmpty()) 0 else pageIndex.coerceIn(0, paginated.lastIndex)
+        val page = paginated.getOrNull(safePageIndex)
         val pageSlice: AnnotatedString = remember(page, styledChapter, pageOverride) {
             pageOverride ?: if (page == null) {
                 AnnotatedString("")
@@ -226,7 +229,7 @@ fun EditorReaderPagedBody(
                 )
             }
         }
-        var pageLayout by remember(page, pageIndex) {
+        var pageLayout by remember(page, safePageIndex) {
             mutableStateOf<TextLayoutResult?>(null)
         }
 
