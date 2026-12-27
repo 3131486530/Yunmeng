@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.Yunmeng.love.core.database.dao.chapterContentHead
 
 data class SearchHit(
     val novelId: Long,
@@ -59,7 +60,7 @@ class SearchViewModel(
                     novelTitle = titleById[chapter.novelId].orEmpty(),
                     chapterId = chapter.id,
                     chapterTitle = chapter.title,
-                    snippet = buildSnippet(chapter.content, keyword),
+                    snippet = buildSnippet(chapterDao.chapterContentHead(chapter.id, SEARCH_SNIPPET_CHARS), keyword),
                 )
             }
             _searching.value = false

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import com.Yunmeng.love.core.database.dao.readChapterContent
 
 class ReadingViewModel(
     private val novelDao: NovelDao,
@@ -67,6 +69,16 @@ class ReadingViewModel(
             initialValue = null,
         )
 
+    /** 当前章节正文：按块读取后拼接，避免单章过大时读取崩溃。 */
+    val currentChapterText: StateFlow<String> =
+        _currentChapterId
+            .map { id -> if (id == null) "" else chapterDao.readChapterContent(id) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = "",
+            )
+
     private var lastSavedParagraphIndex: Int = -1
 
     init {
@@ -83,7 +95,7 @@ class ReadingViewModel(
 
     private suspend fun restoreProgress() {
         val saved = progressDao.find(novelId)
-        val savedChapter = saved?.chapterId?.let { chapterDao.findById(it) }
+        val savedChapter = saved?.chapterId?.let { chapterDao.findMeta(it) }
         val target = savedChapter ?: chapterDao.firstChapterOf(novelId)
         if (target == null) {
             _currentChapterId.value = null

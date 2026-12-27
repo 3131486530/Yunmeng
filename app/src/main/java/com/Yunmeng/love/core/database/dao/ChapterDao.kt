@@ -22,14 +22,34 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
     fun observeAll(): Flow<List<ChapterEntity>>
 
-    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
     fun observeByNovel(novelId: Long): Flow<List<ChapterEntity>>
 
-    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
     suspend fun listByNovel(novelId: Long): List<ChapterEntity>
+
+    /** 同步导出需要完整正文，单独保留原查询，避免被列表接口的投影波及。 */
+    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
+    suspend fun listByNovelWithContent(novelId: Long): List<ChapterEntity>
 
     @Query("SELECT * FROM chapters WHERE id = :id AND deleted_at = 0")
     suspend fun findById(id: Long): ChapterEntity?
+
+    /** 只取章节元信息，不含正文：正文可能远超游标窗口，写回时由调用方另行提供。 */
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at FROM chapters WHERE id = :id AND deleted_at = 0")
+    suspend fun findMeta(id: Long): ChapterEntity?
+
+    /** 正文长度，用于分段读取与超大章节识别。 */
+    @Query("SELECT length(content) FROM chapters WHERE id = :id")
+    suspend fun contentLength(id: Long): Int?
+
+    /** 正文分段读取，start 从 1 开始，与 SQLite 的 substr 语义一致。 */
+    @Query("SELECT substr(content, :start, :length) FROM chapters WHERE id = :id")
+    suspend fun contentChunk(id: Long, start: Int, length: Int): String?
+
+    /** 正文超过阈值的章节，导入大文件或历史数据可能命中。 */
+    @Query("SELECT id FROM chapters WHERE length(content) > :threshold")
+    suspend fun oversizedChapterIds(threshold: Int): List<Long>
 
     /** 含回收站内的章节，恢复与彻底删除时需要。 */
     @Query("SELECT * FROM chapters WHERE id = :id")
@@ -69,7 +89,7 @@ interface ChapterDao {
     suspend fun markRestored(id: Long, position: Int): Int
 
     /** 回收站中的章节，最近删除的在前。 */
-    @Query("SELECT * FROM chapters WHERE deleted_at != 0 ORDER BY deleted_at DESC")
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at != 0 ORDER BY deleted_at DESC")
     fun observeRecycled(): Flow<List<ChapterEntity>>
 
     @Query("DELETE FROM chapters WHERE deleted_at != 0")
@@ -79,7 +99,7 @@ interface ChapterDao {
     suspend fun purgeRecycledBatch(ids: List<Long>): Int
 
     @Query(
-        "SELECT * FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' " +
+        "SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit" +
             "OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit",
     )
     suspend fun search(keyword: String, limit: Int): List<ChapterEntity>

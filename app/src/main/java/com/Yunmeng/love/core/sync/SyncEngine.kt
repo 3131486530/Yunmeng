@@ -47,7 +47,7 @@ class SyncEngine(
     suspend fun exportLocal(deviceName: String): SyncSnapshot {
         val novels = novelDao.observeAllIncludingDeleted().first()
         val payload = novels.map { novel ->
-            val chapters = chapterDao.listByNovel(novel.id)
+            val chapters = chapterDao.listByNovelWithContent(novel.id)
             val outline = outlineNodeDao.listByNovel(novel.id)
             val nodes = graphDao.listNodes(novel.id)
             val edges = graphDao.observeEdges(novel.id).first()

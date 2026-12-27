@@ -239,8 +239,9 @@ fun ReadingScreen(
     val palette = readerPalette()
     // 阅读正文完全调用章节编辑器的阅读模式：正文样式、显示层效果与分页渲染只有一份实现，
     // 阅读页不再维护自己的排版口径与设置项。
+    val chapterText by viewModel.currentChapterText.collectAsStateWithLifecycle()
     val readerStyles = rememberEditorReaderTextStyles(
-        chapterText = currentChapter?.content.orEmpty(),
+        chapterText = chapterText,
         style = style,
     )
     val bodyStyle = readerStyles.bodyStyle

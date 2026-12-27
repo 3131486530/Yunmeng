@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.Yunmeng.love.core.database.dao.readChapterContent
 
 enum class SaveState {
     Idle,
@@ -157,23 +158,25 @@ class EditorViewModel(
 
     init {
         viewModelScope.launch {
-            val chapter = chapterDao.findById(chapterId)
+            // 元信息与正文分开取：正文按块拼接，单章再大也不会撑爆游标窗口
+            val chapter = chapterDao.findMeta(chapterId)
             if (chapter != null) {
+                val content = chapterDao.readChapterContent(chapterId)
                 _chapter.value = chapter
                 _wordCount.value = chapter.wordCount
-                savedSnapshot = chapter.content
+                savedSnapshot = content
                 // 标题排版成本极低，先落标题，进页面时顶栏不会空着等正文
                 titleState.edit {
                     replace(0, length, chapter.title)
                     selection = TextRange(chapter.title.length)
                 }
                 titleState.undoState.clearHistory()
-                loadChapterContent(chapter.content)
+                loadChapterContent(content)
                 // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
                 textState.undoState.clearHistory()
                 // 装完之后把基准对齐到全文，
                 // 否则第一次用户输入会拿 null 当上一次正文去判断换行是不是新插入的
-                lastObservedText = chapter.content
+                lastObservedText = content
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle

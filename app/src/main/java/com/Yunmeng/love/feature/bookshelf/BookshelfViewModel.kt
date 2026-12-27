@@ -116,28 +116,32 @@ class BookshelfViewModel(
         if (text.isEmpty()) return
         val title = fileName.substringBeforeLast('.').trim().ifEmpty { "未命名作品" }
         val now = System.currentTimeMillis()
-        val wordCount = text.length
+        // 整本塞进一章会让单行正文远超游标窗口，导入时按章节标题拆开，没有标题就按长度切分
+        val chapters = splitImportedChapters(text)
+        val totalWords = chapters.sumOf { it.second.length }
         viewModelScope.launch {
             val novelId = novelDao.upsert(
                 NovelEntity(
                     title = title,
-                    wordCount = wordCount,
-                    chapterCount = 1,
+                    wordCount = totalWords,
+                    chapterCount = chapters.size,
                     createdAt = now,
                     updatedAt = now,
                 ),
             )
-            chapterDao.upsert(
-                ChapterEntity(
-                    novelId = novelId,
-                    title = "正文",
-                    content = text,
-                    position = 0,
-                    wordCount = wordCount,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+            chapters.forEachIndexed { index, (chapterTitle, body) ->
+                chapterDao.upsert(
+                    ChapterEntity(
+                        novelId = novelId,
+                        title = chapterTitle,
+                        content = body,
+                        position = index,
+                        wordCount = body.length,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
         }
     }
 
@@ -161,4 +165,61 @@ class BookshelfViewModel(
             novelDao.moveToRecycleBinBatch(ids = ids.toList(), now = System.currentTimeMillis())
         }
     }
+}
+
+/** 单章最多容纳的字数，超过就继续切分，保证单行正文远小于游标窗口上限。 */
+private const val MAX_IMPORTED_CHAPTER_CHARS = 20_000
+
+/** 常见中文章节标题：第X章/节/回/卷/部、Chapter N、序章楔子尾声后记等。 */
+private val CHAPTER_TITLE_PATTERN = Regex(
+    "^\\s*(第[0-9零〇一二三四五六七八九十百千万两]+[章节回卷篇部]|" +
+        "Chapter\\s*\\d+|CHAPTER\\s*\\d+|序章|楔子|尾声|后记)[^\\n]{0,30}$",
+)
+
+/**
+ * 把导入的整本文本拆成多章。
+ *
+ * 先按章节标题行切，切出来的块仍超过 [MAX_IMPORTED_CHAPTER_CHARS] 时按长度再切，
+ * 确保任何一章都不会变成放不进游标的超大行。
+ */
+private fun splitImportedChapters(text: String): List<Pair<String, String>> {
+    val blocks = mutableListOf<Pair<String, StringBuilder>>()
+    var currentTitle: String? = null
+    var buffer = StringBuilder()
+
+    fun flush() {
+        if (buffer.isNotBlank()) blocks += (currentTitle ?: "正文") to buffer
+        buffer = StringBuilder()
+    }
+
+    for (line in text.lines()) {
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && trimmed.length <= 40 && CHAPTER_TITLE_PATTERN.matches(trimmed)) {
+            flush()
+            currentTitle = trimmed
+        } else {
+            if (buffer.isNotEmpty()) buffer.append('\n')
+            buffer.append(line)
+        }
+    }
+    flush()
+
+    val out = mutableListOf<Pair<String, String>>()
+    for ((blockTitle, sb) in blocks) {
+        val body = sb.toString().trim()
+        if (body.isEmpty()) continue
+        if (body.length <= MAX_IMPORTED_CHAPTER_CHARS) {
+            out += blockTitle to body
+            continue
+        }
+        var offset = 0
+        var part = 1
+        while (offset < body.length) {
+            val end = minOf(offset + MAX_IMPORTED_CHAPTER_CHARS, body.length)
+            out += "$blockTitle（$part）" to body.substring(offset, end)
+            offset = end
+            part++
+        }
+    }
+    return out.ifEmpty { listOf("正文" to text) }
 }
