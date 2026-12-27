@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.Yunmeng.love.core.database.dao.chapterContentHead
 
+/** 搜索片段只从章节开头取这么多字符，避免为了展示片段把整章读出来。 */
+private const val SEARCH_SNIPPET_CHARS = 2_000
+
 data class SearchHit(
     val novelId: Long,
     val novelTitle: String,
