@@ -3,7 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    // 作为 baseline profile 的消费方：生成产物随包发布，装完包就能受益
 }
 
 val releaseKeystore = file("release-upload.p12")
@@ -21,7 +20,6 @@ android {
         versionCode = 952
         versionName = "5.5.72"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -95,8 +93,8 @@ composeCompiler {
     reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
     metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
 }
-
 dependencies {
+    // 生成器模块产出的 profile 会自动合进 release 与 benchmark 变体
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -132,11 +130,5 @@ dependencies {
     implementation(libs.coil.gif)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }
