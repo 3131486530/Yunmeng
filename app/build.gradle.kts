@@ -3,8 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    // 仅消费已有 profile 产物：把 src/release/generated/baselineProfiles 随 release 包发布
-    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val releaseKeystore = file("release-upload.p12")
@@ -19,8 +17,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 953
-        versionName = "5.5.73"
+        versionCode = 954
+        versionName = "5.5.74"
 
         vectorDrawables { useSupportLibrary = true }
     }
@@ -99,8 +97,6 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
-    // 让随包发布的 baseline profile 在 Android 12 以下也能落盘生效
-    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

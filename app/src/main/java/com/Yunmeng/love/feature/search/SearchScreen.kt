@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +88,7 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
+                            cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                         ) {
                             item {
                                 Text(

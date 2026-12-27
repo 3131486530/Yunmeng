@@ -33,6 +33,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -126,6 +127,7 @@ private fun TagWorksContent(
         modifier = modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
+        cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
     ) {
         if (works.isEmpty()) {
             item(key = "tag-empty") {

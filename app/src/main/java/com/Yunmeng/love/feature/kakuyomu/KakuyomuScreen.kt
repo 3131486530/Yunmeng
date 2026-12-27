@@ -86,6 +86,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
 import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveFilterIconButton
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -421,6 +422,7 @@ private fun FeedBody(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
         ) {
             val error = state.error
             when {

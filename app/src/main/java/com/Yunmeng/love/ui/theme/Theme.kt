@@ -3,6 +3,7 @@ package com.Yunmeng.love.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -256,6 +257,12 @@ fun YunmengTheme(
         if (interfaceColor == null) scaled else scaled.withTextColor(interfaceColor)
     }
     CompositionLocalProvider(LocalBaseColorScheme provides baseScheme) {
-        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+        MaterialTheme(
+            colorScheme = colorScheme,
+            // Material3 Expressive 动效方案：弹簧曲线更贴合手势，返回值为单例，无每次重组的分配开销
+            motionScheme = MotionScheme.expressive(),
+            typography = typography,
+            content = content,
+        )
     }
 }

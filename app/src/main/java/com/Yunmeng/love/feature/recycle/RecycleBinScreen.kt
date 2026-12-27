@@ -58,6 +58,7 @@ import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -206,7 +207,8 @@ fun RecycleBinScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                                cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
+                        ) {
                             if (books.isNotEmpty()) {
                                 item(key = "section-books") {
                                     SectionHeader(

@@ -56,6 +56,7 @@ import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -158,6 +159,7 @@ fun WriterScreen(
                         modifier = Modifier.padding(innerPadding).fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
+                        cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                     ) {
                         itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                             ChapterCard(

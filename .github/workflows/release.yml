@@ -86,8 +86,6 @@ jobs:
           echo "== size: $(stat -c%s "$APK") bytes"
           echo "== top entries (uncompressed) =="
           unzip -l "$APK" | awk 'NR>3 && NF>=4 && $1 ~ /^[0-9]+$/ {print $1"\t"$4}' | sort -rn | head -n 25
-          echo "== baseline profile in apk =="
-          unzip -l "$APK" | grep -i "dexopt" || echo "no dexopt entry"
           echo "== size by group =="
           unzip -l "$APK" | awk 'NR>3 && NF>=4 && $1 ~ /^[0-9]+$/ {
               n=$4

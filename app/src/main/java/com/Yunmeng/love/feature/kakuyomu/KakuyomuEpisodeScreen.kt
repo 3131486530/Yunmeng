@@ -58,6 +58,7 @@ import com.Yunmeng.love.feature.reader.EditorReaderPagedBody
 import com.Yunmeng.love.feature.reader.consumeReaderOverlayTouches
 import com.Yunmeng.love.feature.reader.rememberEditorReaderTextStyles
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 /**
  * 正文页：一话正文，与章节编辑器的阅读模式完全同源（样式、分页、翻页交互、页码位置一致）。
@@ -273,6 +274,7 @@ private fun CatalogContent(
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
             state = listState,
+            cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
         ) {
             items(episodes, key = { "${it.id}#$titleRevision" }) { episode ->
                 val selected = episode.id == currentId

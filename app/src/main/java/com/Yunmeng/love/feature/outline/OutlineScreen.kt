@@ -66,6 +66,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroupGap
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSelectableItem
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -174,6 +175,7 @@ fun OutlineScreen(
                         modifier = Modifier.padding(innerPadding).fillMaxSize(),
                         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                     ) {
                         items(items = rows, key = { row -> row.node.id }) { row ->
                             OutlineNodeCard(

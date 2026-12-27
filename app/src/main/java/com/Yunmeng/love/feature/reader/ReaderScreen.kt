@@ -85,6 +85,7 @@ import com.Yunmeng.love.ui.ExpressiveTocRow
 import com.Yunmeng.love.ui.expressiveMenuPanelMaxHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +127,7 @@ fun ReaderScreen(
                             .padding(padding),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
+                        cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                     ) {
                         item {
                             Text(

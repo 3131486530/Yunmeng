@@ -42,6 +42,7 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +83,7 @@ fun WorkspaceScreen(
                     modifier = Modifier.padding(innerPadding).fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
+                    cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                 ) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

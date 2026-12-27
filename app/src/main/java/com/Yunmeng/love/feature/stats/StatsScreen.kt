@@ -43,6 +43,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 /**
@@ -87,6 +88,7 @@ fun StatsScreen(
                         .padding(innerPadding)
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
+                    cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                 ) {
                     item {
                         Row(

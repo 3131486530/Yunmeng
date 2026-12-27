@@ -81,6 +81,7 @@ import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 private const val INTRO_FOLD_THRESHOLD = 240
@@ -274,6 +275,7 @@ private fun KakuyomuWorkContent(
         modifier = modifier.fillMaxSize(),
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 32.dp),
+        cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
     ) {
         item(key = "header") {
             WorkHeader(

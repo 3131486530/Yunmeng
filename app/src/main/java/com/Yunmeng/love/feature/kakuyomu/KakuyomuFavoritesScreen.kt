@@ -94,6 +94,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 
 
 
@@ -304,6 +305,7 @@ fun KakuyomuFavoritesScreen(
                                     bottom = 32.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                                cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
                             ) {
                                 items(items = state.visible, key = { it.favorite.workId }) { entry ->
                                     Box {
