@@ -101,21 +101,57 @@ fun rememberEpisodeDisplay(
         }
     }
     val current = translated
+    // 正文里连续的换行先折成一个换行：源站常用空的 <p> 表示段间空行，阅读模式又会给
+    // 每个段落补一行空行，两者叠加就成了段间空三行。段间空行统一交给排版层的「自动空一行」，
+    // 与章节编辑器的阅读模式保持一致。
+    val bodyText = remember(current?.text, source) {
+        collapseParagraphBreaks(current?.text ?: source)
+    }
     return when {
         current != null -> EpisodeDisplay(
             title = current.title.ifBlank { title },
-            text = current.text,
+            text = bodyText,
             translated = true,
             settled = true,
         )
 
         else -> EpisodeDisplay(
             title = title,
-            text = source,
+            text = bodyText,
             translated = false,
             settled = !settings.configured || source.isBlank() || !needs,
         )
     }
+}
+
+/**
+ * 把正文里连续的换行折成单个换行，首尾的空行一并去掉。
+ *
+ * 段落分隔在正文里只有一个换行，段与段之间那一行空行由阅读排版的「自动空一行」补，
+ * 本函数只负责把正文已经带着的多余空行压掉，不改变非空行的内容。
+ */
+private fun collapseParagraphBreaks(text: String): String {
+    if (text.isEmpty()) return text
+    val builder = StringBuilder(text.length)
+    var pendingBreak = false
+    var index = 0
+    while (index < text.length) {
+        val char = text[index]
+        if (char == '\n' || char == '\r') {
+            // 开头的空行直接丢，中间的连续换行只记一次，\r\n 算一个换行。
+            if (builder.isNotEmpty()) pendingBreak = true
+            if (char == '\r' && index + 1 < text.length && text[index + 1] == '\n') index++
+            index++
+            continue
+        }
+        if (pendingBreak) {
+            builder.append('\n')
+            pendingBreak = false
+        }
+        builder.append(char)
+        index++
+    }
+    return builder.toString()
 }
 
 /**
