@@ -671,6 +671,8 @@ private fun FloatingActionGroup(
     onBatchMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // containerColor 是 (Float) -> Color 的动画取值函数，不在组合上下文中执行，颜色需先取出。
+    val fabContainerColor = MaterialTheme.colorScheme.primary
     FloatingActionButtonMenu(
         expanded = expanded,
         modifier = modifier,
@@ -678,7 +680,7 @@ private fun FloatingActionGroup(
             ToggleFloatingActionButton(
                 checked = expanded,
                 onCheckedChange = onExpandedChange,
-                containerColor = { MaterialTheme.colorScheme.primary },
+                containerColor = { fabContainerColor },
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Filled.Close else Icons.Filled.Add,
