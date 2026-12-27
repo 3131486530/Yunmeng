@@ -243,17 +243,6 @@ fun ReadingScreen(
     // 只有「正文已经属于当前章节」时才替换显示内容，换章途中保持上一章画面，避免空白闪一下
     var shownChapterText by remember { mutableStateOf("") }
     var shownChapterId by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(loadedChapterText, currentChapter?.id) {
-        val (textChapterId, text) = loadedChapterText
-        if (textChapterId == null || textChapterId != currentChapter?.id) return@LaunchedEffect
-        val isNewChapter = textChapterId != shownChapterId
-        shownChapterId = textChapterId
-        shownChapterText = text
-        if (isNewChapter) {
-            // 换章第一帧就把页码放到位：回翻用最大下标表示末页，其余从首页开始
-            pageIndex = if (pendingLastPage) Int.MAX_VALUE else 0
-        }
-    }
     val readerStyles = rememberEditorReaderTextStyles(
         chapterText = shownChapterText,
         style = style,
@@ -269,6 +258,19 @@ fun ReadingScreen(
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
     var pendingLastPage by remember { mutableStateOf(false) }
+
+    // 换章时等正文就绪再整体替换，并把页码一次放到位：
+    // 回翻用最大下标表示末页，其余从首页开始，避免出现「先闪第一页再跳末页」。
+    LaunchedEffect(loadedChapterText, currentChapter?.id) {
+        val (textChapterId, text) = loadedChapterText
+        if (textChapterId == null || textChapterId != currentChapter?.id) return@LaunchedEffect
+        val isNewChapter = textChapterId != shownChapterId
+        shownChapterId = textChapterId
+        shownChapterText = text
+        if (isNewChapter) {
+            pageIndex = if (pendingLastPage) Int.MAX_VALUE else 0
+        }
+    }
 
     val currentIndex = chapters.indexOfFirst { it.id == currentChapter?.id }
     val canGoPrevious = currentIndex > 0
