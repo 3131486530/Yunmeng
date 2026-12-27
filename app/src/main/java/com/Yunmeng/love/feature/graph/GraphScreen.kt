@@ -699,23 +699,6 @@ private fun DrawScope.drawGraphNode(
     ) {
         drawText(titleLayout, topLeft = Offset(titleX, titleY))
     }
-    clipRect(
-        left = contentLeft,
-        top = contentTop,
-        right = contentRight,
-        bottom = contentBottom,
-    ) {
-        drawText(titleLayout, topLeft = Offset(contentLeft, contentTop))
-        if (bodyLayout != null) {
-            drawText(
-                bodyLayout,
-                topLeft = Offset(
-                    contentLeft,
-                    contentTop + titleLayout.size.height + GraphMetrics.NODE_TEXT_GAP * scale,
-                ),
-            )
-        }
-    }
 }
 
 @Composable

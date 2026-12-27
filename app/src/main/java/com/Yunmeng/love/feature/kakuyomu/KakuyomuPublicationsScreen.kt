@@ -166,7 +166,7 @@ fun KakuyomuPublicationsScreen(
                     )
                                         EditorIconButton(
                         icon = Icons.Filled.Refresh,
-                        label = null,
+                        label = stringResource(R.string.action_refresh),
                         onClick = viewModel::refresh,
                         enabled = !state.refreshing && !state.loading,
                         buttonSize = 34.dp,
