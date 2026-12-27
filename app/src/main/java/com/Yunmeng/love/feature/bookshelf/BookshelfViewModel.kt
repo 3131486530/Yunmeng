@@ -168,7 +168,16 @@ class BookshelfViewModel(
 }
 
 /** 单章最多容纳的字数，超过就继续切分，保证单行正文远小于游标窗口上限。 */
-private const val MAX_IMPORTED_CHAPTER_CHARS = 6_000
+/**
+ * 整本识别不到任何章节标题时，按这个字数兜底切分，否则整本会变成一章。
+ */
+private const val IMPORT_FALLBACK_CHARS = 20_000
+
+/**
+ * 单章绝对上限。正常情况下按标题拆出来的章节不受任何字数限制，
+ * 只有极端情况（整本一章且无标题）才用这个值兜底，避免单行超过数据库游标窗口。
+ */
+private const val IMPORT_HARD_LIMIT_CHARS = 500_000
 
 /**
  * 强章节标记：第X章/节/回/卷/篇/部/集/话/幕、Chapter N、序章番外尾声等。
@@ -200,22 +209,19 @@ private val WEAK_CHAPTER_TITLE = Regex(
 /** 以这些标点收尾的行更像正文句子，弱标记据此排除。 */
 private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
 
-/** 以这些标点收尾的行是正文句子，不是标题。 */
-private val SENTENCE_TAILS = setOf('。', '，', '！', '？', '；', '…', '”', '）', '》')
-
 /**
  * 把导入的整本文本拆成多章。
  *
- * 先按章节标题行切，切出来的块仍超过 [MAX_IMPORTED_CHAPTER_CHARS] 时按长度再切，
- * 确保任何一章都不会变成放不进游标的超大行。
+ * 识别到章节标题就严格按标题切分，章节多长都不再二次切割；
+ * 只有整本一个标题都没识别到时，才按 [IMPORT_FALLBACK_CHARS] 兜底切分。
  */
 private fun splitImportedChapters(text: String): List<Pair<String, String>> {
-    val blocks = mutableListOf<Pair<String, StringBuilder>>()
+    val blocks = mutableListOf<Pair<String?, StringBuilder>>()
     var currentTitle: String? = null
     var buffer = StringBuilder()
 
     fun flush() {
-        if (buffer.isNotBlank()) blocks += (currentTitle ?: "第1章") to buffer
+        if (buffer.isNotBlank()) blocks += currentTitle to buffer
         buffer = StringBuilder()
     }
 
@@ -238,19 +244,23 @@ private fun splitImportedChapters(text: String): List<Pair<String, String>> {
     }
     flush()
 
+    val hasAnyTitle = blocks.any { it.first != null }
+    val limit = if (hasAnyTitle) IMPORT_HARD_LIMIT_CHARS else IMPORT_FALLBACK_CHARS
+
     val out = mutableListOf<Pair<String, String>>()
-    for ((blockTitle, sb) in blocks) {
+    blocks.forEachIndexed { index, (blockTitle, sb) ->
         val body = sb.toString().trim()
-        if (body.isEmpty()) continue
-        if (body.length <= MAX_IMPORTED_CHAPTER_CHARS) {
-            out += blockTitle to body
-            continue
+        if (body.isEmpty()) return@forEachIndexed
+        val title = blockTitle ?: "第${index + 1}章"
+        if (body.length <= limit) {
+            out += title to body
+            return@forEachIndexed
         }
         var offset = 0
         var part = 1
         while (offset < body.length) {
-            val end = minOf(offset + MAX_IMPORTED_CHAPTER_CHARS, body.length)
-            out += "$blockTitle（$part）" to body.substring(offset, end)
+            val end = minOf(offset + limit, body.length)
+            out += "$title（$part）" to body.substring(offset, end)
             offset = end
             part++
         }
