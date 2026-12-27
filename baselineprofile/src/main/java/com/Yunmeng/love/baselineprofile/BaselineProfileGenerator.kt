@@ -46,6 +46,17 @@ class BaselineProfileGenerator {
             // 场景1：冷启动到书架可交互
             startActivityAndWait()
 
+            // 场景2/3：直达写作台与阅读器主页。
+            // 无 GPU 的模拟器上「点书架卡片 → 作品页 → 编辑器」这条链路整段不可用（界面文本恒空），
+            // 而写作台、阅读器主页都是根路由、不需要 novelId，压测包可以用专用 extra 直接落过去。
+            // am start 起的是同一进程里的新 Activity 实例，方法执行仍记在当前采集会话里。
+            collectDirectEntry(device, ROUTE_WORKSPACE, WORKSPACE_HOME, "写作台")
+            collectDirectEntry(device, ROUTE_READER, READER_HOME, "阅读器主页")
+
+            // 回到不带 extra 的干净冷启动实例，再继续走「书架 → 作品页 → 编辑器」的点击链路
+            runCatching { device.executeShellCommand("am start -n $PACKAGE_NAME/.MainActivity") }
+            device.waitForIdle()
+
             // 书架卡片是后续所有场景的唯一入口。播种没成功时这里会停在空状态页，
             // 拿不到就直接收尾：冷启动本身是最关键的覆盖，不让整轮采集归零。
             val shelfCard = device.wait(Until.findObject(By.res(BOOKSHELF_CARD)), WAIT_MS)
@@ -118,6 +129,38 @@ class BaselineProfileGenerator {
         }
     }
 
+    /**
+     * 用压测包专用 extra 直达一个根路由页面，并让该页面的列表与测量路径跑一遍。
+     *
+     * 直达拿不到锚点只打印降级，不抛错：这一段缺失不该让冷启动与其它场景的结果一起作废。
+     */
+    private fun collectDirectEntry(
+        device: UiDevice,
+        route: String,
+        anchorTag: String,
+        label: String,
+    ) {
+        val started = runCatching {
+            device.executeShellCommand(
+                "am start -n $PACKAGE_NAME/.MainActivity --es $EXTRA_BENCH_ROUTE $route",
+            )
+        }
+        if (started.isFailure) {
+            println("降级：直达$label 启动失败（${started.exceptionOrNull()?.message}），跳过该场景")
+            return
+        }
+        device.waitForIdle()
+        if (!device.wait(Until.hasObject(By.res(anchorTag)), DIRECT_ENTRY_WAIT_MS)) {
+            println("降级：直达$label 后没等到 $anchorTag，跳过该场景；当前界面：${device.uiTexts()}")
+            return
+        }
+        // 上下各滚一遍：列表项、统计卡与顶栏的测量与绘制路径都走一次，别只停首屏
+        repeat(2) { device.scrollDownOnce() }
+        device.waitForIdle()
+        repeat(2) { device.scrollUpOnce() }
+        device.waitForIdle()
+    }
+
     private fun MacrobenchmarkScope.awaitTag(tag: String) =
         requireNotNull(device.wait(Until.findObject(By.res(tag)), WAIT_MS)) {
             "生成 profile 时找不到界面锚点 $tag，采集会不完整，直接失败；当前界面文本：${device.uiTexts()}"
@@ -146,12 +189,30 @@ class BaselineProfileGenerator {
         const val CHAPTER_CARD = "benchmark_chapter_card"
         const val EDITOR_BODY = "benchmark_editor_body"
         const val READER_PAGER = "benchmark_reader_pager"
+        const val WORKSPACE_HOME = "benchmark_workspace_home"
+        const val READER_HOME = "benchmark_reader_home"
         const val READ_CHAPTER_DESC = "阅读本章"
+
+        /** 压测包专用的直达路由 extra，与 MainActivity.EXTRA_BENCH_ROUTE 必须保持一致。 */
+        const val EXTRA_BENCH_ROUTE = "bench_route"
+
+        /** 与 Routes.WORKSPACE 一致：写作台是根路由，不需要 novelId。 */
+        const val ROUTE_WORKSPACE = "workspace"
+
+        /** 与 Routes.READER 一致：阅读器主页同样是根路由。 */
+        const val ROUTE_READER = "reader"
+
+        /** 直达后等落点锚点的上限，模拟器慢，给得比普通锚点更宽。 */
+        const val DIRECT_ENTRY_WAIT_MS = 20_000L
     }
 }
 
 private fun UiDevice.scrollDownOnce() {
     swipe(displayWidth / 2, displayHeight * 3 / 4, displayWidth / 2, displayHeight / 4, 12)
+}
+
+private fun UiDevice.scrollUpOnce() {
+    swipe(displayWidth / 2, displayHeight / 4, displayWidth / 2, displayHeight * 3 / 4, 12)
 }
 
 // ---------------------------------------------------------------------------
