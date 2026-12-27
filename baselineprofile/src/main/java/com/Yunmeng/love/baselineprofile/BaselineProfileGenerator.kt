@@ -43,11 +43,9 @@ class BaselineProfileGenerator {
             startActivityAndWait()
             awaitTag(BOOKSHELF_CARD)
 
-            // 场景5：书架滚动
-            repeat(2) { device.scrollDownOnce() }
-            device.waitForIdle()
-
-            // 场景2：进编辑器
+            // 场景2：进编辑器。
+            // 必须先点再滚：书架滚过之后卡片可能已经在屏幕外，这时 click 会落到屏外坐标上，
+            // 页面停在书架不动，下一步找章节锚点就会超时失败。
             awaitTag(BOOKSHELF_CARD).click()
             device.waitForIdle()
             awaitTag(CHAPTER_CARD).click()
@@ -73,12 +71,21 @@ class BaselineProfileGenerator {
                 flipPage()
             }
             device.waitForIdle()
+
+            // 场景5：书架滚动。放在最后，滚完不再点任何控件，滚出屏幕也不会影响后续步骤
+            device.pressBack()
+            device.waitForIdle()
+            device.pressBack()
+            device.waitForIdle()
+            awaitTag(BOOKSHELF_CARD)
+            repeat(2) { device.scrollDownOnce() }
+            device.waitForIdle()
         }
     }
 
     private fun MacrobenchmarkScope.awaitTag(tag: String) =
         requireNotNull(device.wait(Until.findObject(By.res(tag)), WAIT_MS)) {
-            "生成 profile 时找不到界面锚点 $tag，采集会不完整，直接失败"
+            "生成 profile 时找不到界面锚点 $tag，采集会不完整，直接失败；当前界面文本：${device.uiTexts()}"
         }
 
     private fun MacrobenchmarkScope.flipPage() {
