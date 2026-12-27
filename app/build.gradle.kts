@@ -42,6 +42,8 @@ android {
         debug {
             applicationIdSuffix = ""
             isMinifyEnabled = false
+            // 压测直达入口：debug 包允许用 intent extra 直接落到指定页面
+            buildConfigField("boolean", "BENCHMARK_ENTRY", "true")
         }
         release {
             if (hasReleaseKeystore) {
@@ -49,6 +51,8 @@ android {
             }
             isMinifyEnabled = true
             isShrinkResources = true
+            // 用户手上的正式包不带压测入口，避免被外部拉起任意页面
+            buildConfigField("boolean", "BENCHMARK_ENTRY", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -80,6 +84,8 @@ android {
             isShrinkResources = false
             isMinifyEnabled = false
             isDebuggable = false
+            // 采集 profile 时靠这个开关用 am start 直达写作台/阅读器，绕开点击链路
+            buildConfigField("boolean", "BENCHMARK_ENTRY", "true")
         }
     }
 
