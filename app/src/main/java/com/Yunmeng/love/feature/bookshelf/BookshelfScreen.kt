@@ -108,8 +108,6 @@ import kotlin.math.max
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.ToggleFloatingActionButton
-import androidx.compose.material3.ButtonGroup
-import androidx.compose.material.icons.filled.MoreVert
 
 
 
@@ -324,105 +322,28 @@ private fun BookshelfTopBar(
     onDelete: () -> Unit,
     onExit: () -> Unit,
 ) {
-    // ButtonGroup 的 content 不在组合上下文中执行，标签与颜色必须先在组合里取好。
-    val selectAllLabel = stringResource(
-        if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all,
-    )
-    val deleteLabel = stringResource(R.string.action_delete)
-    val exitLabel = stringResource(R.string.bookshelf_exit_batch)
-    val recycleLabel = stringResource(R.string.recycle_title)
-    val statsLabel = stringResource(R.string.stats_title)
-    val settingsLabel = stringResource(R.string.settings_title)
-    val errorColor = MaterialTheme.colorScheme.error
-    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
-
     KakuyomuCompactTopBar(
         title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
         actions = {
-            // 横排放不下时，多余的入口自动折叠进溢出菜单，避免窄屏挤压标题。
-            ButtonGroup(
-                overflowIndicator = { menuState ->
-                    IconButton(onClick = { menuState.show() }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = mutedColor,
-                        )
-                    }
-                },
-            ) {
-                if (batchMode) {
-                    clickableItem(
-                        onClick = onSelectAll,
-                        label = selectAllLabel,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Checklist,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                    )
-                    clickableItem(
-                        onClick = onDelete,
-                        label = deleteLabel,
-                        enabled = selectedCount > 0,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (selectedCount > 0) errorColor else mutedColor,
-                            )
-                        },
-                    )
-                    clickableItem(
-                        onClick = onExit,
-                        label = exitLabel,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = mutedColor,
-                            )
-                        },
-                    )
-                } else {
-                    clickableItem(
-                        onClick = onOpenRecycle,
-                        label = recycleLabel,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                    )
-                    clickableItem(
-                        onClick = onOpenStats,
-                        label = statsLabel,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.BarChart,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                    )
-                    clickableItem(
-                        onClick = onOpenSettings,
-                        label = settingsLabel,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Settings,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                    )
+            if (batchMode) {
+                IconButton(onClick = onSelectAll, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Checklist, contentDescription = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onDelete, enabled = selectedCount > 0, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(20.dp), tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onExit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.bookshelf_exit_batch), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                IconButton(onClick = onOpenRecycle, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = stringResource(R.string.recycle_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenStats, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.BarChart, contentDescription = stringResource(R.string.stats_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
