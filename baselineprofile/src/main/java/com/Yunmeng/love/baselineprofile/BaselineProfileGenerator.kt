@@ -52,6 +52,15 @@ class BaselineProfileGenerator {
             // am start 起的是同一进程里的新 Activity 实例，方法执行仍记在当前采集会话里。
             collectDirectEntry(device, ROUTE_WORKSPACE, WORKSPACE_HOME, "写作台")
             collectDirectEntry(device, ROUTE_READER, READER_HOME, "阅读器主页")
+            // 阅读正文页要作品 ID 与章节 ID，压测包里由 MainActivity 现查库拼路由；
+            // 它是本轮唯一还没被覆盖到的核心页面，落点用分页器锚点，落地后先翻几页再上下滚。
+            collectDirectEntry(
+                device = device,
+                route = ROUTE_READER_DEEP,
+                anchorTag = READER_PAGER,
+                label = "阅读正文页",
+                flipPages = true,
+            )
 
             // 回到不带 extra 的干净冷启动实例，再继续走「书架 → 作品页 → 编辑器」的点击链路
             runCatching { device.executeShellCommand("am start -n $PACKAGE_NAME/.MainActivity") }
@@ -139,6 +148,7 @@ class BaselineProfileGenerator {
         route: String,
         anchorTag: String,
         label: String,
+        flipPages: Boolean = false,
     ) {
         val started = runCatching {
             device.executeShellCommand(
@@ -153,6 +163,22 @@ class BaselineProfileGenerator {
         if (!device.wait(Until.hasObject(By.res(anchorTag)), DIRECT_ENTRY_WAIT_MS)) {
             println("降级：直达$label 后没等到 $anchorTag，跳过该场景；当前界面：${device.uiTexts()}")
             return
+        }
+        // 阅读正文页靠横向翻页换内容，翻页才是它的主链路。
+        // 这里不能用 flipPage()：那个是 MacrobenchmarkScope 扩展，本函数只拿得到 UiDevice。
+        if (flipPages) {
+            repeat(FLIP_COUNT) {
+                val pager = device.findObject(By.res(READER_PAGER)) ?: return@repeat
+                val bounds = pager.visibleBounds
+                device.swipe(
+                    bounds.right - bounds.width() / 8,
+                    bounds.centerY(),
+                    bounds.left + bounds.width() / 8,
+                    bounds.centerY(),
+                    12,
+                )
+                device.waitForIdle()
+            }
         }
         // 上下各滚一遍：列表项、统计卡与顶栏的测量与绘制路径都走一次，别只停首屏
         repeat(2) { device.scrollDownOnce() }
@@ -201,6 +227,13 @@ class BaselineProfileGenerator {
 
         /** 与 Routes.READER 一致：阅读器主页同样是根路由。 */
         const val ROUTE_READER = "reader"
+
+        /**
+         * 与 MainActivity.BENCH_ROUTE_READER_DEEP 一致：阅读正文页。
+         *
+         * 这个值不是最终路由，压测包里会先查库拿作品 ID 与章节 ID，再拼成 reader/{novelId}?chapterId={chapterId}。
+         */
+        const val ROUTE_READER_DEEP = "reader_deep"
 
         /** 直达后等落点锚点的上限，模拟器慢，给得比普通锚点更宽。 */
         const val DIRECT_ENTRY_WAIT_MS = 20_000L

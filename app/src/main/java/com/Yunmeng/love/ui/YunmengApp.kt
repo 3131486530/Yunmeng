@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -73,9 +74,12 @@ private const val BACK_EXIT_INTERVAL_MS = 2_000L
  * @param startRoute 仅压测包会传：`am start` 带 extra 时直接把这个路由当起始页，
  *   用来在没有 GPU 的模拟器上绕开书架/作品页的点击链路，采集写作台与阅读器的 profile。
  *   正式包恒为 null，起始页仍是书架。
+ * @param deepLinkRoute 仅压测包会传：需要作品/章节 ID 的页面（如阅读正文页）不能当起始页，
+ *   因为起始目的地不会解析路径参数，`novelId` 会退成 0。这里改成起始页组合完成后再 navigate 推入。
+ *   正式包恒为 null。
  */
 @Composable
-fun YunmengApp(startRoute: String? = null) {
+fun YunmengApp(startRoute: String? = null, deepLinkRoute: String? = null) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -520,6 +524,14 @@ fun YunmengApp(startRoute: String? = null) {
                         },
                     )
                 }
+            }
+        }
+
+        // 压测包专用：带 ID 的页面要靠 navigate 推入，起始目的地不会解析路径参数。
+        // 放在 Scaffold 之后执行，此时 NavHost 已经设好图，navigate 才有落点。
+        LaunchedEffect(deepLinkRoute) {
+            if (deepLinkRoute != null) {
+                navController.navigate(deepLinkRoute) { launchSingleTop = true }
             }
         }
 
