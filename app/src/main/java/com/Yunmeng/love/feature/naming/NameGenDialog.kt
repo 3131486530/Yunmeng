@@ -116,8 +116,7 @@ fun NameGenDialog(
         )
     }
 
-    fun regenerate() {
-        scope.launch {
+    suspend fun regenerate() {
             val exclude = dao.listNames().toSet()
             val names = if (category == NameCategory.Character) {
                 NameGenerator.generate(
@@ -146,7 +145,11 @@ fun NameGenDialog(
                 )
             }
             batch = names
-        }
+    }
+
+    // 切换分类自动出一批，省得每次都要先点一下按钮
+    LaunchedEffect(category, factionKind, skillKind, enemyKind) {
+        regenerate()
     }
 
     ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
@@ -303,11 +306,6 @@ fun NameGenDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            Button(onClick = { regenerate() }) {
-                Text(stringResource(R.string.name_gen_generate))
-            }
-
             if (batch.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
@@ -324,6 +322,16 @@ fun NameGenDialog(
                             label = { Text(name) },
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Button(onClick = { scope.launch { regenerate() } }) {
+                    Text(stringResource(R.string.name_gen_regenerate))
                 }
             }
         }

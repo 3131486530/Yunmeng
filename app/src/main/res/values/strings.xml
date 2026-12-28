@@ -540,7 +540,7 @@
     <string name="name_gen_pick_hint">点名字可直接插入正文</string>
     <string name="name_gen_hint">离线词库生成，点名字即可复制到剪贴板</string>
     <string name="name_gen_close">关闭</string>
-    <string name="name_gen_generate">换一批</string>
+    <string name="name_gen_regenerate">换一批</string>\n    <string name="name_gen_generate">换一批</string>
     <string name="name_gen_clear">清空未收藏</string>
     <string name="name_gen_batch">本批结果</string>
     <string name="name_gen_saved">我的取名</string>
