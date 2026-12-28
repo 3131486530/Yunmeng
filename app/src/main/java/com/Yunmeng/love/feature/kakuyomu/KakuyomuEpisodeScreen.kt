@@ -83,6 +83,7 @@ fun KakuyomuEpisodeScreen(
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: KakuyomuEpisodeViewModel = viewModel(
+        key = "$workId/$episodeId",
         factory = kakuyomuEpisodeViewModelFactory(
             workId = workId,
             episodeId = episodeId,
