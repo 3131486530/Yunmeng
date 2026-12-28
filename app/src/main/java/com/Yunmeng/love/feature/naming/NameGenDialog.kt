@@ -100,6 +100,7 @@ fun NameGenDialog(
     val builtinPool = remember(category, placeKind) {
         EntityNameGenerator.builtinPool(category, placeKind)
     }
+    val builtinCharacter = remember(style) { NameGenerator.builtinCharacterPool(style) }
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -128,6 +129,9 @@ fun NameGenDialog(
                 count = BATCH_SIZE,
                 surname = surname,
                 genders = setOf(gender),
+                customSurnames = customEntry.surnames,
+                customFirst = customEntry.prefixes,
+                customSecond = customEntry.suffixes,
             ).map { GeneratedName(it, "") }
         } else {
             EntityNameGenerator.generate(
@@ -293,19 +297,25 @@ fun NameGenDialog(
         LexiconEditorDialog(
             title = stringResource(category.categoryLabelRes()) +
                 if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
-            initialPrefixes = (customEntry.prefixes.ifEmpty { builtinPool.first }).joinToString("\n"),
-            initialSuffixes = (customEntry.suffixes.ifEmpty { builtinPool.second }).joinToString("\n"),
+            isCharacter = category == NameCategory.Character,
+            initialPrefixes = (customEntry.prefixes.ifEmpty {
+                if (category == NameCategory.Character) builtinCharacter.second else builtinPool.first
+            }).joinToString("\n"),
+            initialSuffixes = (customEntry.suffixes.ifEmpty {
+                if (category == NameCategory.Character) builtinCharacter.third else builtinPool.second
+            }).joinToString("\n"),
+            initialSurnames = (customEntry.surnames.ifEmpty { builtinCharacter.first }).joinToString("\n"),
             canReset = !customEntry.isEmpty,
             onReset = {
                 scope.launch {
-                    userLexicon.save(lexiconKey, "", "")
+                    userLexicon.save(lexiconKey, "", "", "")
                     showLexiconEditor = false
                 }
             },
             onDismiss = { showLexiconEditor = false },
-            onConfirm = { prefixes, suffixes ->
+            onConfirm = { prefixes, suffixes, surnames ->
                 scope.launch {
-                    userLexicon.save(lexiconKey, prefixes, suffixes)
+                    userLexicon.save(lexiconKey, prefixes, suffixes, surnames)
                     showLexiconEditor = false
                 }
             },
@@ -317,15 +327,18 @@ fun NameGenDialog(
 @Composable
 private fun LexiconEditorDialog(
     title: String,
+    isCharacter: Boolean,
     initialPrefixes: String,
     initialSuffixes: String,
+    initialSurnames: String,
     canReset: Boolean,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (prefixes: String, suffixes: String) -> Unit,
+    onConfirm: (prefixes: String, suffixes: String, surnames: String) -> Unit,
 ) {
     var prefixes by remember(initialPrefixes) { mutableStateOf(initialPrefixes) }
     var suffixes by remember(initialSuffixes) { mutableStateOf(initialSuffixes) }
+    var surnames by remember(initialSurnames) { mutableStateOf(initialSurnames) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.name_lexicon_title, title)) },
@@ -340,11 +353,28 @@ private fun LexiconEditorDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (isCharacter) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = surnames,
+                        onValueChange = { surnames = it },
+                        label = { Text(stringResource(R.string.name_lexicon_surname)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 6,
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = prefixes,
                     onValueChange = { prefixes = it },
-                    label = { Text(stringResource(R.string.name_lexicon_prefix)) },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (isCharacter) R.string.name_lexicon_first else R.string.name_lexicon_prefix,
+                            ),
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 4,
                     maxLines = 8,
@@ -353,7 +383,13 @@ private fun LexiconEditorDialog(
                 OutlinedTextField(
                     value = suffixes,
                     onValueChange = { suffixes = it },
-                    label = { Text(stringResource(R.string.name_lexicon_suffix)) },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (isCharacter) R.string.name_lexicon_second else R.string.name_lexicon_suffix,
+                            ),
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 4,
                     maxLines = 8,
@@ -361,7 +397,7 @@ private fun LexiconEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(prefixes, suffixes) }) {
+            TextButton(onClick = { onConfirm(prefixes, suffixes, surnames) }) {
                 Text(stringResource(R.string.action_confirm))
             }
         },

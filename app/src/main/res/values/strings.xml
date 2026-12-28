@@ -560,6 +560,10 @@
     
     
     <string name="name_lexicon_reset">恢复内置</string>
+    
+    <string name="name_lexicon_surname">姓氏</string>
+    <string name="name_lexicon_first">名·首字</string>
+    <string name="name_lexicon_second">名·末字</string>
     <string name="name_lexicon_prefix">前缀</string>
     <string name="name_lexicon_suffix">后缀</string>
     <string name="name_gen_title">游戏素材取名</string>

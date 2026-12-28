@@ -186,6 +186,13 @@ internal object NamePools {
  */
 object NameGenerator {
 
+    /** 返回某风格的内置姓氏、首字、末字，供词库编辑器展示。 */
+    fun builtinCharacterPool(style: NameStyle): Triple<List<String>, List<String>, List<String>> {
+        val pool = NamePools.poolOf(style)
+        return Triple(pool.surnames, pool.first, pool.second)
+    }
+
+
     private const val MAX_ATTEMPTS_PER_NAME = 40
 
     /** 按角色定位挑候选字，同样命中不到就退回原词池。 */
@@ -228,13 +235,23 @@ object NameGenerator {
         givenLength: Int = 0,
         genders: Set<NameGender> = setOf(NameGender.Any),
         role: NameRole = NameRole.Any,
+        customSurnames: List<String> = emptyList(),
+        customFirst: List<String> = emptyList(),
+        customSecond: List<String> = emptyList(),
         random: Random = Random.Default,
     ): List<String> {
         if (count <= 0) return emptyList()
         val styleList = styles.ifEmpty { setOf(NameStyle.NearModern) }.toList()
         val genderList = genders.filter { it != NameGender.Any }.ifEmpty { listOf(NameGender.Any) }
         // 先校验每个选中的风格都有可用词池，避免混进空池
-        val pools = styleList.map { NamePools.poolOf(it) }.filter {
+        // 自定义词库填了就替换对应池，留空用内置
+        val pools = styleList.map { NamePools.poolOf(it) }.map { pool ->
+            NamePool(
+                surnames = customSurnames.ifEmpty { pool.surnames },
+                first = customFirst.ifEmpty { pool.first },
+                second = customSecond.ifEmpty { pool.second },
+            )
+        }.filter {
             it.surnames.any { s -> s.isNotBlank() } &&
                 it.first.any { c -> c.isNotBlank() } &&
                 it.second.any { c -> c.isNotBlank() }
