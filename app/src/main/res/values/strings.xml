@@ -494,6 +494,30 @@
     <string name="editor_dialogue_color_teal">青</string>
     <string name="editor_dialogue_color_gray">灰</string>
     <string name="editor_more_name_gen">随机取名</string>
+    
+    <string name="name_cat_character">人物</string>
+    <string name="name_cat_place">地名</string>
+    <string name="name_cat_faction">势力</string>
+    <string name="name_cat_skill">技能</string>
+    <string name="name_cat_enemy">敌人</string>
+    <string name="name_faction_gang">帮派</string>
+    <string name="name_faction_escort">镖局</string>
+    <string name="name_faction_gym">武馆</string>
+    <string name="name_faction_family">家族</string>
+    <string name="name_faction_government">官府</string>
+    <string name="name_faction_sect">门派</string>
+    <string name="name_faction_order">宗门</string>
+    <string name="name_faction_holy_land">圣地</string>
+    <string name="name_skill_passive">被动</string>
+    <string name="name_skill_active">主动</string>
+    <string name="name_enemy_monster">怪物</string>
+    <string name="name_enemy_demon">妖魔</string>
+    <string name="name_enemy_weird">诡异</string>
+    <string name="name_style_classic">古典</string>
+    <string name="name_style_elegant">雅致</string>
+    <string name="name_style_japanese">日式</string>
+    <string name="name_style_fantasy">奇幻</string>
+    <string name="name_style_modern">现代</string>
     <string name="name_gen_title">随机取名</string>
     
     

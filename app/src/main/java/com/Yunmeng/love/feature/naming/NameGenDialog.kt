@@ -3,7 +3,6 @@ package com.Yunmeng.love.feature.naming
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,18 +14,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,33 +39,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
-import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
+import com.Yunmeng.love.core.naming.EnemyKind
+import com.Yunmeng.love.core.naming.EntityNameGenerator
+import com.Yunmeng.love.core.naming.FactionKind
+import com.Yunmeng.love.core.naming.NameCategory
+import com.Yunmeng.love.core.naming.NameGenSettings
+import com.Yunmeng.love.core.naming.NameGender
 import com.Yunmeng.love.core.naming.NameGenerator
+import com.Yunmeng.love.core.naming.NameRole
 import com.Yunmeng.love.core.naming.NameStyle
+import com.Yunmeng.love.core.naming.SkillKind
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import kotlinx.coroutines.launch
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.mutableIntStateOf
-import com.Yunmeng.love.core.naming.NameGender
-import com.Yunmeng.love.core.naming.NameRole
-import com.Yunmeng.love.core.naming.NameGenSettings
-import androidx.compose.runtime.LaunchedEffect
-
-
-
+import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 
 /**
- * 随机取名面板：底部面板形态（与全站弹窗规范一致）。
+ * 随机取名面板。
  *
- * 完全离线：词库在本地，生成结果落库去重，支持收藏与一键复制，
- * 复制走系统剪贴板，不申请任何额外权限。
+ * 一级分类选命名对象（人物 / 地名 / 势力 / 技能 / 敌人），势力、技能、敌人另有二级分类。
+ * 人物保留风格、姓氏、字数、性别、角色定位；其余类别用词库直接组合。
+ * 点名字直接插入正文。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NameGenDialog(
     onDismiss: () -> Unit,
@@ -72,23 +71,26 @@ fun NameGenDialog(
     val context = LocalContext.current
     val application = context.applicationContext as YunmengApplication
     val dao = application.container.generatedNameDao
-    val scope = rememberCoroutineScope()
-
     val namePreferences = application.container.namePreferences
+    val scope = rememberCoroutineScope()
     val stored by namePreferences.settings.collectAsStateWithLifecycle(
         initialValue = NameGenSettings(),
     )
 
+    var category by remember { mutableStateOf(NameCategory.Character) }
+    var factionKind by remember { mutableStateOf(FactionKind.Gang) }
+    var skillKind by remember { mutableStateOf(SkillKind.Active) }
+    var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
+
     var style by remember { mutableStateOf(NameStyle.Classic) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
-    // 姓氏留空表示随机；名字字数 0 表示不限；性别与角色只影响候选字优先级
     var surname by remember { mutableStateOf("") }
     var givenLength by remember { mutableIntStateOf(0) }
     var gender by remember { mutableStateOf(NameGender.Any) }
     var role by remember { mutableStateOf(NameRole.Any) }
     var restored by remember { mutableStateOf(false) }
 
-    // 首次打开沿用上次的设置，之后每次改动都写回
+    // 首次打开沿用上次的人物设置，之后每次改动都写回
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
         restored = true
@@ -114,49 +116,105 @@ fun NameGenDialog(
     fun regenerate() {
         scope.launch {
             val exclude = dao.listNames().toSet()
-            val names = NameGenerator.generate(
-                style = style,
-                count = BATCH_SIZE,
-                exclude = exclude,
-                surname = surname,
-                givenLength = givenLength,
-                gender = gender,
-                role = role,
-            )
+            val names = if (category == NameCategory.Character) {
+                NameGenerator.generate(
+                    style = style,
+                    count = BATCH_SIZE,
+                    exclude = exclude,
+                    surname = surname,
+                    givenLength = givenLength,
+                    gender = gender,
+                    role = role,
+                )
+            } else {
+                EntityNameGenerator.generate(
+                    category = category,
+                    count = BATCH_SIZE,
+                    exclude = exclude,
+                    faction = factionKind,
+                    skill = skillKind,
+                    enemy = enemyKind,
+                )
+            }
             if (names.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 dao.insertIgnore(
-                    names.map { GeneratedNameEntity(name = it, style = style.key, createdAt = now) },
+                    names.map { GeneratedNameEntity(name = it, style = category.key, createdAt = now) },
                 )
             }
             batch = names
         }
     }
-    ExpressiveModalBottomSheet(
-        onDismissRequest = onDismiss,
-    ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 560.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(R.string.name_gen_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.name_gen_close))
-                    }
-                }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+    ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.name_gen_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.name_gen_close))
+                }
+            }
+
+            // 一级分类
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                NameCategory.entries.forEachIndexed { index, item ->
+                    SegmentedButton(
+                        selected = category == item,
+                        onClick = {
+                            category = item
+                            batch = emptyList()
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = NameCategory.entries.size,
+                        ),
+                        label = {
+                            Text(
+                                text = stringResource(item.categoryLabelRes()),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                    )
+                }
+            }
+
+            // 二级分类
+            when (category) {
+                NameCategory.Faction -> KindsRow(
+                    options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
+                    selected = factionKind,
+                    onSelect = { factionKind = it; batch = emptyList() },
+                )
+
+                NameCategory.Skill -> KindsRow(
+                    options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
+                    selected = skillKind,
+                    onSelect = { skillKind = it; batch = emptyList() },
+                )
+
+                NameCategory.Enemy -> KindsRow(
+                    options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
+                    selected = enemyKind,
+                    onSelect = { enemyKind = it; batch = emptyList() },
+                )
+
+                else -> Unit
+            }
+
+            if (category == NameCategory.Character) {
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NameStyle.entries.forEach { item ->
                         FilterChip(
                             selected = style == item,
@@ -240,61 +298,101 @@ fun NameGenDialog(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+            }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { regenerate() }) {
-                        Text(stringResource(R.string.name_gen_generate))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                dao.clearUnfavorited()
-                                batch = emptyList()
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.name_gen_clear))
-                    }
-                }
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(onClick = { regenerate() }) {
+                Text(stringResource(R.string.name_gen_generate))
+            }
 
-                if (batch.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.name_gen_batch),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        batch.forEach { name ->
-                            AssistChip(
-                                // 点名字直接插入正文，比复制粘贴少一步
-                                onClick = { onPick(name) },
-                                label = { Text(name) },
-                            )
-                        }
+            if (batch.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.name_gen_batch),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    batch.forEach { name ->
+                        AssistChip(
+                            // 点名字直接插入正文，比复制粘贴少一步
+                            onClick = { onPick(name) },
+                            label = { Text(name) },
+                        )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
+}
 
-private const val BATCH_SIZE = 12
+/** 二级分类一行内的分段按钮。 */
+@Composable
+private fun <T> KindsRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Spacer(modifier = Modifier.height(10.dp))
+    // 势力有八项，分两行排，避免挤出屏幕
+    options.chunked(4).forEach { rowItems ->
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            rowItems.forEachIndexed { index, (value, label) ->
+                SegmentedButton(
+                    selected = selected == value,
+                    onClick = { onSelect(value) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = rowItems.size),
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
 
-private fun copyName(context: Context, name: String) {
-    val manager = context.getSystemService(ClipboardManager::class.java)
-    manager?.setPrimaryClip(ClipData.newPlainText("yunmeng_name", name))
-    Toast.makeText(context, context.getString(R.string.name_gen_copied, name), Toast.LENGTH_SHORT).show()
+private fun NameCategory.categoryLabelRes(): Int = when (this) {
+    NameCategory.Character -> R.string.name_cat_character
+    NameCategory.Place -> R.string.name_cat_place
+    NameCategory.Faction -> R.string.name_cat_faction
+    NameCategory.Skill -> R.string.name_cat_skill
+    NameCategory.Enemy -> R.string.name_cat_enemy
+}
+
+private fun FactionKind.labelRes(): Int = when (this) {
+    FactionKind.Gang -> R.string.name_faction_gang
+    FactionKind.Escort -> R.string.name_faction_escort
+    FactionKind.Gym -> R.string.name_faction_gym
+    FactionKind.Family -> R.string.name_faction_family
+    FactionKind.Government -> R.string.name_faction_government
+    FactionKind.Sect -> R.string.name_faction_sect
+    FactionKind.Order -> R.string.name_faction_order
+    FactionKind.HolyLand -> R.string.name_faction_holy_land
+}
+
+private fun SkillKind.labelRes(): Int = when (this) {
+    SkillKind.Passive -> R.string.name_skill_passive
+    SkillKind.Active -> R.string.name_skill_active
+}
+
+private fun EnemyKind.labelRes(): Int = when (this) {
+    EnemyKind.Monster -> R.string.name_enemy_monster
+    EnemyKind.Demon -> R.string.name_enemy_demon
+    EnemyKind.Weird -> R.string.name_enemy_weird
 }
 
 private fun NameStyle.labelRes(): Int = when (this) {
-    NameStyle.Classic -> R.string.name_gen_style_classic
-    NameStyle.Elegant -> R.string.name_gen_style_elegant
-    NameStyle.Japanese -> R.string.name_gen_style_japanese
-    NameStyle.Fantasy -> R.string.name_gen_style_fantasy
-    NameStyle.Modern -> R.string.name_gen_style_modern
+    NameStyle.Classic -> R.string.name_style_classic
+    NameStyle.Elegant -> R.string.name_style_elegant
+    NameStyle.Japanese -> R.string.name_style_japanese
+    NameStyle.Fantasy -> R.string.name_style_fantasy
+    NameStyle.Modern -> R.string.name_style_modern
 }
+
+private const val BATCH_SIZE = 12
