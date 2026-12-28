@@ -23,6 +23,7 @@ import com.Yunmeng.love.core.naming.LexiconCategory
 import com.Yunmeng.love.feature.editor.EditorScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 private const val LEXICON_DRAFT_TITLE = "词库草稿"
 private const val PREFIX_BLOCK = "前缀"
@@ -61,6 +62,12 @@ fun LexiconContentEditor(
     var closed by remember { mutableStateOf(false) }
 
     LaunchedEffect(category.id) {
+        // 打开前先清掉上一次的草稿：删除发生在编辑器出现之前，不会引起界面回退
+        runCatching {
+            application.container.novelDao.observeAllIncludingDeleted().first()
+                .filter { it.title == LEXICON_DRAFT_TITLE && it.deletedAt == 0L }
+                .forEach { application.container.novelDao.deleteById(it.id) }
+        }
         val now = System.currentTimeMillis()
         val novelId = application.container.novelDao.upsert(
             NovelEntity(
@@ -106,9 +113,6 @@ fun LexiconContentEditor(
                 val pieces = text.split("---")
                 val prefixes = splitWords(pieces.getOrElse(0) { "" }, PREFIX_BLOCK)
                 val suffixes = splitWords(pieces.getOrElse(1) { "" }, SUFFIX_BLOCK)
-                scope.launch(Dispatchers.IO) {
-                    application.container.novelDao.deleteById(novelId)
-                }
                 onDismiss(prefixes, suffixes)
             }
         },

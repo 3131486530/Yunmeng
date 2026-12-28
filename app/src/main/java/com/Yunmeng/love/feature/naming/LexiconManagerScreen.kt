@@ -98,9 +98,20 @@ fun LexiconManagerScreen(
 
     fun addCategory(parent: String? = null) {
         val id = "c_" + System.currentTimeMillis()
-        onCategoriesChanged(
-            categories + LexiconCategory(id = id, title = newCategoryTitle, parent = parent),
-        )
+        val created = LexiconCategory(id = id, title = newCategoryTitle, parent = parent)
+        val updated = if (parent == null) {
+            categories + created
+        } else {
+            // 插到该父分类最后一个子孙的后面，列表位置也跟上层级
+            val lastChild = categories.indexOfLast { it.parent == parent }
+            val insertAt = if (lastChild >= 0) {
+                lastChild + 1
+            } else {
+                categories.indexOfFirst { it.id == parent }.let { if (it >= 0) it + 1 else categories.size }
+            }
+            categories.toMutableList().apply { add(insertAt, created) }
+        }
+        onCategoriesChanged(updated)
         if (parent != null) expanded = expanded + parent
     }
 
@@ -186,30 +197,6 @@ fun LexiconManagerScreen(
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (children) {
-                        IconButton(
-                            onClick = {
-                                expanded = if (category.id in expanded) {
-                                    expanded - category.id
-                                } else {
-                                    expanded + category.id
-                                }
-                            },
-                            modifier = Modifier.size(26.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (category.id in expanded) {
-                                    Icons.Filled.KeyboardArrowDown
-                                } else {
-                                    Icons.Filled.KeyboardArrowRight
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(26.dp))
-                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = category.title,
@@ -227,6 +214,28 @@ fun LexiconManagerScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (children) {
+                        IconButton(
+                            onClick = {
+                                expanded = if (category.id in expanded) {
+                                    expanded - category.id
+                                } else {
+                                    expanded + category.id
+                                }
+                            },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (category.id in expanded) {
+                                    Icons.Filled.KeyboardArrowDown
+                                } else {
+                                    Icons.Filled.KeyboardArrowRight
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
                     }
                 }
             }
