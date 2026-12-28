@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import com.Yunmeng.love.core.naming.UserLexicon
+import com.Yunmeng.love.core.naming.LexiconEntry
 
 /**
  * 游戏素材取名面板。
@@ -93,6 +94,7 @@ fun NameGenDialog(
     var showLexiconEditor by remember { mutableStateOf(false) }
     val lexicon by userLexicon.entries.collectAsStateWithLifecycle(initialValue = emptyMap())
     val lexiconKey = UserLexicon.keyOf(category, placeKind)
+    val customEntry = lexicon[lexiconKey] ?: LexiconEntry()
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -127,7 +129,8 @@ fun NameGenDialog(
                 category = category,
                 count = BATCH_SIZE,
                 place = placeKind,
-                extraPrefixes = lexicon[lexiconKey].orEmpty(),
+                customPrefixes = customEntry.prefixes,
+                customSuffixes = customEntry.suffixes,
             )
         }
         if (names.isNotEmpty()) {
@@ -143,7 +146,7 @@ fun NameGenDialog(
     }
 
     // 切换分类自动出一批，素材原地替换，不清空避免闪一下
-    LaunchedEffect(category, placeKind, lexicon) {
+    LaunchedEffect(category, placeKind, customEntry) {
         regenerate()
     }
 
@@ -223,7 +226,7 @@ fun NameGenDialog(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 // 固定三列，九个名字排成三行；点名字直接插入正文
-                batch.chunked(3).forEach { rowNames ->
+                batch.chunked(2).forEach { rowNames ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -254,11 +257,7 @@ fun NameGenDialog(
                                     text = item.name,
                                     // 按字数收字号：最多放得下六个字，且一律不省略
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = when {
-                                            item.name.length <= 4 -> 14.sp
-                                            item.name.length == 5 -> 13.sp
-                                            else -> 12.sp
-                                        },
+                                        fontSize = if (item.name.length <= 5) 15.sp else 14.sp,
                                     ),
                                     maxLines = 1,
                                     softWrap = false,
@@ -266,7 +265,7 @@ fun NameGenDialog(
                                 )
                             }
                         }
-                        repeat(3 - rowNames.size) {
+                        repeat(2 - rowNames.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
@@ -290,11 +289,12 @@ fun NameGenDialog(
         LexiconEditorDialog(
             title = stringResource(category.categoryLabelRes()) +
                 if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
-            initialText = lexicon[lexiconKey].orEmpty().joinToString("\n"),
+            initialPrefixes = customEntry.prefixes.joinToString("\n"),
+            initialSuffixes = customEntry.suffixes.joinToString("\n"),
             onDismiss = { showLexiconEditor = false },
-            onConfirm = { raw ->
+            onConfirm = { prefixes, suffixes ->
                 scope.launch {
-                    userLexicon.save(lexiconKey, raw)
+                    userLexicon.save(lexiconKey, prefixes, suffixes)
                     showLexiconEditor = false
                 }
             },
@@ -302,39 +302,53 @@ fun NameGenDialog(
     }
 }
 
-/** 自定义词库编辑：每行一个词，保存后追加到当前分类的前缀池。 */
+/** 词库编辑：前缀与后缀各一栏，填了就替换内置词库，留空则用内置。 */
 @Composable
 private fun LexiconEditorDialog(
     title: String,
-    initialText: String,
+    initialPrefixes: String,
+    initialSuffixes: String,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (prefixes: String, suffixes: String) -> Unit,
 ) {
-    var text by remember(initialText) { mutableStateOf(initialText) }
+    var prefixes by remember(initialPrefixes) { mutableStateOf(initialPrefixes) }
+    var suffixes by remember(initialSuffixes) { mutableStateOf(initialSuffixes) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.name_lexicon_title, title)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     text = stringResource(R.string.name_lexicon_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 140.dp),
-                    minLines = 6,
-                    maxLines = 10,
+                    value = prefixes,
+                    onValueChange = { prefixes = it },
+                    label = { Text(stringResource(R.string.name_lexicon_prefix)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    maxLines = 8,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = suffixes,
+                    onValueChange = { suffixes = it },
+                    label = { Text(stringResource(R.string.name_lexicon_suffix)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    maxLines = 8,
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }) {
+            TextButton(onClick = { onConfirm(prefixes, suffixes) }) {
                 Text(stringResource(R.string.action_confirm))
             }
         },
@@ -345,25 +359,3 @@ private fun LexiconEditorDialog(
         },
     )
 }
-
-private fun NameCategory.categoryLabelRes(): Int = when (this) {
-    NameCategory.Character -> R.string.name_cat_character
-    NameCategory.Place -> R.string.name_cat_place
-    NameCategory.Realm -> R.string.name_cat_realm
-    NameCategory.Medicine -> R.string.name_cat_medicine
-    NameCategory.Herb -> R.string.name_cat_herb
-    NameCategory.Material -> R.string.name_cat_material
-    NameCategory.Equipment -> R.string.name_cat_equipment
-}
-
-private fun PlaceKind.labelRes(): Int = when (this) {
-    PlaceKind.Location -> R.string.name_place_location
-    PlaceKind.Scene -> R.string.name_place_scene
-    PlaceKind.Dungeon -> R.string.name_place_dungeon
-    PlaceKind.Faction -> R.string.name_place_faction
-    PlaceKind.Skill -> R.string.name_place_skill
-    PlaceKind.Aura -> R.string.name_place_aura
-    PlaceKind.Monster -> R.string.name_place_monster
-}
-
-private const val BATCH_SIZE = 9

@@ -556,7 +556,10 @@
     
     <string name="name_gen_lexicon">词库</string>
     <string name="name_lexicon_title">自定义词库 · %1$s</string>
-    <string name="name_lexicon_hint">每行一个词，也可以逗号分隔；保存后会追加到该分类的前缀池</string>
+    <string name="name_lexicon_hint">每行一个词，也支持逗号分隔。填了就替换内置词库，留空继续用内置。</string>
+    
+    <string name="name_lexicon_prefix">前缀</string>
+    <string name="name_lexicon_suffix">后缀</string>
     <string name="name_gen_title">游戏素材取名</string>
     
     
