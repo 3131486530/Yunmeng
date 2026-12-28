@@ -90,28 +90,28 @@ fun NameGenDialog(
     var skillKind by remember { mutableStateOf(SkillKind.Active) }
     var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
 
-    var styles by remember { mutableStateOf(setOf(NameStyle.NearModern)) }
+    var style by remember { mutableStateOf(NameStyle.NearModern) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var surname by remember { mutableStateOf("") }
-    var genders by remember { mutableStateOf(setOf(NameGender.Any)) }
+    var gender by remember { mutableStateOf(NameGender.Any) }
     var restored by remember { mutableStateOf(false) }
 
     // 首次打开沿用上次的人物设置，之后每次改动都写回
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
         restored = true
-        styles = setOf(NameStyle.ofKey(stored.styleKey))
+        style = NameStyle.ofKey(stored.styleKey)
         surname = stored.surname
-        genders = setOf(NameGender.ofKey(stored.genderKey))
+        gender = NameGender.ofKey(stored.genderKey)
     }
-    LaunchedEffect(styles, surname, genders) {
+    LaunchedEffect(style, surname, gender) {
         if (!restored) return@LaunchedEffect
         namePreferences.save(
             NameGenSettings(
-                styleKey = styles.firstOrNull()?.key ?: NameStyle.NearModern.key,
+                styleKey = style.key,
                 surname = surname,
                 givenLength = 0,
-                genderKey = genders.firstOrNull()?.key ?: NameGender.Any.key,
+                genderKey = gender.key,
                 roleKey = NameRole.Any.key,
             ),
         )
@@ -123,11 +123,11 @@ fun NameGenDialog(
             val exclude = emptySet<String>()
             val names = if (category == NameCategory.Character) {
                 NameGenerator.generate(
-                    styles = styles,
+                    styles = setOf(style),
                     count = BATCH_SIZE,
                     exclude = exclude,
                     surname = surname,
-                    genders = genders,
+                    genders = setOf(gender),
                 )
             } else {
                 EntityNameGenerator.generate(
@@ -218,20 +218,27 @@ fun NameGenDialog(
 
             if (category == NameCategory.Character) {
                 Spacer(modifier = Modifier.height(12.dp))
+                // 性别与风格放在同一行里，各自单选：一行会同时亮一个性别和一个风格
                 PillMultiSelector(
-                    options = NameStyle.entries.map { it to stringResource(it.labelRes()) },
-                    selected = styles,
-                    onToggle = { item ->
-                        // 全不选时回落到第一档，避免没有词池可用
-                        styles = if (item in styles) {
-                            (styles - item).ifEmpty { setOf(NameStyle.NearModern) }
-                        } else {
-                            styles + item
+                    options = listOf(
+                        NameGender.Any.key to stringResource(R.string.name_gen_gender_any),
+                        NameGender.Male.key to stringResource(R.string.name_gen_gender_male),
+                        NameGender.Female.key to stringResource(R.string.name_gen_gender_female),
+                        NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
+                        NameStyle.Medieval.key to stringResource(R.string.name_style_medieval),
+                        NameStyle.Japanese.key to stringResource(R.string.name_style_japanese),
+                    ),
+                    selected = setOf(gender.key, style.key),
+                    onToggle = { key ->
+                        when (key) {
+                            NameGender.Any.key, NameGender.Male.key, NameGender.Female.key ->
+                                gender = NameGender.ofKey(key)
+
+                            else -> style = NameStyle.ofKey(key)
                         }
                     },
+                    compact = true,
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-
             }
 
             if (batch.isNotEmpty()) {
