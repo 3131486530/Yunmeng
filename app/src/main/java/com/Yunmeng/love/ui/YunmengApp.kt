@@ -249,8 +249,8 @@ fun YunmengApp() {
                     val screenName = key.screenName
                     KakuyomuAuthorScreen(
                         screenName = screenName,
-                        initialName = key.name,
-                        currentWorkId = key.workId,
+                        initialName = key.authorName,
+                        currentWorkId = key.currentWorkId,
                         onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { id, _ ->
                             backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
@@ -386,8 +386,8 @@ fun YunmengApp() {
                         },
                         onOpenChapter = { newChapterId ->
                             // 编辑器里新建章节后直接落到新章节，返回键回到写作台而不是停留在旧章节
-                            val editingNovelId = key.novelId ?: 0L
-                            val oldChapterId = key.chapterId ?: 0L
+                            val editingNovelId = key.novelId
+                            val oldChapterId = key.chapterId
                             // 新建章节后替换当前编辑页，返回键回到写作台而不是留在旧章节
                             backStack.replaceTop(Route.Editor(editingNovelId, newChapterId))
                         },
