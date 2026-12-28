@@ -38,6 +38,7 @@ fun <T> PillSelector(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
     if (options.isEmpty()) return
@@ -75,12 +76,18 @@ fun <T> PillSelector(
                     modifier = Modifier
                         .width(itemWidth)
                         .height(height)
+                        // 先裁圆角再接收点击，水波纹也跟着是圆角
+                        .clip(RoundedCornerShape(height / 2))
                         .clickable { onSelect(value) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (compact) {
+                            MaterialTheme.typography.labelSmall
+                        } else {
+                            MaterialTheme.typography.labelLarge
+                        },
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimary

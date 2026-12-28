@@ -515,6 +515,9 @@
     <string name="name_enemy_weird">诡异</string>
     <string name="name_style_classic">古典</string>
     <string name="name_style_elegant">雅致</string>
+    
+    <string name="name_style_near_modern">近现代</string>
+    <string name="name_style_medieval">中世纪</string>
     <string name="name_style_japanese">日式</string>
     <string name="name_style_fantasy">奇幻</string>
     <string name="name_style_modern">现代</string>

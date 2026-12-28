@@ -52,17 +52,20 @@ private const val MALE_CHARS =
 private const val FEMALE_CHARS =
     "芳娟敏静丽艳娜秀霞玲桂兰凤洁梅琳雪琴思雨欣怡雅梦瑶佳颖诗芷若婉清语嫣萱"
 
-/** 取名风格。 */
+/** 取名风格：近现代、中世纪、日式三档。 */
 enum class NameStyle(val key: String) {
-    Classic("classic"),
-    Elegant("elegant"),
+    NearModern("near_modern"),
+    Medieval("medieval"),
     Japanese("japanese"),
-    Fantasy("fantasy"),
-    Modern("modern"),
     ;
 
     companion object {
-        fun ofKey(raw: String?): NameStyle = entries.firstOrNull { it.key == raw } ?: Classic
+        /** 兼容旧键：原古典、雅致、现代一律归到近现代，奇幻归到中世纪。 */
+        fun ofKey(raw: String?): NameStyle = when (raw) {
+            "japanese" -> Japanese
+            "fantasy", "medieval" -> Medieval
+            else -> NearModern
+        }
     }
 }
 
@@ -161,12 +164,18 @@ internal object NamePools {
     )
 
     fun poolOf(style: NameStyle): NamePool = when (style) {
-        NameStyle.Classic -> classic
-        NameStyle.Elegant -> elegant
+        // 近现代合并了原来的古典、雅致、现代三套词池
+        NameStyle.NearModern -> merge(classic, elegant, modern)
+        NameStyle.Medieval -> fantasy
         NameStyle.Japanese -> japanese
-        NameStyle.Fantasy -> fantasy
-        NameStyle.Modern -> modern
     }
+
+    /** 合并多个词池，去重后作为一套使用。 */
+    private fun merge(vararg pools: NamePool): NamePool = NamePool(
+        surnames = pools.flatMap { it.surnames }.distinct(),
+        first = pools.flatMap { it.first }.distinct(),
+        second = pools.flatMap { it.second }.distinct(),
+    )
 }
 
 /**

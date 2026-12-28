@@ -21,7 +21,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +83,7 @@ fun NameGenDialog(
     var skillKind by remember { mutableStateOf(SkillKind.Active) }
     var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
 
-    var style by remember { mutableStateOf(NameStyle.Classic) }
+    var style by remember { mutableStateOf(NameStyle.NearModern) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var surname by remember { mutableStateOf("") }
     var givenLength by remember { mutableIntStateOf(0) }
@@ -185,16 +184,17 @@ fun NameGenDialog(
             when (category) {
                 NameCategory.Faction -> {
                     Spacer(modifier = Modifier.height(10.dp))
-                    PillChips(
+                    PillSelector(
                         options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = factionKind,
                         onSelect = { factionKind = it; batch = emptyList() },
+                        compact = true,
                     )
                 }
 
                 NameCategory.Skill -> {
                     Spacer(modifier = Modifier.height(10.dp))
-                    PillChips(
+                    PillSelector(
                         options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = skillKind,
                         onSelect = { skillKind = it; batch = emptyList() },
@@ -203,7 +203,7 @@ fun NameGenDialog(
 
                 NameCategory.Enemy -> {
                     Spacer(modifier = Modifier.height(10.dp))
-                    PillChips(
+                    PillSelector(
                         options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = enemyKind,
                         onSelect = { enemyKind = it; batch = emptyList() },
@@ -215,24 +215,10 @@ fun NameGenDialog(
 
             if (category == NameCategory.Character) {
                 Spacer(modifier = Modifier.height(12.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NameStyle.entries.forEach { item ->
-                        FilterChip(
-                            selected = style == item,
-                            onClick = { style = item },
-                            label = { Text(stringResource(item.labelRes())) },
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = surname,
-                    onValueChange = { input -> surname = input.take(4) },
-                    label = { Text(stringResource(R.string.name_gen_surname)) },
-                    placeholder = { Text(stringResource(R.string.name_gen_surname_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                PillSelector(
+                    options = NameStyle.entries.map { it to stringResource(it.labelRes()) },
+                    selected = style,
+                    onSelect = { style = it },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -242,19 +228,15 @@ fun NameGenDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        0 to R.string.name_gen_given_any,
-                        1 to R.string.name_gen_given_one,
-                        2 to R.string.name_gen_given_two,
-                    ).forEach { (value, labelRes) ->
-                        FilterChip(
-                            selected = givenLength == value,
-                            onClick = { givenLength = value },
-                            label = { Text(stringResource(labelRes)) },
-                        )
-                    }
-                }
+                PillSelector(
+                    options = listOf(
+                        0 to stringResource(R.string.name_gen_given_any),
+                        1 to stringResource(R.string.name_gen_given_one),
+                        2 to stringResource(R.string.name_gen_given_two),
+                    ),
+                    selected = givenLength,
+                    onSelect = { givenLength = it },
+                )
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
@@ -263,19 +245,15 @@ fun NameGenDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        NameGender.Any to R.string.name_gen_gender_any,
-                        NameGender.Male to R.string.name_gen_gender_male,
-                        NameGender.Female to R.string.name_gen_gender_female,
-                    ).forEach { (value, labelRes) ->
-                        FilterChip(
-                            selected = gender == value,
-                            onClick = { gender = value },
-                            label = { Text(stringResource(labelRes)) },
-                        )
-                    }
-                }
+                PillSelector(
+                    options = listOf(
+                        NameGender.Any to stringResource(R.string.name_gen_gender_any),
+                        NameGender.Male to stringResource(R.string.name_gen_gender_male),
+                        NameGender.Female to stringResource(R.string.name_gen_gender_female),
+                    ),
+                    selected = gender,
+                    onSelect = { gender = it },
+                )
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
@@ -284,21 +262,17 @@ fun NameGenDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        NameRole.Any to R.string.name_gen_role_any,
-                        NameRole.Elder to R.string.name_gen_role_elder,
-                        NameRole.Villain to R.string.name_gen_role_villain,
-                        NameRole.Youth to R.string.name_gen_role_youth,
-                        NameRole.FemaleElder to R.string.name_gen_role_female_elder,
-                    ).forEach { (value, labelRes) ->
-                        FilterChip(
-                            selected = role == value,
-                            onClick = { role = value },
-                            label = { Text(stringResource(labelRes)) },
-                        )
-                    }
-                }
+                PillSelector(
+                    options = listOf(
+                        NameRole.Any to stringResource(R.string.name_gen_role_any),
+                        NameRole.Elder to stringResource(R.string.name_gen_role_elder),
+                        NameRole.Villain to stringResource(R.string.name_gen_role_villain),
+                        NameRole.Youth to stringResource(R.string.name_gen_role_youth),
+                        NameRole.FemaleElder to stringResource(R.string.name_gen_role_female_elder),
+                    ),
+                    selected = role,
+                    onSelect = { role = it },
+                )
             }
 
             if (batch.isNotEmpty()) {
@@ -364,11 +338,9 @@ private fun EnemyKind.labelRes(): Int = when (this) {
 }
 
 private fun NameStyle.labelRes(): Int = when (this) {
-    NameStyle.Classic -> R.string.name_style_classic
-    NameStyle.Elegant -> R.string.name_style_elegant
+    NameStyle.NearModern -> R.string.name_style_near_modern
+    NameStyle.Medieval -> R.string.name_style_medieval
     NameStyle.Japanese -> R.string.name_style_japanese
-    NameStyle.Fantasy -> R.string.name_style_fantasy
-    NameStyle.Modern -> R.string.name_style_modern
 }
 
 private const val BATCH_SIZE = 12

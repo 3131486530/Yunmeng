@@ -12,7 +12,7 @@ private val Context.nameDataStore by preferencesDataStore(name = "name_preferenc
 
 /** 取名面板上一次使用的设置，下次打开直接沿用。 */
 data class NameGenSettings(
-    val styleKey: String = NameStyle.Classic.key,
+    val styleKey: String = NameStyle.NearModern.key,
     val surname: String = "",
     val givenLength: Int = 0,
     val genderKey: String = NameGender.Any.key,
@@ -32,7 +32,7 @@ class NamePreferences(private val context: Context) {
 
     val settings: Flow<NameGenSettings> = context.nameDataStore.data.map { prefs ->
         NameGenSettings(
-            styleKey = prefs[Keys.STYLE] ?: NameStyle.Classic.key,
+            styleKey = prefs[Keys.STYLE] ?: NameStyle.NearModern.key,
             surname = prefs[Keys.SURNAME] ?: "",
             givenLength = prefs[Keys.GIVEN_LENGTH] ?: 0,
             genderKey = prefs[Keys.GENDER] ?: NameGender.Any.key,
