@@ -89,6 +89,7 @@ fun LexiconEditorRoute(
         chapterId = chapterId,
         onBack = { },
         onReadChapter = { },
+        minimalMode = true,
         captureTextOnExit = { text ->
             if (!closed) {
                 closed = true

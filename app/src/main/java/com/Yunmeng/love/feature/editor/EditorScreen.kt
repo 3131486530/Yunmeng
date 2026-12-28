@@ -191,6 +191,8 @@ fun EditorScreen(
     modifier: Modifier = Modifier,
     /** 退出时把正文原样回传，供词库编辑这类复用编辑器的场景取走内容。 */
     captureTextOnExit: ((String) -> Unit)? = null,
+    /** 精简模式：隐藏阅读、更多、符号栏与快捷功能栏，只留纯文本编辑。 */
+    minimalMode: Boolean = false,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val container = application.container
@@ -439,12 +441,14 @@ fun EditorScreen(
                         enabled = canRedo,
                         onClick = viewModel::redo,
                     )
-                    EditorIconButton(
-                        icon = Icons.Filled.MenuBook,
-                        label = stringResource(R.string.editor_read_chapter),
-                        onClick = onReadChapter,
-                    )
-                    Box {
+                    if (!minimalMode) {
+                        EditorIconButton(
+                            icon = Icons.Filled.MenuBook,
+                            label = stringResource(R.string.editor_read_chapter),
+                            onClick = onReadChapter,
+                        )
+                    }
+                    if (!minimalMode) Box {
                         EditorIconButton(
                             icon = Icons.Filled.MoreVert,
                             label = stringResource(R.string.editor_more),
@@ -1342,7 +1346,7 @@ private fun ColumnScope.EditorBodyArea(
                     ),
             )
         }
-        if (inputSettings.symbolBarVisible || quickActions.isNotEmpty()) {
+        if (!minimalMode && (inputSettings.symbolBarVisible || quickActions.isNotEmpty())) {
             // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
             // 左侧插入符号栏，右侧固定占屏宽三分之一的自定义快捷功能栏
             EditorBottomToolBar(
