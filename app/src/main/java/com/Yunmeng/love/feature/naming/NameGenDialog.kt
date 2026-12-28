@@ -359,3 +359,6 @@ private fun LexiconEditorDialog(
         },
     )
 }
+
+/** 每批素材数：两列三行，共六个。 */
+private const val BATCH_SIZE = 6
