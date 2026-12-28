@@ -1,6 +1,12 @@
 package com.Yunmeng.love.core.translate
 
 import androidx.compose.runtime.mutableIntStateOf
+import com.Yunmeng.love.core.database.dao.TranslationCacheDao
+import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 轻小说阅读的自动翻译：只对非简体内容生效，译文直接替换原文，不弹任何面板。
@@ -80,16 +86,47 @@ object AutoTranslate {
     /** 正在翻译中的话，避免同一个下一话被重复请求。 */
     private val inFlight = mutableSetOf<String>()
 
+    // ---------- 持久化 ----------
+
+    private const val KIND_TITLE = "episode_title"
+    private const val KIND_BODY = "episode_body"
+    private const val KIND_COMMENT = "episode_comment"
+    private const val KIND_HEADER = "work_header"
+    private const val KIND_WORK_TITLE = "work_title"
+
+    /** 正文切片长度：远离 SQLite 单行 2MB 上限，又不会碎得太厉害。 */
+    private const val BODY_CHUNK = 12_000
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var cacheDao: TranslationCacheDao? = null
+
+    /** 由 Application 在启动时注入，之后所有译文都会落库。 */
+    fun init(dao: TranslationCacheDao) {
+        cacheDao = dao
+    }
+
+    private fun episodeOrigin(episodeId: String) = "episode:$episodeId"
+
+    private fun workOrigin(workId: String) = "work:$workId"
+
     fun cachedEpisode(episodeId: String): TranslatedEpisode? =
         synchronized(episodeCache) { episodeCache[episodeId] }
 
     fun storeEpisode(episodeId: String, value: TranslatedEpisode) {
+        putEpisodeMemory(episodeId, value)
+        persistEpisode(episodeId, value)
+        revision.intValue = revision.intValue + 1
+    }
+
+    /** 只放内存，不写库：从库里读回来的数据用它，避免又写一遍。 */
+    private fun putEpisodeMemory(episodeId: String, value: TranslatedEpisode) {
         synchronized(episodeCache) { episodeCache[episodeId] = value }
         val translatedTitle = value.title.trim()
         if (translatedTitle.isNotEmpty()) {
             synchronized(episodeTitleCache) { episodeTitleCache[episodeId] = translatedTitle }
         }
-        revision.intValue = revision.intValue + 1
     }
 
     /** 一话标题的译名：没有译文就是站点原标题。 */
@@ -115,6 +152,7 @@ object AutoTranslate {
 
     fun storeHeader(workId: String, value: TranslatedHeader) {
         synchronized(headerCache) { headerCache[workId] = value }
+        persistHeader(workId, value)
         revision.intValue = revision.intValue + 1
     }
 
@@ -323,4 +361,143 @@ object AutoTranslate {
         parts += current.toString().trim()
         return parts
     }
+
+
+    // ---------- 落库与预加载 ----------
+
+    private fun persistEpisode(episodeId: String, value: TranslatedEpisode) {
+        val dao = cacheDao ?: return
+        val origin = episodeOrigin(episodeId)
+        val now = System.currentTimeMillis()
+        ioScope.launch {
+            runCatching {
+                dao.deleteByOrigin(origin)
+                val rows = mutableListOf<TranslationCacheEntity>()
+                if (value.title.isNotBlank()) {
+                    rows += TranslationCacheEntity(
+                        cacheKey = "$KIND_TITLE:$episodeId",
+                        kind = KIND_TITLE,
+                        origin = origin,
+                        translated = value.title,
+                        charCount = value.title.length,
+                        createdAt = now,
+                        accessedAt = now,
+                    )
+                }
+                // 正文切片存，避免单行过大
+                value.text.chunked(BODY_CHUNK).forEachIndexed { index, chunk ->
+                    rows += TranslationCacheEntity(
+                        cacheKey = "$KIND_BODY:$episodeId#" + index.toString().padStart(4, '0'),
+                        kind = KIND_BODY,
+                        origin = origin,
+                        translated = chunk,
+                        charCount = chunk.length,
+                        createdAt = now,
+                        accessedAt = now,
+                    )
+                }
+                value.comments.forEachIndexed { index, comment ->
+                    rows += TranslationCacheEntity(
+                        cacheKey = "$KIND_COMMENT:$episodeId#" + index.toString().padStart(4, '0'),
+                        kind = KIND_COMMENT,
+                        origin = origin,
+                        translated = comment.text,
+                        charCount = comment.text.length,
+                        createdAt = now,
+                        accessedAt = now,
+                    )
+                }
+                if (rows.isNotEmpty()) dao.upsertAll(rows)
+            }
+        }
+    }
+
+    private fun persistHeader(workId: String, value: TranslatedHeader) {
+        val dao = cacheDao ?: return
+        val origin = workOrigin(workId)
+        val now = System.currentTimeMillis()
+        ioScope.launch {
+            runCatching {
+                val payload = buildList {
+                    if (value.title.isNotBlank()) add("title" to value.title)
+                    if (value.catchphrase.isNotBlank()) add("catch" to value.catchphrase)
+                    if (value.introduction.isNotBlank()) add("intro" to value.introduction)
+                }
+                dao.deleteByOrigin(origin)
+                if (payload.isNotEmpty()) {
+                    dao.upsertAll(
+                        payload.map { (tag, text) ->
+                            TranslationCacheEntity(
+                                cacheKey = "$KIND_HEADER:$workId#$tag",
+                                kind = KIND_HEADER,
+                                origin = origin,
+                                translated = text,
+                                charCount = text.length,
+                                createdAt = now,
+                                accessedAt = now,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /** 打开一话之前调用：把库里的译文灌进内存，界面照旧同步取。 */
+    suspend fun preloadEpisode(episodeId: String) {
+        val dao = cacheDao ?: return
+        if (cachedEpisode(episodeId) != null) return
+        val origin = episodeOrigin(episodeId)
+        val rows = runCatching { dao.findByOrigin(origin) }.getOrNull().orEmpty()
+        if (rows.isEmpty()) return
+        runCatching { dao.touchOrigin(origin, System.currentTimeMillis()) }
+        val title = rows.firstOrNull { it.kind == KIND_TITLE }?.translated.orEmpty()
+        val body = rows.filter { it.kind == KIND_BODY }
+            .sortedBy { it.cacheKey }
+            .joinToString("") { it.translated }
+        val comments = rows.filter { it.kind == KIND_COMMENT }
+            .sortedBy { it.cacheKey }
+            .map { TranslatedComment(source = "", text = it.translated) }
+        if (title.isBlank() && body.isBlank()) return
+        putEpisodeMemory(
+            episodeId,
+            TranslatedEpisode(title = title, text = body, comments = comments),
+        )
+        revision.intValue = revision.intValue + 1
+    }
+
+    /** 打开作品页之前调用：把库里的标题、宣传语、简介灌进内存。 */
+    suspend fun preloadHeader(workId: String) {
+        val dao = cacheDao ?: return
+        if (cachedHeader(workId) != null) return
+        val origin = workOrigin(workId)
+        val rows = runCatching { dao.findByOrigin(origin) }.getOrNull().orEmpty()
+        if (rows.isEmpty()) return
+        runCatching { dao.touchOrigin(origin, System.currentTimeMillis()) }
+        fun textOf(tag: String) = rows.firstOrNull { it.cacheKey.endsWith("#$tag") }?.translated.orEmpty()
+        val value = TranslatedHeader(
+            title = textOf("title"),
+            catchphrase = textOf("catch"),
+            introduction = textOf("intro"),
+        )
+        synchronized(headerCache) { headerCache[workId] = value }
+        revision.intValue = revision.intValue + 1
+    }
+
+    /** 缓存占用（字符数）与条数，供设置页展示。 */
+    suspend fun cacheStats(): Pair<Int, Int> {
+        val dao = cacheDao ?: return 0 to 0
+        return runCatching { dao.totalChars() to dao.count() }.getOrDefault(0 to 0)
+    }
+
+    /** 清空全部翻译缓存。 */
+    suspend fun clearCache() {
+        val dao = cacheDao ?: return
+        runCatching { dao.clearAll() }
+        synchronized(episodeCache) { episodeCache.clear() }
+        synchronized(episodeTitleCache) { episodeTitleCache.clear() }
+        synchronized(headerCache) { headerCache.clear() }
+        revision.intValue = revision.intValue + 1
+    }
+
 }

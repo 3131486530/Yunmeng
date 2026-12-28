@@ -21,6 +21,8 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
+import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
+import com.Yunmeng.love.core.database.dao.TranslationCacheDao
 
 @Database(
     entities = [
@@ -32,13 +34,16 @@ import com.Yunmeng.love.core.database.entity.WritingStatEntity
         OutlineNodeEntity::class,
         GraphNodeEntity::class,
         GraphEdgeEntity::class,
-    ],
-    version = 6,
+        TranslationCacheEntity::class,
+],
+    version = 7,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
 
     abstract fun novelDao(): NovelDao
+
+    abstract fun translationCacheDao(): TranslationCacheDao
 
     abstract fun chapterDao(): ChapterDao
 

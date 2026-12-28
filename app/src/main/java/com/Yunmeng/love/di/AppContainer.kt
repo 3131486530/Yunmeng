@@ -21,6 +21,7 @@ import com.Yunmeng.love.core.translate.TranslateClient
 import com.Yunmeng.love.core.translate.TranslatePreferences
 import com.Yunmeng.love.core.naming.NamePreferences
 import com.Yunmeng.love.core.naming.UserLexicon
+import com.Yunmeng.love.core.database.dao.TranslationCacheDao
 
 /**
  * 手动依赖容器。以最小依赖链承载 Room/KSP 生成链路，
@@ -35,6 +36,9 @@ class AppContainer(context: Context) {
     val novelDao: NovelDao by lazy { database.novelDao() }
 
     val chapterDao: ChapterDao by lazy { database.chapterDao() }
+
+    /** 翻译缓存表。 */
+    val translationCacheDao: TranslationCacheDao by lazy { database.translationCacheDao() }
 
     val readProgressDao: ReadProgressDao by lazy { database.readProgressDao() }
 

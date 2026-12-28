@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.Yunmeng.love.core.translate.AutoTranslate
 
 /**
  * 启动期间只做两件事：建容器（里面全是 lazy，构造本身不碰磁盘）与挂首帧钩子。
@@ -35,6 +36,8 @@ class YunmengApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // 翻译缓存落库：之后译文不再随进程结束而丢失
+        AutoTranslate.init(container.translationCacheDao)
         registerActivityLifecycleCallbacks(FirstFrameSetup())
     }
 

@@ -1,0 +1,38 @@
+package com.Yunmeng.love.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
+
+/** 翻译缓存的读写。按 origin 整体读取，按 cache_key 精确命中。 */
+@Dao
+interface TranslationCacheDao {
+
+    /** 按主体前缀取出全部分片，按片号顺序返回。 */
+    @Query("SELECT * FROM translation_cache WHERE origin = :origin ORDER BY cache_key ASC")
+    suspend fun findByOrigin(origin: String): List<TranslationCacheEntity>
+
+    @Query("SELECT * FROM translation_cache WHERE cache_key IN (:keys)")
+    suspend fun findByKeys(keys: List<String>): List<TranslationCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<TranslationCacheEntity>)
+
+    /** 覆盖同一主体的旧译文（重新翻译时先清后写）。 */
+    @Query("DELETE FROM translation_cache WHERE origin = :origin")
+    suspend fun deleteByOrigin(origin: String)
+
+    @Query("UPDATE translation_cache SET accessed_at = :now WHERE origin = :origin")
+    suspend fun touchOrigin(origin: String, now: Long)
+
+    @Query("SELECT COALESCE(SUM(char_count), 0) FROM translation_cache")
+    suspend fun totalChars(): Int
+
+    @Query("SELECT COUNT(*) FROM translation_cache")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM translation_cache")
+    suspend fun clearAll()
+}
