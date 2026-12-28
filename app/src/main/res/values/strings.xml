@@ -556,7 +556,8 @@
     
     <string name="name_gen_lexicon">词库</string>
     <string name="name_lexicon_title">自定义词库 · %1$s</string>
-    <string name="name_lexicon_hint">每行一个词，也支持逗号分隔。填了就替换内置词库，留空继续用内置。</string>
+    <string name="name_lexicon_separator_hint">词条之间用顿号「、」分隔，也可以换行。编辑区与章节编辑器同一套排版。</string>
+    <string name="name_lexicon_hint">词条之间用顿号分隔；填了就替换内置词库，留空继续用内置。</string>
     
     
     <string name="name_lexicon_reset">恢复内置</string>

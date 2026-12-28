@@ -159,262 +159,164 @@ fun NameGenDialog(
         regenerate()
     }
 
-    ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 640.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.name_gen_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { showLexiconEditor = true }) {
-                    Text(stringResource(R.string.name_gen_lexicon))
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.name_gen_close))
-                }
-            }
-
-            // 一级分类：九项，放不下一行，用可换行胶囊
-            PillSelector(
-                options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
-                selected = category,
-                onSelect = { category = it },
-                compact = true,
-            )
-
-            // 二级分类
-            if (category == NameCategory.Place) {
-                Spacer(modifier = Modifier.height(10.dp))
-                PillSelector(
-                    options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
-                    selected = placeKind,
-                    onSelect = { placeKind = it },
-                    compact = true,
-                )
-            }
-
-            if (category == NameCategory.Character) {
-                Spacer(modifier = Modifier.height(12.dp))
-                // 性别与风格放在同一行里，各自单选：一行会同时亮一个性别和一个风格
-                PillMultiSelector(
-                    options = listOf(
-                        NameGender.Any.key to stringResource(R.string.name_gen_gender_any),
-                        NameGender.Male.key to stringResource(R.string.name_gen_gender_male),
-                        NameGender.Female.key to stringResource(R.string.name_gen_gender_female),
-                        NameStyle.Medieval.key to stringResource(R.string.name_style_medieval),
-                        NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
-                        NameStyle.Japanese.key to stringResource(R.string.name_style_japanese),
-                    ),
-                    selected = setOf(gender.key, style.key),
-                    onToggle = { key ->
-                        when (key) {
-                            NameGender.Any.key, NameGender.Male.key, NameGender.Female.key ->
-                                gender = NameGender.ofKey(key)
-
-                            else -> style = NameStyle.ofKey(key)
-                        }
-                    },
-                    compact = true,
-                )
-            }
-
-            if (batch.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = stringResource(R.string.name_gen_batch),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                // 固定三列，九个名字排成三行；点名字直接插入正文
-                batch.chunked(2).forEach { rowNames ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        rowNames.forEach { item ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .combinedClickable(
-                                        onClick = { onPick(item.name) },
-                                        onLongClick = {
-                                            // 长按看说明；人物没有说明，不弹提示
-                                            if (item.description.isNotBlank()) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "${item.name}\n${item.description}",
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
-                                            }
-                                        },
-                                    )
-                                    .padding(vertical = 11.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = item.name,
-                                    // 固定 15sp；放不下就换到第二行，名字始终完整显示
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                    maxLines = 2,
-                                    softWrap = true,
-                                    overflow = TextOverflow.Visible,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        repeat(2 - rowNames.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Button(onClick = { scope.launch { regenerate() } }) {
-                    Text(stringResource(R.string.name_gen_regenerate))
-                }
-            }
-        }
-    }
-
     if (showLexiconEditor) {
-        LexiconEditorDialog(
+        LexiconEditorScreen(
             title = stringResource(category.categoryLabelRes()) +
                 if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
             isCharacter = category == NameCategory.Character,
             initialPrefixes = (customEntry.prefixes.ifEmpty {
                 if (category == NameCategory.Character) builtinCharacter.second else builtinPool.first
-            }).joinToString("\n"),
+            }).joinToString("、"),
             initialSuffixes = (customEntry.suffixes.ifEmpty {
                 if (category == NameCategory.Character) builtinCharacter.third else builtinPool.second
-            }).joinToString("\n"),
-            initialSurnames = (customEntry.surnames.ifEmpty { builtinCharacter.first }).joinToString("\n"),
-            canReset = !customEntry.isEmpty,
-            onReset = {
-                scope.launch {
-                    userLexicon.save(lexiconKey, "", "", "")
-                    showLexiconEditor = false
-                }
-            },
+            }).joinToString("、"),
+            initialSurnames = (customEntry.surnames.ifEmpty { builtinCharacter.first }).joinToString("、"),
             onDismiss = { showLexiconEditor = false },
-            onConfirm = { prefixes, suffixes, surnames ->
+            onSave = { prefixes, suffixes, surnames ->
                 scope.launch {
                     userLexicon.save(lexiconKey, prefixes, suffixes, surnames)
                     showLexiconEditor = false
                 }
             },
         )
-    }
-}
-
-/** 词库编辑：前缀与后缀各一栏，填了就替换内置词库，留空则用内置。 */
-@Composable
-private fun LexiconEditorDialog(
-    title: String,
-    isCharacter: Boolean,
-    initialPrefixes: String,
-    initialSuffixes: String,
-    initialSurnames: String,
-    canReset: Boolean,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-    onConfirm: (prefixes: String, suffixes: String, surnames: String) -> Unit,
-) {
-    var prefixes by remember(initialPrefixes) { mutableStateOf(initialPrefixes) }
-    var suffixes by remember(initialSuffixes) { mutableStateOf(initialSuffixes) }
-    var surnames by remember(initialSurnames) { mutableStateOf(initialSurnames) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.name_lexicon_title, title)) },
-        text = {
+    } else {
+        ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.name_lexicon_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (isCharacter) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = surnames,
-                        onValueChange = { surnames = it },
-                        label = { Text(stringResource(R.string.name_lexicon_surname)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                        maxLines = 6,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.name_gen_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = prefixes,
-                    onValueChange = { prefixes = it },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (isCharacter) R.string.name_lexicon_first else R.string.name_lexicon_prefix,
-                            ),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 4,
-                    maxLines = 8,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = suffixes,
-                    onValueChange = { suffixes = it },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (isCharacter) R.string.name_lexicon_second else R.string.name_lexicon_suffix,
-                            ),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 4,
-                    maxLines = 8,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(prefixes, suffixes, surnames) }) {
-                Text(stringResource(R.string.action_confirm))
-            }
-        },
-        dismissButton = {
-            Row {
-                if (canReset) {
-                    TextButton(onClick = onReset) {
-                        Text(stringResource(R.string.name_lexicon_reset))
+                    TextButton(onClick = { showLexiconEditor = true }) {
+                        Text(stringResource(R.string.name_gen_lexicon))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.name_gen_close))
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_cancel))
+
+                // 一级分类：九项，放不下一行，用可换行胶囊
+                PillSelector(
+                    options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
+                    selected = category,
+                    onSelect = { category = it },
+                    compact = true,
+                )
+
+                // 二级分类
+                if (category == NameCategory.Place) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillSelector(
+                        options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = placeKind,
+                        onSelect = { placeKind = it },
+                        compact = true,
+                    )
+                }
+
+                if (category == NameCategory.Character) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    // 性别与风格放在同一行里，各自单选：一行会同时亮一个性别和一个风格
+                    PillMultiSelector(
+                        options = listOf(
+                            NameGender.Any.key to stringResource(R.string.name_gen_gender_any),
+                            NameGender.Male.key to stringResource(R.string.name_gen_gender_male),
+                            NameGender.Female.key to stringResource(R.string.name_gen_gender_female),
+                            NameStyle.Medieval.key to stringResource(R.string.name_style_medieval),
+                            NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
+                            NameStyle.Japanese.key to stringResource(R.string.name_style_japanese),
+                        ),
+                        selected = setOf(gender.key, style.key),
+                        onToggle = { key ->
+                            when (key) {
+                                NameGender.Any.key, NameGender.Male.key, NameGender.Female.key ->
+                                    gender = NameGender.ofKey(key)
+
+                                else -> style = NameStyle.ofKey(key)
+                            }
+                        },
+                        compact = true,
+                    )
+                }
+
+                if (batch.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = stringResource(R.string.name_gen_batch),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // 固定三列，九个名字排成三行；点名字直接插入正文
+                    batch.chunked(2).forEach { rowNames ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowNames.forEach { item ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                        .combinedClickable(
+                                            onClick = { onPick(item.name) },
+                                            onLongClick = {
+                                                // 长按看说明；人物没有说明，不弹提示
+                                                if (item.description.isNotBlank()) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "${item.name}\n${item.description}",
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            },
+                                        )
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = item.name,
+                                        // 固定 15sp；放不下就换到第二行，名字始终完整显示
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        overflow = TextOverflow.Visible,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                            repeat(2 - rowNames.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Button(onClick = { scope.launch { regenerate() } }) {
+                        Text(stringResource(R.string.name_gen_regenerate))
+                    }
                 }
             }
-        },
-    )
+        }
+    }
+
 }
+
 
 /** 每批素材数：两列三行，共六个。 */
 private const val BATCH_SIZE = 6
