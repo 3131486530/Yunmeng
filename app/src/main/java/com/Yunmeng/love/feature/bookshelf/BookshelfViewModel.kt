@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 
 /**
  * 书架视图模型。
@@ -47,6 +48,7 @@ class BookshelfViewModel(
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     val novels: StateFlow<List<NovelEntity>> = novelDao.observeAll()
+        .map { list -> list.filterNot { it.title == com.Yunmeng.love.core.naming.LexiconCatalog.DRAFT_NOVEL_TITLE } }
         .onEach { _loaded.value = true }
         .stateIn(
             scope = viewModelScope,

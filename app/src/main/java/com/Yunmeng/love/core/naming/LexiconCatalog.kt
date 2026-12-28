@@ -21,6 +21,10 @@ data class LexiconCategory(
 /** 分类表的读写与默认值。 */
 object LexiconCatalog {
 
+    /** 词库编辑用的临时作品标题，书架里要过滤掉。 */
+    const val DRAFT_NOVEL_TITLE = "词库草稿"
+
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /** 容器分类的标题，供面板显示一级名。 */
@@ -34,12 +38,22 @@ object LexiconCatalog {
     fun defaults(): List<LexiconCategory> {
         val list = mutableListOf<LexiconCategory>()
 
-        list += LexiconCategory(
-            id = "character",
-            title = "人物",
-            prefixes = NameGenerator.builtinCharacterPool(NameStyle.Medieval).second,
-            suffixes = NameGenerator.builtinCharacterPool(NameStyle.Medieval).third,
-        )
+        // 人物按风格拆成子分类，风格选哪个就是哪个分类，词库也各自独立
+        list += LexiconCategory(id = "character", title = "人物")
+        for ((id, title, style) in listOf(
+            Triple("character_medieval", "中世纪", NameStyle.Medieval),
+            Triple("character_near_modern", "近现代", NameStyle.NearModern),
+            Triple("character_japanese", "日式", NameStyle.Japanese),
+        )) {
+            val pool = NameGenerator.builtinCharacterPool(style)
+            list += LexiconCategory(
+                id = id,
+                title = title,
+                parent = "character",
+                prefixes = pool.second,
+                suffixes = pool.third,
+            )
+        }
 
         list += LexiconCategory(id = "place", title = "地名")
         for (kind in PlaceKind.entries) {

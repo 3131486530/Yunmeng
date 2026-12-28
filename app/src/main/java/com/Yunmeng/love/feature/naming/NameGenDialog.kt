@@ -124,13 +124,13 @@ fun NameGenDialog(
 
     suspend fun regenerate() {
         val target = active ?: return
-        val names: List<GeneratedName> = if (target.id == "character") {
+        val characterStyle = styleOfCharacterCategory(target.id)
+        val names: List<GeneratedName> = if (characterStyle != null) {
             NameGenerator.generate(
-                styles = setOf(style),
+                styles = setOf(characterStyle),
                 count = BATCH_SIZE,
                 surname = surname,
                 genders = setOf(gender),
-                customSurnames = target.let { emptyList() },
                 customFirst = target.prefixes,
                 customSecond = target.suffixes,
             ).map { GeneratedName(it, "") }
@@ -241,7 +241,7 @@ fun NameGenDialog(
                 )
             }
 
-            if (active?.id == "character") {
+            if (styleOfCharacterCategory(active?.id ?: "") != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 // 性别与风格放在同一行里，各自单选
                 PillMultiSelector(
@@ -249,19 +249,9 @@ fun NameGenDialog(
                         NameGender.Any.key to stringResource(R.string.name_gen_gender_any),
                         NameGender.Male.key to stringResource(R.string.name_gen_gender_male),
                         NameGender.Female.key to stringResource(R.string.name_gen_gender_female),
-                        NameStyle.Medieval.key to stringResource(R.string.name_style_medieval),
-                        NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
-                        NameStyle.Japanese.key to stringResource(R.string.name_style_japanese),
                     ),
-                    selected = setOf(gender.key, style.key),
-                    onToggle = { key ->
-                        when (key) {
-                            NameGender.Any.key, NameGender.Male.key, NameGender.Female.key ->
-                                gender = NameGender.ofKey(key)
-
-                            else -> style = NameStyle.ofKey(key)
-                        }
-                    },
+                    selected = setOf(gender.key),
+                    onToggle = { key -> gender = NameGender.ofKey(key) },
                     compact = true,
                 )
             }
@@ -318,6 +308,14 @@ fun NameGenDialog(
             }
         }
     }
+}
+
+/** 人物子分类对应的风格；不是人物子分类返回 null。 */
+private fun styleOfCharacterCategory(id: String): NameStyle? = when (id) {
+    "character_medieval" -> NameStyle.Medieval
+    "character_near_modern" -> NameStyle.NearModern
+    "character_japanese" -> NameStyle.Japanese
+    else -> null
 }
 
 /** 内置分类 id 映射回生成器参数；自定义分类返回 null。 */

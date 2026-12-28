@@ -68,6 +68,8 @@ fun LexiconManagerScreen(
     onEditContent: (LexiconCategory) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 返回手势先在管理器内部消化，避免冒泡到外层把页面退到章节列表
+    androidx.activity.compose.BackHandler { onDismiss() }
     val byId = remember(categories) { categories.associateBy { it.id } }
     val newCategoryTitle = stringResource(R.string.name_lexicon_new_category)
     var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
