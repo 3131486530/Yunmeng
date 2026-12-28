@@ -61,6 +61,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import com.Yunmeng.love.core.naming.UserLexicon
 import com.Yunmeng.love.core.naming.LexiconEntry
+import androidx.compose.ui.text.style.TextAlign
 
 /**
  * 游戏素材取名面板。
@@ -95,6 +96,10 @@ fun NameGenDialog(
     val lexicon by userLexicon.entries.collectAsStateWithLifecycle(initialValue = emptyMap())
     val lexiconKey = UserLexicon.keyOf(category, placeKind)
     val customEntry = lexicon[lexiconKey] ?: LexiconEntry()
+    // 编辑器默认展示内置词库；已自定义过则展示自定义内容
+    val builtinPool = remember(category, placeKind) {
+        EntityNameGenerator.builtinPool(category, placeKind)
+    }
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -255,13 +260,12 @@ fun NameGenDialog(
                             ) {
                                 Text(
                                     text = item.name,
-                                    // 按字数收字号：最多放得下六个字，且一律不省略
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = if (item.name.length <= 5) 15.sp else 14.sp,
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Clip,
+                                    // 固定 15sp；放不下就换到第二行，名字始终完整显示
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                    maxLines = 2,
+                                    softWrap = true,
+                                    overflow = TextOverflow.Visible,
+                                    textAlign = TextAlign.Center,
                                 )
                             }
                         }
@@ -289,8 +293,15 @@ fun NameGenDialog(
         LexiconEditorDialog(
             title = stringResource(category.categoryLabelRes()) +
                 if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
-            initialPrefixes = customEntry.prefixes.joinToString("\n"),
-            initialSuffixes = customEntry.suffixes.joinToString("\n"),
+            initialPrefixes = (customEntry.prefixes.ifEmpty { builtinPool.first }).joinToString("\n"),
+            initialSuffixes = (customEntry.suffixes.ifEmpty { builtinPool.second }).joinToString("\n"),
+            canReset = !customEntry.isEmpty,
+            onReset = {
+                scope.launch {
+                    userLexicon.save(lexiconKey, "", "")
+                    showLexiconEditor = false
+                }
+            },
             onDismiss = { showLexiconEditor = false },
             onConfirm = { prefixes, suffixes ->
                 scope.launch {
@@ -308,6 +319,8 @@ private fun LexiconEditorDialog(
     title: String,
     initialPrefixes: String,
     initialSuffixes: String,
+    canReset: Boolean,
+    onReset: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (prefixes: String, suffixes: String) -> Unit,
 ) {
@@ -353,8 +366,15 @@ private fun LexiconEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+            Row {
+                if (canReset) {
+                    TextButton(onClick = onReset) {
+                        Text(stringResource(R.string.name_lexicon_reset))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         },
     )

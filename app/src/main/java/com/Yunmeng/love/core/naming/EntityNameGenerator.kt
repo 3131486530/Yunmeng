@@ -237,6 +237,32 @@ object EntityNameGenerator {
         return pickCombined(category, place, usePrefixes, useSuffixes, count, exclude, random)
     }
 
+    /**
+     * 返回某分类的内置前缀与后缀，供词库编辑器展示与修改。
+     *
+     * 境界是整词池，没有前后缀之分，前缀返回全部、后缀为空。
+     */
+    fun builtinPool(category: NameCategory, place: PlaceKind): Pair<List<String>, List<String>> {
+        if (category == NameCategory.Realm) return REALM_POOL to emptyList()
+        return when (category) {
+            NameCategory.Place -> when (place) {
+                PlaceKind.Location -> SCENERY_PREFIX to LOCATION_SUFFIX
+                PlaceKind.Scene -> SCENERY_PREFIX to SCENE_SUFFIX
+                PlaceKind.Dungeon -> SCENERY_PREFIX to DUNGEON_SUFFIX
+                PlaceKind.Faction -> SCENERY_PREFIX to FACTION_SUFFIX
+                PlaceKind.Skill -> SKILL_PREFIX to SKILL_SUFFIX
+                PlaceKind.Aura -> AURA_PREFIX to AURA_SUFFIX
+                PlaceKind.Monster -> MONSTER_PREFIX to MONSTER_RACE
+            }
+
+            NameCategory.Medicine -> MEDICINE_PREFIX to MEDICINE_SUFFIX
+            NameCategory.Herb -> HERB_PREFIX to HERB_SUFFIX
+            NameCategory.Material -> MATERIAL_PREFIX to MATERIAL_SUFFIX
+            NameCategory.Equipment -> EQUIPMENT_PREFIX to EQUIPMENT_SUFFIX
+            NameCategory.Character -> emptyList<String>() to emptyList()
+        }
+    }
+
     private fun pickFrom(
         pool: List<String>,
         count: Int,
