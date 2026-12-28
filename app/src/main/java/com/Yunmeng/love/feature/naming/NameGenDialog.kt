@@ -57,6 +57,9 @@ import androidx.compose.foundation.combinedClickable
 import android.widget.Toast
 import com.Yunmeng.love.core.naming.GeneratedName
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import com.Yunmeng.love.core.naming.UserLexicon
 
 /**
  * 游戏素材取名面板。
@@ -73,6 +76,7 @@ fun NameGenDialog(
     val application = context.applicationContext as YunmengApplication
     val dao = application.container.generatedNameDao
     val namePreferences = application.container.namePreferences
+    val userLexicon = application.container.userLexicon
     val scope = rememberCoroutineScope()
     val stored by namePreferences.settings.collectAsStateWithLifecycle(
         initialValue = NameGenSettings(),
@@ -86,8 +90,9 @@ fun NameGenDialog(
     var surname by remember { mutableStateOf("") }
     var batch by remember { mutableStateOf<List<GeneratedName>>(emptyList()) }
     var restored by remember { mutableStateOf(false) }
-    // 最近生成过的名字：作为排除集避免连着几次出同一批，同时不会像全库历史那样把词库耗尽
-    var recentNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showLexiconEditor by remember { mutableStateOf(false) }
+    val lexicon by userLexicon.entries.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val lexiconKey = UserLexicon.keyOf(category, placeKind)
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -114,7 +119,6 @@ fun NameGenDialog(
             NameGenerator.generate(
                 styles = setOf(style),
                 count = BATCH_SIZE,
-                exclude = recentNames,
                 surname = surname,
                 genders = setOf(gender),
             ).map { GeneratedName(it, "") }
@@ -123,7 +127,7 @@ fun NameGenDialog(
                 category = category,
                 count = BATCH_SIZE,
                 place = placeKind,
-                exclude = recentNames,
+                extraPrefixes = lexicon[lexiconKey].orEmpty(),
             )
         }
         if (names.isNotEmpty()) {
@@ -134,12 +138,12 @@ fun NameGenDialog(
                 },
             )
         }
+        // 只保证同批不重复：跨批允许重复，这样换一批永远点得动
         batch = names
-        recentNames = (recentNames + names.map { it.name }).toList().takeLast(RECENT_KEEP).toSet()
     }
 
     // 切换分类自动出一批，素材原地替换，不清空避免闪一下
-    LaunchedEffect(category, placeKind) {
+    LaunchedEffect(category, placeKind, lexicon) {
         regenerate()
     }
 
@@ -158,6 +162,9 @@ fun NameGenDialog(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { showLexiconEditor = true }) {
+                    Text(stringResource(R.string.name_gen_lexicon))
+                }
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.name_gen_close))
                 }
@@ -278,6 +285,65 @@ fun NameGenDialog(
             }
         }
     }
+
+    if (showLexiconEditor) {
+        LexiconEditorDialog(
+            title = stringResource(category.categoryLabelRes()) +
+                if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
+            initialText = lexicon[lexiconKey].orEmpty().joinToString("\n"),
+            onDismiss = { showLexiconEditor = false },
+            onConfirm = { raw ->
+                scope.launch {
+                    userLexicon.save(lexiconKey, raw)
+                    showLexiconEditor = false
+                }
+            },
+        )
+    }
+}
+
+/** 自定义词库编辑：每行一个词，保存后追加到当前分类的前缀池。 */
+@Composable
+private fun LexiconEditorDialog(
+    title: String,
+    initialText: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var text by remember(initialText) { mutableStateOf(initialText) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.name_lexicon_title, title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.name_lexicon_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp),
+                    minLines = 6,
+                    maxLines = 10,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text) }) {
+                Text(stringResource(R.string.action_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 private fun NameCategory.categoryLabelRes(): Int = when (this) {
@@ -301,6 +367,3 @@ private fun PlaceKind.labelRes(): Int = when (this) {
 }
 
 private const val BATCH_SIZE = 9
-
-/** 记多少条近期名字用于跨批去重。 */
-private const val RECENT_KEEP = 180

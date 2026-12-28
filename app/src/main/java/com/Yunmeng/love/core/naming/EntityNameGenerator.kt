@@ -203,6 +203,7 @@ object EntityNameGenerator {
         count: Int,
         exclude: Set<String> = emptySet(),
         place: PlaceKind = PlaceKind.Location,
+        extraPrefixes: List<String> = emptyList(),
         random: Random = Random.Default,
     ): List<GeneratedName> {
         if (count <= 0) return emptyList()
@@ -229,7 +230,9 @@ object EntityNameGenerator {
             NameCategory.Equipment -> EQUIPMENT_PREFIX to EQUIPMENT_SUFFIX
             NameCategory.Character, NameCategory.Realm -> return emptyList()
         }
-        return pickCombined(category, place, prefixes, suffixes, count, exclude, random)
+        // 用户自定义词追加到前缀池
+        val allPrefixes = if (extraPrefixes.isEmpty()) prefixes else prefixes + extraPrefixes
+        return pickCombined(category, place, allPrefixes, suffixes, count, exclude, random)
     }
 
     private fun pickFrom(
