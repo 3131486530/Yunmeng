@@ -56,6 +56,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.combinedClickable
 import android.widget.Toast
 import com.Yunmeng.love.core.naming.GeneratedName
+import androidx.compose.ui.unit.sp
 
 /**
  * 游戏素材取名面板。
@@ -244,9 +245,17 @@ fun NameGenDialog(
                             ) {
                                 Text(
                                     text = item.name,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    // 按字数收字号：最多放得下六个字，且一律不省略
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = when {
+                                            item.name.length <= 4 -> 14.sp
+                                            item.name.length == 5 -> 13.sp
+                                            else -> 12.sp
+                                        },
+                                    ),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
                                 )
                             }
                         }
