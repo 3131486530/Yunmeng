@@ -1,11 +1,11 @@
 package com.Yunmeng.love.core.database
 
 import android.content.Context
-import androidx.room.Database
-import androidx.room.Room
-import androidx.room.RoomDatabase
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.room3.Database
+import androidx.room3.Room
+import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
@@ -23,6 +23,7 @@ import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
 import com.Yunmeng.love.core.database.dao.TranslationCacheDao
+import androidx.sqlite.execSQL
 
 @Database(
     entities = [
@@ -61,8 +62,8 @@ abstract class YunmengDatabase : RoomDatabase() {
 
         /** v1 -> v2：新增阅读进度表，保留既有作品与章节数据。 */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `read_progress` (" +
                         "`novel_id` INTEGER NOT NULL, " +
                         "`chapter_id` INTEGER NOT NULL, " +
@@ -83,8 +84,8 @@ abstract class YunmengDatabase : RoomDatabase() {
          * 取名表按 name + style 唯一，重复生成直接忽略；写作量按本地日期一行一天累加。
          */
         private val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `generated_names` (" +
                         "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                         "`name` TEXT NOT NULL, " +
@@ -92,11 +93,11 @@ abstract class YunmengDatabase : RoomDatabase() {
                         "`favorite` INTEGER NOT NULL, " +
                         "`createdAt` INTEGER NOT NULL)",
                 )
-                db.execSQL(
+                connection.execSQL(
                     "CREATE UNIQUE INDEX IF NOT EXISTS `index_generated_names_name_style` " +
                         "ON `generated_names` (`name`, `style`)",
                 )
-                db.execSQL(
+                connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `writing_stats` (" +
                         "`dateKey` TEXT NOT NULL, " +
                         "`wordsAdded` INTEGER NOT NULL, " +
@@ -113,8 +114,8 @@ abstract class YunmengDatabase : RoomDatabase() {
          * 同级插入只改一行，不做整段重排。
          */
         private val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `outline_nodes` (" +
                         "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                         "`novel_id` INTEGER NOT NULL, " +
@@ -127,11 +128,11 @@ abstract class YunmengDatabase : RoomDatabase() {
                         "`created_at` INTEGER NOT NULL, " +
                         "`updated_at` INTEGER NOT NULL)",
                 )
-                db.execSQL(
+                connection.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_outline_nodes_novel_id` " +
                         "ON `outline_nodes` (`novel_id`)",
                 )
-                db.execSQL(
+                connection.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_outline_nodes_parent_id` " +
                         "ON `outline_nodes` (`parent_id`)",
                 )
@@ -140,8 +141,8 @@ abstract class YunmengDatabase : RoomDatabase() {
 
         /** v5 -> v6：新增白板/图谱节点表与连线表 */
         private val MIGRATION_5_6 = object : Migration(5, 6) {
-                override fun migrate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
+                override fun migrate(connection: SQLiteConnection) {
+                        connection.execSQL(
                         "CREATE TABLE IF NOT EXISTS `graph_nodes` (" +
                             "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                             "`novel_id` INTEGER NOT NULL, " +
@@ -154,9 +155,9 @@ abstract class YunmengDatabase : RoomDatabase() {
                             "`created_at` INTEGER NOT NULL, " +
                             "`updated_at` INTEGER NOT NULL)",
                 )
-                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_novel_id` ON `graph_nodes` (`novel_id`)")
-                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_chapter_id` ON `graph_nodes` (`chapter_id`)")
-                        db.execSQL(
+                        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_novel_id` ON `graph_nodes` (`novel_id`)")
+                        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_nodes_chapter_id` ON `graph_nodes` (`chapter_id`)")
+                        connection.execSQL(
                         "CREATE TABLE IF NOT EXISTS `graph_edges` (" +
                             "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                             "`novel_id` INTEGER NOT NULL, " +
@@ -165,21 +166,21 @@ abstract class YunmengDatabase : RoomDatabase() {
                             "`label` TEXT NOT NULL, " +
                             "`created_at` INTEGER NOT NULL)",
                 )
-                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_novel_id` ON `graph_edges` (`novel_id`)")
-                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_from_node_id` ON `graph_edges` (`from_node_id`)")
-                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_to_node_id` ON `graph_edges` (`to_node_id`)")
+                        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_novel_id` ON `graph_edges` (`novel_id`)")
+                        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_from_node_id` ON `graph_edges` (`from_node_id`)")
+                        connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_to_node_id` ON `graph_edges` (`to_node_id`)")
                 }
         }
         private val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     "ALTER TABLE `novels` ADD COLUMN `deleted_at` INTEGER NOT NULL DEFAULT 0",
                 )
-                db.execSQL(
+                connection.execSQL(
                     "ALTER TABLE `chapters` ADD COLUMN `deleted_at` INTEGER NOT NULL DEFAULT 0",
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_novels_deleted_at` ON `novels` (`deleted_at`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_deleted_at` ON `chapters` (`deleted_at`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_novels_deleted_at` ON `novels` (`deleted_at`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_deleted_at` ON `chapters` (`deleted_at`)")
             }
         }
 

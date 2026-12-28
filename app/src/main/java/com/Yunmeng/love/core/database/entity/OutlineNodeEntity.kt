@@ -1,9 +1,9 @@
 package com.Yunmeng.love.core.database.entity
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
 
 /**
  * 大纲节点。一个作品一棵树，用 parent_id 表父子关系，parent_id 为 null 表示顶层。

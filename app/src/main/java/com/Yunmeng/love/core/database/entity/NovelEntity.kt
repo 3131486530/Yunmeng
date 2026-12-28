@@ -1,9 +1,9 @@
 package com.Yunmeng.love.core.database.entity
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
 
 /**
  * 书架条目。对应旧版 Flutter 项目的 Novel 模型，字段保留语义以便后续逻辑迁移。

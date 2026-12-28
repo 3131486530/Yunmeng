@@ -1,8 +1,8 @@
 package com.Yunmeng.love.core.database.entity
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 
 /** 单部作品的阅读进度：记录最后阅读章节与段落位置。 */
 @Entity(tableName = "read_progress")

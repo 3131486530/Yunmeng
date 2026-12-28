@@ -1,9 +1,9 @@
 package com.Yunmeng.love.core.database.dao
 
-import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.Query
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
 import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
 
 /** 翻译缓存的读写。按 origin 整体读取，按 cache_key 精确命中。 */

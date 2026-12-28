@@ -17,8 +17,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1013
-        versionName = "5.9.4"
+        versionCode = 1014
+        versionName = "5.10.0"
 
         vectorDrawables { useSupportLibrary = true }
     }
@@ -79,7 +79,7 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.generateKotlin", "true")
+    
 }
 
 /**
@@ -117,7 +117,6 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.okhttp)
