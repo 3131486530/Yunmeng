@@ -98,8 +98,8 @@ sealed interface Route : NavKey {
     @Serializable
     data class KakuyomuAuthor(
         val screenName: String,
-        val name: String = "",
-        val workId: String = "",
+        val authorName: String = "",
+        val currentWorkId: String = "",
     ) : Route
 
     @Serializable
