@@ -467,8 +467,15 @@ private fun EpisodeReaderBody(
     // 从下一话往回翻进来的话要停在上一话真正的末页。LAST_PAGE 只是占位，真实页数要等分页完
     // 才知道，而分页会随译文替换、字体与可用高度再算一次，页数可能先少一页再补齐；
     // 所以只要用户还没自己翻页，就持续跟到当前页数算出来的末页，不会停在倒数第二页。
-    var pinnedToLastPage by remember(text) {
-        mutableStateOf(initialPage == KakuyomuEpisodeViewModel.LAST_PAGE)
+    // initialPage 是异步算出来的：ViewModel 建好时还是 0，等读完进度才变成 LAST_PAGE。
+    // 若只在组合时算一次，就会一直钉在第一页，所以这里要跟着 initialPage 更新。
+    var pinnedToLastPage by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(initialPage, text) {
+        if (initialPage == KakuyomuEpisodeViewModel.LAST_PAGE) {
+            pinnedToLastPage = true
+        } else if (!restored && initialPage >= 0) {
+            pinnedToLastPage = false
+        }
     }
     // 分页完成后回到上次读到的那一页；译文替换原文后重新分页时只做越界收敛，不再跳回。
     LaunchedEffect(pages, paging.pagesKey, initialPage, pinnedToLastPage, text) {
