@@ -62,7 +62,7 @@ abstract class YunmengDatabase : RoomDatabase() {
 
         /** v1 -> v2：新增阅读进度表，保留既有作品与章节数据。 */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(connection: SQLiteConnection) {
+            override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `read_progress` (" +
                         "`novel_id` INTEGER NOT NULL, " +
@@ -84,7 +84,7 @@ abstract class YunmengDatabase : RoomDatabase() {
          * 取名表按 name + style 唯一，重复生成直接忽略；写作量按本地日期一行一天累加。
          */
         private val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(connection: SQLiteConnection) {
+            override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `generated_names` (" +
                         "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -114,7 +114,7 @@ abstract class YunmengDatabase : RoomDatabase() {
          * 同级插入只改一行，不做整段重排。
          */
         private val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(connection: SQLiteConnection) {
+            override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
                     "CREATE TABLE IF NOT EXISTS `outline_nodes` (" +
                         "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -141,7 +141,7 @@ abstract class YunmengDatabase : RoomDatabase() {
 
         /** v5 -> v6：新增白板/图谱节点表与连线表 */
         private val MIGRATION_5_6 = object : Migration(5, 6) {
-                override fun migrate(connection: SQLiteConnection) {
+                override suspend fun migrate(connection: SQLiteConnection) {
                         connection.execSQL(
                         "CREATE TABLE IF NOT EXISTS `graph_nodes` (" +
                             "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -172,7 +172,7 @@ abstract class YunmengDatabase : RoomDatabase() {
                 }
         }
         private val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(connection: SQLiteConnection) {
+            override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
                     "ALTER TABLE `novels` ADD COLUMN `deleted_at` INTEGER NOT NULL DEFAULT 0",
                 )
