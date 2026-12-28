@@ -1299,7 +1299,8 @@ private fun ColumnScope.EditorBodyArea(
         if (layout != null) {
             val safe = offset.coerceIn(0, (layout.layoutInput.text.length - 1).coerceAtLeast(0))
             val top = layout.getBoundingBox(safe).top.toInt()
-            scrollState.scrollTo((top - 80).coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
+            // 标题直接贴到顶栏下沿，不再留多余上边距
+            scrollState.scrollTo(top.coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
         }
         viewModel.jumpToOffset(offset)
         jumpRequest.value = null
