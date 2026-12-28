@@ -1,13 +1,10 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.Yunmeng.love.feature.naming
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,60 +13,51 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.naming.EnemyKind
 import com.Yunmeng.love.core.naming.EntityNameGenerator
-import com.Yunmeng.love.core.naming.FactionKind
 import com.Yunmeng.love.core.naming.NameCategory
 import com.Yunmeng.love.core.naming.NameGenSettings
 import com.Yunmeng.love.core.naming.NameGender
 import com.Yunmeng.love.core.naming.NameGenerator
 import com.Yunmeng.love.core.naming.NameRole
 import com.Yunmeng.love.core.naming.NameStyle
-import com.Yunmeng.love.core.naming.SkillKind
-import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
-import kotlinx.coroutines.launch
-import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.Yunmeng.love.ui.PillChips
-import com.Yunmeng.love.ui.PillSelector
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.layout.Box
-import com.Yunmeng.love.ui.PillMultiSelector
 import com.Yunmeng.love.core.naming.PlaceKind
+import com.Yunmeng.love.core.naming.WarriorKind
+import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
+import com.Yunmeng.love.ui.PillChips
+import com.Yunmeng.love.ui.PillMultiSelector
+import com.Yunmeng.love.ui.PillSelector
+import kotlinx.coroutines.launch
 
 /**
- * 随机取名面板。
+ * 游戏素材取名面板。
  *
- * 一级分类选命名对象（人物 / 地名 / 势力 / 技能 / 敌人），势力、技能、敌人另有二级分类。
- * 人物保留风格、姓氏、字数、性别、角色定位；其余类别用词库直接组合。
+ * 一级分类选素材类型，地名、敌人、武者另有二级分类；人物保留风格与性别。
  * 点名字直接插入正文。
  */
 @Composable
@@ -88,25 +76,23 @@ fun NameGenDialog(
 
     var category by remember { mutableStateOf(NameCategory.Character) }
     var placeKind by remember { mutableStateOf(PlaceKind.Location) }
-    var factionKind by remember { mutableStateOf(FactionKind.Gang) }
-    var skillKind by remember { mutableStateOf(SkillKind.Active) }
-    var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
+    var enemyKind by remember { mutableStateOf(EnemyKind.GameMonster) }
+    var warriorKind by remember { mutableStateOf(WarriorKind.Realm) }
 
     var style by remember { mutableStateOf(NameStyle.NearModern) }
-    var batch by remember { mutableStateOf<List<String>>(emptyList()) }
-    var surname by remember { mutableStateOf("") }
     var gender by remember { mutableStateOf(NameGender.Any) }
+    var surname by remember { mutableStateOf("") }
+    var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var restored by remember { mutableStateOf(false) }
 
-    // 首次打开沿用上次的人物设置，之后每次改动都写回
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
         restored = true
         style = NameStyle.ofKey(stored.styleKey)
-        surname = stored.surname
         gender = NameGender.ofKey(stored.genderKey)
+        surname = stored.surname
     }
-    LaunchedEffect(style, surname, gender) {
+    LaunchedEffect(style, gender, surname) {
         if (!restored) return@LaunchedEffect
         namePreferences.save(
             NameGenSettings(
@@ -120,39 +106,33 @@ fun NameGenDialog(
     }
 
     suspend fun regenerate() {
-            // 不再把库里全部历史名字当排除集：那样词库组合迟早被耗尽，
-            // 表现为点换一批越来越难出、最后干脆空白。批内去重由生成器自己保证。
-            val exclude = emptySet<String>()
-            val names = if (category == NameCategory.Character) {
-                NameGenerator.generate(
-                    styles = setOf(style),
-                    count = BATCH_SIZE,
-                    exclude = exclude,
-                    surname = surname,
-                    genders = setOf(gender),
-                )
-            } else {
-                EntityNameGenerator.generate(
-                    category = category,
-                    count = BATCH_SIZE,
-                    exclude = exclude,
-                    place = placeKind,
-                    faction = factionKind,
-                    skill = skillKind,
-                    enemy = enemyKind,
-                )
-            }
-            if (names.isNotEmpty()) {
-                val now = System.currentTimeMillis()
-                dao.insertIgnore(
-                    names.map { GeneratedNameEntity(name = it, style = category.key, createdAt = now) },
-                )
-            }
-            batch = names
+        val names = if (category == NameCategory.Character) {
+            NameGenerator.generate(
+                styles = setOf(style),
+                count = BATCH_SIZE,
+                surname = surname,
+                genders = setOf(gender),
+            )
+        } else {
+            EntityNameGenerator.generate(
+                category = category,
+                count = BATCH_SIZE,
+                place = placeKind,
+                enemy = enemyKind,
+                warrior = warriorKind,
+            )
+        }
+        if (names.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            dao.insertIgnore(
+                names.map { GeneratedNameEntity(name = it, style = category.key, createdAt = now) },
+            )
+        }
+        batch = names
     }
 
-    // 切换分类自动出一批，省得每次都要先点一下按钮
-    LaunchedEffect(category, placeKind, factionKind, skillKind, enemyKind) {
+    // 切换分类自动出一批，素材原地替换，不清空避免闪一下
+    LaunchedEffect(category, placeKind, enemyKind, warriorKind) {
         regenerate()
     }
 
@@ -160,7 +140,7 @@ fun NameGenDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 620.dp)
+                .heightIn(max = 640.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
         ) {
@@ -176,8 +156,8 @@ fun NameGenDialog(
                 }
             }
 
-            // 一级分类：自绘胶囊滑块
-            PillSelector(
+            // 一级分类：九项，放不下一行，用可换行胶囊
+            PillChips(
                 options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
                 selected = category,
                 onSelect = { category = it },
@@ -187,29 +167,10 @@ fun NameGenDialog(
             when (category) {
                 NameCategory.Place -> {
                     Spacer(modifier = Modifier.height(10.dp))
-                    PillSelector(
+                    PillChips(
                         options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = placeKind,
                         onSelect = { placeKind = it },
-                    )
-                }
-
-                NameCategory.Faction -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PillSelector(
-                        options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
-                        selected = factionKind,
-                        onSelect = { factionKind = it },
-                        compact = true,
-                    )
-                }
-
-                NameCategory.Skill -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PillSelector(
-                        options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
-                        selected = skillKind,
-                        onSelect = { skillKind = it },
                     )
                 }
 
@@ -219,6 +180,16 @@ fun NameGenDialog(
                         options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = enemyKind,
                         onSelect = { enemyKind = it },
+                    )
+                }
+
+                NameCategory.Warrior -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillChips(
+                        options = WarriorKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = warriorKind,
+                        onSelect = { warriorKind = it },
+                        compact = true,
                     )
                 }
 
@@ -306,43 +277,45 @@ fun NameGenDialog(
 private fun NameCategory.categoryLabelRes(): Int = when (this) {
     NameCategory.Character -> R.string.name_cat_character
     NameCategory.Place -> R.string.name_cat_place
-    NameCategory.Faction -> R.string.name_cat_faction
-    NameCategory.Skill -> R.string.name_cat_skill
     NameCategory.Enemy -> R.string.name_cat_enemy
+    NameCategory.Warrior -> R.string.name_cat_warrior
+    NameCategory.Gym -> R.string.name_cat_gym
+    NameCategory.Medicine -> R.string.name_cat_medicine
+    NameCategory.Herb -> R.string.name_cat_herb
+    NameCategory.Material -> R.string.name_cat_material
+    NameCategory.Equipment -> R.string.name_cat_equipment
 }
 
 private fun PlaceKind.labelRes(): Int = when (this) {
     PlaceKind.Location -> R.string.name_place_location
     PlaceKind.Scene -> R.string.name_place_scene
     PlaceKind.Dungeon -> R.string.name_place_dungeon
-}
-
-private fun FactionKind.labelRes(): Int = when (this) {
-    FactionKind.Gang -> R.string.name_faction_gang
-    FactionKind.Escort -> R.string.name_faction_escort
-    FactionKind.Gym -> R.string.name_faction_gym
-    FactionKind.Family -> R.string.name_faction_family
-    FactionKind.Government -> R.string.name_faction_government
-    FactionKind.Sect -> R.string.name_faction_sect
-    FactionKind.Order -> R.string.name_faction_order
-    FactionKind.HolyLand -> R.string.name_faction_holy_land
-}
-
-private fun SkillKind.labelRes(): Int = when (this) {
-    SkillKind.Passive -> R.string.name_skill_passive
-    SkillKind.Active -> R.string.name_skill_active
+    PlaceKind.Faction -> R.string.name_place_faction
+    PlaceKind.ActiveSkill -> R.string.name_place_active_skill
+    PlaceKind.PassiveSkill -> R.string.name_place_passive_skill
 }
 
 private fun EnemyKind.labelRes(): Int = when (this) {
-    EnemyKind.Monster -> R.string.name_enemy_monster
-    EnemyKind.Demon -> R.string.name_enemy_demon
-    EnemyKind.Weird -> R.string.name_enemy_weird
+    EnemyKind.GameMonster -> R.string.name_enemy_game_monster
+    EnemyKind.EvilSpirit -> R.string.name_enemy_evil_spirit
 }
 
-private fun NameStyle.labelRes(): Int = when (this) {
-    NameStyle.NearModern -> R.string.name_style_near_modern
-    NameStyle.Medieval -> R.string.name_style_medieval
-    NameStyle.Japanese -> R.string.name_style_japanese
+private fun WarriorKind.labelRes(): Int = when (this) {
+    WarriorKind.Realm -> R.string.name_warrior_realm
+    WarriorKind.External -> R.string.name_warrior_external
+    WarriorKind.Internal -> R.string.name_warrior_internal
+    WarriorKind.Movement -> R.string.name_warrior_movement
+    WarriorKind.Combat -> R.string.name_warrior_combat
+    WarriorKind.Saber -> R.string.name_warrior_saber
+    WarriorKind.Sword -> R.string.name_warrior_sword
+    WarriorKind.Spear -> R.string.name_warrior_spear
+    WarriorKind.Staff -> R.string.name_warrior_staff
+    WarriorKind.Hammer -> R.string.name_warrior_hammer
+    WarriorKind.Whip -> R.string.name_warrior_whip
+    WarriorKind.Hidden -> R.string.name_warrior_hidden
+    WarriorKind.Palm -> R.string.name_warrior_palm
+    WarriorKind.Fist -> R.string.name_warrior_fist
+    WarriorKind.Leg -> R.string.name_warrior_leg
 }
 
 private const val BATCH_SIZE = 9

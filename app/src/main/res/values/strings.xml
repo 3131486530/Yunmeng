@@ -495,15 +495,41 @@
     <string name="editor_dialogue_color_gray">灰</string>
     <string name="editor_more_name_gen">随机取名</string>
     
+    <string name="name_cat_warrior">武者</string>
+    <string name="name_cat_gym">武馆</string>
+    <string name="name_cat_medicine">药品</string>
+    <string name="name_cat_herb">药材</string>
+    <string name="name_cat_material">材料</string>
+    <string name="name_cat_equipment">装备</string>
+    <string name="name_place_faction">游戏势力</string>
+    <string name="name_place_active_skill">游戏主动技能</string>
+    <string name="name_place_passive_skill">游戏被动技能</string>
+    <string name="name_enemy_game_monster">游戏怪物</string>
+    <string name="name_enemy_evil_spirit">邪祟鬼怪</string>
+    <string name="name_warrior_realm">境界</string>
+    <string name="name_warrior_external">外功</string>
+    <string name="name_warrior_internal">内功</string>
+    <string name="name_warrior_movement">身法</string>
+    <string name="name_warrior_combat">打法</string>
+    <string name="name_warrior_saber">刀法</string>
+    <string name="name_warrior_sword">剑法</string>
+    <string name="name_warrior_spear">枪法</string>
+    <string name="name_warrior_staff">棍法</string>
+    <string name="name_warrior_hammer">锤法</string>
+    <string name="name_warrior_whip">鞭法</string>
+    <string name="name_warrior_hidden">暗器</string>
+    <string name="name_warrior_palm">掌法</string>
+    <string name="name_warrior_fist">拳法</string>
+    <string name="name_warrior_leg">腿法</string>
     <string name="name_cat_character">人物</string>
     <string name="name_cat_place">地名</string>
     <string name="name_cat_faction">势力</string>
     <string name="name_cat_skill">技能</string>
     <string name="name_cat_enemy">敌人</string>
     
-    <string name="name_place_location">地点</string>
-    <string name="name_place_scene">场景</string>
-    <string name="name_place_dungeon">副本</string>
+    <string name="name_place_location">游戏地名</string>
+    <string name="name_place_scene">游戏场景</string>
+    <string name="name_place_dungeon">游戏副本</string>
     <string name="name_faction_gang">帮派</string>
     <string name="name_faction_escort">镖局</string>
     <string name="name_faction_gym">武馆</string>
@@ -525,7 +551,7 @@
     <string name="name_style_japanese">日式</string>
     <string name="name_style_fantasy">奇幻</string>
     <string name="name_style_modern">现代</string>
-    <string name="name_gen_title">随机取名</string>
+    <string name="name_gen_title">游戏素材取名</string>
     
     
     <string name="name_gen_role_label">角色定位</string>
