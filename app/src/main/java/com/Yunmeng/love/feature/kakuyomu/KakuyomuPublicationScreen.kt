@@ -81,7 +81,7 @@ fun KakuyomuPublicationScreen(
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuPublicationViewModel =
-        viewModel(factory = kakuyomuPublicationViewModelFactory(slug = slug))
+        viewModel(key = slug, factory = kakuyomuPublicationViewModelFactory(slug = slug))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
 

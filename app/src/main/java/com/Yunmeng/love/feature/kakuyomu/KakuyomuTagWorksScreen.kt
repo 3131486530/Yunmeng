@@ -54,6 +54,7 @@ fun KakuyomuTagWorksScreen(
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuTagWorksViewModel = viewModel(
+        key = tag,
         factory = kakuyomuTagWorksViewModelFactory(tag = tag),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()

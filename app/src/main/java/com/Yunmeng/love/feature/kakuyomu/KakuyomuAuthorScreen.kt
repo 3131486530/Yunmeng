@@ -63,6 +63,7 @@ fun KakuyomuAuthorScreen(
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuAuthorViewModel = viewModel(
+        key = screenName,
         factory = kakuyomuAuthorViewModelFactory(screenName = screenName),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()

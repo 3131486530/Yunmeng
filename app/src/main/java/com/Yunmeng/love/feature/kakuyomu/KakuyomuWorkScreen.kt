@@ -111,6 +111,7 @@ fun KakuyomuWorkScreen(
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val viewModel: KakuyomuWorkViewModel = viewModel(
+        key = workId,
         factory = kakuyomuWorkViewModelFactory(workId = workId, store = application.container.kakuyomuLocal),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
