@@ -544,7 +544,7 @@ private fun ListFooter(loadingMore: Boolean, hasNextPage: Boolean) {
 fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // 详情页翻过的标题与简介，回到榜单继续用译文显示，不再跳回原文。
-    AutoTranslate.revision.intValue
+    val revision = AutoTranslate.revision.intValue
     // 标题优先显示译文：命中缓存直接显示，未命中就单独翻这一条
     val title = rememberWorkTitleDisplay(work.id, work.title)
     val introduction = remember(work.id, work.introduction, revision) {

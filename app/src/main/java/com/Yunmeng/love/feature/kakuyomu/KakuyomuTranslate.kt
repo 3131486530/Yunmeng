@@ -309,6 +309,8 @@ fun rememberCommentTranslations(episodeId: String): Map<String, String> {
             .associate { it.source to it.text }
     }
 
+}
+
 /**
  * 列表里的作品标题译文。
  *
@@ -353,6 +355,4 @@ fun rememberWorkTitleDisplay(workId: String, title: String): String {
         }
     }
     return translated
-}
-
 }
