@@ -778,6 +778,7 @@ fun EditorScreen(
             // 都收在里面，只在正文结构变化时重组；顶栏、查找面板、样式面板不再被敲字拖着刷新。
             EditorBodyArea(
                 viewModel = viewModel,
+                minimalMode = minimalMode,
                 editorStyle = editorStyle,
                 paragraphSettings = paragraphSettings,
                 bodyStyle = bodyStyle,
@@ -1141,6 +1142,7 @@ internal fun EditorDialogueColor.labelRes(): Int = when (this) {
 @Composable
 private fun ColumnScope.EditorBodyArea(
     viewModel: EditorViewModel,
+    minimalMode: Boolean,
     editorStyle: EditorStyle,
     paragraphSettings: ParagraphFormatSettings,
     bodyStyle: TextStyle,
