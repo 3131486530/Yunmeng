@@ -4,7 +4,6 @@ package com.Yunmeng.love.feature.naming
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +51,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
@@ -182,15 +182,15 @@ fun LexiconManagerScreen(
         val result = categories.toMutableList()
         val startA = result.indexOfFirst { it.id == category.id }
         val startB = result.indexOfFirst { it.id == other.id }
-        if (startA < startB) {
-            result.subList(startA, startA + blockA.size).clear()
-            val newStartB = result.indexOfFirst { it.id == other.id }
-            result.addAll(newStartB + blockB.size, blockA)
-        } else {
-            result.subList(startB, startB + blockB.size).clear()
-            val newStartA = result.indexOfFirst { it.id == category.id }
-            result.addAll(newStartA, blockB)
-        }
+        if (startA < 0 || startB < 0) return
+
+        // 始终搬动自己这一块：上移插到对方之前，下移插到对方块之后
+        val movingUp = startA > startB
+        result.subList(startA, startA + blockA.size).clear()
+        val anchor = result.indexOfFirst { it.id == other.id }
+        if (anchor < 0) return
+        val insertAt = if (movingUp) anchor else anchor + blockB.size
+        result.addAll(insertAt, blockA)
         onCategoriesChanged(result.toList())
     }
 
@@ -218,23 +218,18 @@ fun LexiconManagerScreen(
             items(items = categories.filter { isVisible(it) }, key = { it.id }) { category ->
                 val depth = depthOf(category)
                 val children = hasChildren(category)
-                val shape = RoundedCornerShape(if (depth == 0) 14.dp else 10.dp)
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 缩进放在卡片外面：层级越深卡片越窄，与大纲的章节节点一致
+                        .padding(start = (depth * 16).dp, top = 3.dp, bottom = 3.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        // 缩进放在形状外面：层级越深卡片越窄，与大纲的多级节点一致
-                        .padding(start = (depth * 18).dp, top = 3.dp, bottom = 3.dp)
-                        .clip(shape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(
-                            width = 1.dp,
-                            color = if (depth == 0) {
-                                MaterialTheme.colorScheme.outlineVariant
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            },
-                            shape = shape,
-                        )
                         .combinedClickable(
                             onClick = { onEditContent(category) },
                             onLongClick = { menuTarget = category },
@@ -291,6 +286,7 @@ fun LexiconManagerScreen(
                             )
                         }
                     }
+                }
                 }
             }
             item {
