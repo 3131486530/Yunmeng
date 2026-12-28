@@ -383,6 +383,12 @@ class EditorViewModel(
 
     // ---- 插入符号栏 ----
 
+    /** 把光标移到指定字符位置，编辑器会自动把该位置滚进视野。 */
+    fun jumpToOffset(offset: Int) {
+        val target = offset.coerceIn(0, textState.text.length)
+        editText { selection = TextRange(target) }
+    }
+
     /** 从取名面板插入一个人名到光标处，有选区时替换选区。 */
     fun insertName(name: String) {
         if (name.isBlank()) return

@@ -193,6 +193,8 @@ fun EditorScreen(
     captureTextOnExit: ((String) -> Unit)? = null,
     /** 精简模式：隐藏阅读、更多、符号栏与快捷功能栏，只留纯文本编辑。 */
     minimalMode: Boolean = false,
+    /** 目录标题：非空时顶栏出现目录入口，点击标题可滚动到对应段落。 */
+    tocTitles: List<String> = emptyList(),
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val container = application.container
@@ -254,6 +256,7 @@ fun EditorScreen(
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
 
     // 进页不做遮罩、不做预览、不做等待：整章一次性装载，排版只走一次，进页即正文。
+    var showTocMenu by remember { mutableStateOf(false) }
     val leaveEditor = {
         viewModel.saveNow()
         val cursor = viewModel.textState.selection.end
@@ -441,6 +444,35 @@ fun EditorScreen(
                         enabled = canRedo,
                         onClick = viewModel::redo,
                     )
+                    if (tocTitles.isNotEmpty()) {
+                        Box {
+                            EditorIconButton(
+                                icon = Icons.AutoMirrored.Filled.List,
+                                label = stringResource(R.string.editor_toc),
+                                onClick = { showTocMenu = true },
+                            )
+                            ExpressiveMenuSheet(
+                                expanded = showTocMenu,
+                                onDismissRequest = { showTocMenu = false },
+                            ) {
+                                ExpressiveMenuGroup(
+                                    shapes = MenuDefaults.groupShape(0, maxOf(tocTitles.size, 1)),
+                                ) {
+                                    tocTitles.forEachIndexed { index, title ->
+                                        ExpressiveMenuItem(
+                                            onClick = {
+                                                showTocMenu = false
+                                                val offset = viewModel.textState.text.indexOf("【" + title + "】")
+                                                if (offset >= 0) viewModel.jumpToOffset(offset)
+                                            },
+                                            text = { Text(title) },
+                                            shape = ExpressiveMenuItemShape(index, tocTitles.size),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!minimalMode) {
                         EditorIconButton(
                             icon = Icons.Filled.MenuBook,
