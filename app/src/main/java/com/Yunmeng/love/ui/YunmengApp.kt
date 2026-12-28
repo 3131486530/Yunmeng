@@ -50,6 +50,7 @@ import com.Yunmeng.love.feature.stats.StatsScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
 import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.CompactBottomBar
+import com.Yunmeng.love.ui.navigation.Route
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
 import androidx.navigation3.runtime.NavKey
