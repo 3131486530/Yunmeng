@@ -208,7 +208,7 @@ fun NameGenDialog(
                 }
             },
         )
-    } else {    } else {
+    } else {
         ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier

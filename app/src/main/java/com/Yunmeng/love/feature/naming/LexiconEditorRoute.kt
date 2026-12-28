@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.Yunmeng.love.feature.naming
 
 import androidx.compose.foundation.layout.Box
@@ -19,6 +21,7 @@ import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.feature.editor.EditorScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 private const val LEXICON_DRAFT_TITLE = "词库草稿"
 
