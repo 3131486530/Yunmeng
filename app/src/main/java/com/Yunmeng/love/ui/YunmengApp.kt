@@ -108,10 +108,9 @@ fun YunmengApp() {
                 }
             },
         ) { innerPadding ->
-            NavDisplay(
-                backStack = backStack,
-                onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
-                entryProvider = entryProvider {
+            // entryProvider 要 remember 住：每次重组重建会让 NavEntry 的状态错乱，表现为页面串内容
+            val routeEntryProvider = remember(backStack) {
+                entryProvider {
                 entry<Route.Bookshelf> {
                     BookshelfScreen(
                         onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) },
@@ -393,7 +392,14 @@ fun YunmengApp() {
                         },
                     )
                 }
-                }
+                                }
+            }
+            NavDisplay(
+                backStack = backStack,
+                // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住
+                modifier = Modifier.padding(innerPadding),
+                onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                entryProvider = routeEntryProvider,
             )
         }
 
