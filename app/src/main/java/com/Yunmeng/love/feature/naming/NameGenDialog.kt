@@ -40,7 +40,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
-import com.Yunmeng.love.core.naming.EnemyKind
 import com.Yunmeng.love.core.naming.EntityNameGenerator
 import com.Yunmeng.love.core.naming.NameCategory
 import com.Yunmeng.love.core.naming.NameGenSettings
@@ -49,7 +48,6 @@ import com.Yunmeng.love.core.naming.NameGenerator
 import com.Yunmeng.love.core.naming.NameRole
 import com.Yunmeng.love.core.naming.NameStyle
 import com.Yunmeng.love.core.naming.PlaceKind
-import com.Yunmeng.love.core.naming.WarriorKind
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import com.Yunmeng.love.ui.PillChips
 import com.Yunmeng.love.ui.PillMultiSelector
@@ -79,8 +77,6 @@ fun NameGenDialog(
 
     var category by remember { mutableStateOf(NameCategory.Character) }
     var placeKind by remember { mutableStateOf(PlaceKind.Location) }
-    var enemyKind by remember { mutableStateOf(EnemyKind.GameMonster) }
-    var warriorKind by remember { mutableStateOf(WarriorKind.Realm) }
 
     var style by remember { mutableStateOf(NameStyle.NearModern) }
     var gender by remember { mutableStateOf(NameGender.Any) }
@@ -121,8 +117,6 @@ fun NameGenDialog(
                 category = category,
                 count = BATCH_SIZE,
                 place = placeKind,
-                enemy = enemyKind,
-                warrior = warriorKind,
             )
         }
         if (names.isNotEmpty()) {
@@ -135,7 +129,7 @@ fun NameGenDialog(
     }
 
     // 切换分类自动出一批，素材原地替换，不清空避免闪一下
-    LaunchedEffect(category, placeKind, enemyKind, warriorKind) {
+    LaunchedEffect(category, placeKind) {
         regenerate()
     }
 
@@ -160,43 +154,22 @@ fun NameGenDialog(
             }
 
             // 一级分类：九项，放不下一行，用可换行胶囊
-            PillChips(
+            PillSelector(
                 options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
                 selected = category,
                 onSelect = { category = it },
+                compact = true,
             )
 
             // 二级分类
-            when (category) {
-                NameCategory.Place -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PillChips(
-                        options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
-                        selected = placeKind,
-                        onSelect = { placeKind = it },
-                    )
-                }
-
-                NameCategory.Enemy -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PillSelector(
-                        options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
-                        selected = enemyKind,
-                        onSelect = { enemyKind = it },
-                    )
-                }
-
-                NameCategory.Warrior -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PillChips(
-                        options = WarriorKind.entries.map { it to stringResource(it.labelRes()) },
-                        selected = warriorKind,
-                        onSelect = { warriorKind = it },
-                        compact = true,
-                    )
-                }
-
-                else -> Unit
+            if (category == NameCategory.Place) {
+                Spacer(modifier = Modifier.height(10.dp))
+                PillSelector(
+                    options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
+                    selected = placeKind,
+                    onSelect = { placeKind = it },
+                    compact = true,
+                )
             }
 
             if (category == NameCategory.Character) {
@@ -280,8 +253,7 @@ fun NameGenDialog(
 private fun NameCategory.categoryLabelRes(): Int = when (this) {
     NameCategory.Character -> R.string.name_cat_character
     NameCategory.Place -> R.string.name_cat_place
-    NameCategory.Enemy -> R.string.name_cat_enemy
-    NameCategory.Warrior -> R.string.name_cat_warrior
+    NameCategory.Realm -> R.string.name_cat_realm
     NameCategory.Gym -> R.string.name_cat_gym
     NameCategory.Medicine -> R.string.name_cat_medicine
     NameCategory.Herb -> R.string.name_cat_herb
@@ -296,29 +268,8 @@ private fun PlaceKind.labelRes(): Int = when (this) {
     PlaceKind.Faction -> R.string.name_place_faction
     PlaceKind.ActiveSkill -> R.string.name_place_active_skill
     PlaceKind.PassiveSkill -> R.string.name_place_passive_skill
-}
-
-private fun EnemyKind.labelRes(): Int = when (this) {
-    EnemyKind.GameMonster -> R.string.name_enemy_game_monster
-    EnemyKind.EvilSpirit -> R.string.name_enemy_evil_spirit
-}
-
-private fun WarriorKind.labelRes(): Int = when (this) {
-    WarriorKind.Realm -> R.string.name_warrior_realm
-    WarriorKind.External -> R.string.name_warrior_external
-    WarriorKind.Internal -> R.string.name_warrior_internal
-    WarriorKind.Movement -> R.string.name_warrior_movement
-    WarriorKind.Combat -> R.string.name_warrior_combat
-    WarriorKind.Saber -> R.string.name_warrior_saber
-    WarriorKind.Sword -> R.string.name_warrior_sword
-    WarriorKind.Spear -> R.string.name_warrior_spear
-    WarriorKind.Staff -> R.string.name_warrior_staff
-    WarriorKind.Hammer -> R.string.name_warrior_hammer
-    WarriorKind.Whip -> R.string.name_warrior_whip
-    WarriorKind.Hidden -> R.string.name_warrior_hidden
-    WarriorKind.Palm -> R.string.name_warrior_palm
-    WarriorKind.Fist -> R.string.name_warrior_fist
-    WarriorKind.Leg -> R.string.name_warrior_leg
+    PlaceKind.Monster -> R.string.name_place_monster
+    PlaceKind.Weird -> R.string.name_place_weird
 }
 
 private const val BATCH_SIZE = 9

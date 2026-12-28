@@ -6,8 +6,7 @@ import kotlin.random.Random
 enum class NameCategory(val key: String) {
     Character("character"),
     Place("place"),
-    Enemy("enemy"),
-    Warrior("warrior"),
+    Realm("realm"),
     Gym("gym"),
     Medicine("medicine"),
     Herb("herb"),
@@ -20,7 +19,7 @@ enum class NameCategory(val key: String) {
     }
 }
 
-/** 地名细分。 */
+/** 地名细分，怪物与诡异也收在这里。 */
 enum class PlaceKind(val key: String) {
     Location("location"),
     Scene("scene"),
@@ -28,45 +27,12 @@ enum class PlaceKind(val key: String) {
     Faction("faction"),
     ActiveSkill("active_skill"),
     PassiveSkill("passive_skill"),
+    Monster("monster"),
+    Weird("weird"),
     ;
 
     companion object {
         fun ofKey(raw: String?): PlaceKind = entries.firstOrNull { it.key == raw } ?: Location
-    }
-}
-
-/** 敌人细分。 */
-enum class EnemyKind(val key: String) {
-    GameMonster("game_monster"),
-    EvilSpirit("evil_spirit"),
-    ;
-
-    companion object {
-        fun ofKey(raw: String?): EnemyKind = entries.firstOrNull { it.key == raw } ?: GameMonster
-    }
-}
-
-/** 武者细分。 */
-enum class WarriorKind(val key: String) {
-    Realm("realm"),
-    External("external"),
-    Internal("internal"),
-    Movement("movement"),
-    Combat("combat"),
-    Saber("saber"),
-    Sword("sword"),
-    Spear("spear"),
-    Staff("staff"),
-    Hammer("hammer"),
-    Whip("whip"),
-    Hidden("hidden"),
-    Palm("palm"),
-    Fist("fist"),
-    Leg("leg"),
-    ;
-
-    companion object {
-        fun ofKey(raw: String?): WarriorKind = entries.firstOrNull { it.key == raw } ?: Realm
     }
 }
 
@@ -108,15 +74,8 @@ object EntityNameGenerator {
             "掌", "拳", "腿法", "指", "剑法", "刀法", "枪法", "身法", "步法", "爪",
         ),
         PlaceKind.PassiveSkill to listOf("诀", "经", "体", "心法", "真意", "神通", "秘录"),
-    )
-
-    private val ENEMY_SUFFIX: Map<EnemyKind, List<String>> = mapOf(
-        EnemyKind.GameMonster to listOf(
-            "兽", "蛛", "蛇", "狼", "虎", "蝎", "蟒", "虫", "猿", "鸦", "熊", "蜥",
-        ),
-        EnemyKind.EvilSpirit to listOf(
-            "诡", "怨", "魇", "影", "咒", "鬼将", "邪祟", "魍魉", "阴魂", "童灵",
-        ),
+        PlaceKind.Monster to listOf("兽", "蛛", "蛇", "狼", "虎", "蝎", "蟒", "虫", "猿", "鸦", "熊", "蜥"),
+        PlaceKind.Weird to listOf("诡", "怨", "魇", "影", "咒", "鬼将", "邪祟", "魍魉", "阴魂", "童灵"),
     )
 
     /** 境界是完整词，不拆前后缀。 */
@@ -124,23 +83,6 @@ object EntityNameGenerator {
         "淬体境", "开脉境", "凝血境", "先天境", "宗师境", "大宗师境",
         "化罡境", "凝神境", "返虚境", "归元境", "通玄境", "渡劫境",
         "炼骨境", "洗髓境", "易筋境", "筑基境", "金丹境", "元婴境",
-    )
-
-    private val WARRIOR_SUFFIX: Map<WarriorKind, List<String>> = mapOf(
-        WarriorKind.External to listOf("铁布衫", "金钟罩", "横练功", "铁骨功", "铜皮功", "罗汉体"),
-        WarriorKind.Internal to listOf("心法", "真经", "内功", "真气诀", "内景图", "息法"),
-        WarriorKind.Movement to listOf("身法", "步法", "轻功", "游身步", "踏虚步", "闪身法"),
-        WarriorKind.Combat to listOf("拳法", "掌法", "指法", "打法", "格斗术", "擒拿手"),
-        WarriorKind.Saber to listOf("刀法", "刀诀", "斩法", "刀势"),
-        WarriorKind.Sword to listOf("剑法", "剑诀", "剑意", "剑势"),
-        WarriorKind.Spear to listOf("枪法", "枪诀", "枪势"),
-        WarriorKind.Staff to listOf("棍法", "棍诀", "棍势"),
-        WarriorKind.Hammer to listOf("锤法", "锤诀", "锤势"),
-        WarriorKind.Whip to listOf("鞭法", "鞭诀", "软鞭术"),
-        WarriorKind.Hidden to listOf("飞针", "袖箭", "飞镖", "暗器术", "梅花针"),
-        WarriorKind.Palm to listOf("掌法", "掌诀", "绵掌", "劈空掌"),
-        WarriorKind.Fist to listOf("拳法", "拳诀", "崩拳", "通臂拳"),
-        WarriorKind.Leg to listOf("腿法", "腿诀", "鞭腿", "扫腿"),
     )
 
     private val GYM_SUFFIX = listOf("武馆", "拳馆", "道场", "演武堂", "武社", "镖武堂")
@@ -174,26 +116,22 @@ object EntityNameGenerator {
         count: Int,
         exclude: Set<String> = emptySet(),
         place: PlaceKind = PlaceKind.Location,
-        enemy: EnemyKind = EnemyKind.GameMonster,
-        warrior: WarriorKind = WarriorKind.Realm,
         random: Random = Random.Default,
     ): List<String> {
         if (count <= 0) return emptyList()
 
-        if (category == NameCategory.Warrior && warrior == WarriorKind.Realm) {
+        if (category == NameCategory.Realm) {
             return pickFrom(WARRIOR_REALM, count, exclude, random)
         }
 
         val (prefixes, suffixes) = when (category) {
             NameCategory.Place -> PREFIX to PLACE_SUFFIX.getValue(place)
-            NameCategory.Enemy -> PREFIX to ENEMY_SUFFIX.getValue(enemy)
-            NameCategory.Warrior -> MARTIAL_PREFIX to WARRIOR_SUFFIX.getValue(warrior)
             NameCategory.Gym -> GYM_PREFIX to GYM_SUFFIX
             NameCategory.Medicine -> ITEM_PREFIX to MEDICINE_SUFFIX
             NameCategory.Herb -> ITEM_PREFIX to HERB_SUFFIX
             NameCategory.Material -> ITEM_PREFIX to MATERIAL_SUFFIX
             NameCategory.Equipment -> ITEM_PREFIX to EQUIPMENT_SUFFIX
-            NameCategory.Character -> return emptyList()
+            NameCategory.Character, NameCategory.Realm -> return emptyList()
         }
         return pickCombined(prefixes, suffixes, count, exclude, random)
     }
