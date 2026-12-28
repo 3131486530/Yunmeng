@@ -554,6 +554,12 @@
     <string name="name_style_fantasy">奇幻</string>
     <string name="name_style_modern">现代</string>
     
+    
+    <string name="name_lexicon_new">新建</string>
+    <string name="name_lexicon_new_category">新分类</string>
+    <string name="name_lexicon_count">前缀 %1$d · 后缀 %2$d</string>
+    <string name="name_lexicon_indent">降级</string>
+    <string name="name_lexicon_outdent">升级</string>
     <string name="name_gen_lexicon">词库</string>
     <string name="name_lexicon_title">自定义词库 · %1$s</string>
     <string name="name_lexicon_separator_hint">词条之间用顿号「、」分隔，也可以换行。编辑区与章节编辑器同一套排版。</string>

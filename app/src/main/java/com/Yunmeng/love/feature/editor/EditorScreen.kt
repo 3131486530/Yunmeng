@@ -194,8 +194,6 @@ fun EditorScreen(
     captureTextOnExit: ((String) -> Unit)? = null,
     /** 精简模式：隐藏阅读、更多、符号栏与快捷功能栏，只留纯文本编辑。 */
     minimalMode: Boolean = false,
-    /** 目录标题：非空时顶栏出现目录入口，点击标题可滚动到对应段落。 */
-    tocTitles: List<String> = emptyList(),
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val container = application.container
@@ -257,9 +255,6 @@ fun EditorScreen(
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
 
     // 进页不做遮罩、不做预览、不做等待：整章一次性装载，排版只走一次，进页即正文。
-    var showTocMenu by remember { mutableStateOf(false) }
-    // 目录跳转请求：顶栏只负责发请求，真正的滚动在正文区按排版结果换算
-    val jumpRequest = remember { mutableStateOf<Int?>(null) }
     val leaveEditor = {
         viewModel.saveNow()
         val cursor = viewModel.textState.selection.end
@@ -447,46 +442,7 @@ fun EditorScreen(
                         enabled = canRedo,
                         onClick = viewModel::redo,
                     )
-                    if (tocTitles.isNotEmpty()) {
-                        Box {
-                            EditorIconButton(
-                                icon = Icons.AutoMirrored.Filled.List,
-                                label = stringResource(R.string.editor_toc),
-                                onClick = { showTocMenu = true },
-                            )
-                            ExpressiveMenuSheet(
-                                expanded = showTocMenu,
-                                onDismissRequest = { showTocMenu = false },
-                            ) {
-                                ExpressiveMenuGroup(
-                                    shapes = MenuDefaults.groupShape(0, maxOf(tocTitles.size, 1)),
-                                ) {
-                                    tocTitles.forEachIndexed { index, title ->
-                                        ExpressiveMenuItem(
-                                            onClick = {
-                                                showTocMenu = false
-                                                val offset = viewModel.textState.text.indexOf("【" + title + "】")
-                                                if (offset >= 0) jumpRequest.value = offset
-                                            },
-                                            text = {
-                                                val depth = title.count { it == '/' }
-                                                Text(
-                                                    text = title.substringAfterLast('/'),
-                                                    modifier = Modifier.padding(start = (depth * 14).dp),
-                                                    fontWeight = if (depth == 0) {
-                                                        FontWeight.SemiBold
-                                                    } else {
-                                                        FontWeight.Normal
-                                                    },
-                                                )
-                                            },
-                                            shape = ExpressiveMenuItemShape(index, tocTitles.size),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+
                     if (!minimalMode) {
                         EditorIconButton(
                             icon = Icons.Filled.MenuBook,
@@ -825,7 +781,6 @@ fun EditorScreen(
             EditorBodyArea(
                 viewModel = viewModel,
                 minimalMode = minimalMode,
-                jumpRequest = jumpRequest,
                 editorStyle = editorStyle,
                 paragraphSettings = paragraphSettings,
                 bodyStyle = bodyStyle,
@@ -1190,7 +1145,6 @@ internal fun EditorDialogueColor.labelRes(): Int = when (this) {
 private fun ColumnScope.EditorBodyArea(
     viewModel: EditorViewModel,
     minimalMode: Boolean,
-    jumpRequest: MutableState<Int?>,
     editorStyle: EditorStyle,
     paragraphSettings: ParagraphFormatSettings,
     bodyStyle: TextStyle,
@@ -1292,19 +1246,6 @@ private fun ColumnScope.EditorBodyArea(
     }
     // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
     val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
-    // 目录跳转：把字符位置换算成像素顶边，再滚过去；换算不出来时退回光标定位
-    LaunchedEffect(jumpRequest.value) {
-        val offset = jumpRequest.value ?: return@LaunchedEffect
-        val layout = lineLayoutState.value
-        if (layout != null) {
-            val safe = offset.coerceIn(0, (layout.layoutInput.text.length - 1).coerceAtLeast(0))
-            val top = layout.getBoundingBox(safe).top.toInt()
-            // 标题直接贴到顶栏下沿，不再留多余上边距
-            scrollState.scrollTo(top.coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
-        }
-        viewModel.jumpToOffset(offset)
-        jumpRequest.value = null
-    }
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
     // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起

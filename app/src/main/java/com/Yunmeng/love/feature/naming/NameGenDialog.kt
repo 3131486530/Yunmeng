@@ -99,7 +99,8 @@ fun NameGenDialog(
     var surname by remember { mutableStateOf("") }
     var batch by remember { mutableStateOf<List<GeneratedName>>(emptyList()) }
     var restored by remember { mutableStateOf(false) }
-    var showLexiconEditor by remember { mutableStateOf(false) }
+    var showManager by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<LexiconCategory?>(null) }
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -165,15 +166,31 @@ fun NameGenDialog(
         regenerate()
     }
 
-    if (showLexiconEditor) {
-        LexiconEditorRoute(
-            categories = categories,
-            onDismiss = { rebuilt ->
+    val editing = editingCategory
+    if (editing != null) {
+        LexiconContentEditor(
+            category = editing,
+            onDismiss = { prefixes, suffixes ->
+                val updated = categories.map {
+                    if (it.id == editing.id) it.copy(prefixes = prefixes, suffixes = suffixes) else it
+                }
                 scope.launch {
-                    userLexicon.save(rebuilt)
-                    showLexiconEditor = false
+                    userLexicon.save(updated)
+                    editingCategory = null
                 }
             },
+        )
+        return
+    }
+
+    if (showManager) {
+        LexiconManagerScreen(
+            categories = categories,
+            onCategoriesChanged = { updated ->
+                scope.launch { userLexicon.save(updated) }
+            },
+            onEditContent = { editingCategory = it },
+            onDismiss = { showManager = false },
         )
         return
     }
@@ -193,7 +210,7 @@ fun NameGenDialog(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showLexiconEditor = true }) {
+                TextButton(onClick = { showManager = true }) {
                     Text(stringResource(R.string.name_gen_lexicon))
                 }
                 TextButton(onClick = onDismiss) {
