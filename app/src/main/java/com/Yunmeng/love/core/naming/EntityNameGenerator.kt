@@ -7,7 +7,6 @@ enum class NameCategory(val key: String) {
     Character("character"),
     Place("place"),
     Realm("realm"),
-    Gym("gym"),
     Medicine("medicine"),
     Herb("herb"),
     Material("material"),
@@ -19,16 +18,15 @@ enum class NameCategory(val key: String) {
     }
 }
 
-/** 地名细分，怪物与诡异也收在这里。 */
+/** 地名细分：地点、场景、副本、势力、技能、光环、魔物。 */
 enum class PlaceKind(val key: String) {
     Location("location"),
     Scene("scene"),
     Dungeon("dungeon"),
     Faction("faction"),
-    ActiveSkill("active_skill"),
-    PassiveSkill("passive_skill"),
+    Skill("skill"),
+    Aura("aura"),
     Monster("monster"),
-    Weird("weird"),
     ;
 
     companion object {
@@ -37,79 +35,126 @@ enum class PlaceKind(val key: String) {
 }
 
 /**
- * 游戏素材命名。
+ * 游戏素材命名，整体走日系异世界幻想风格。
  *
- * 统一用「前缀 + 后缀」组合；境界这类本身是完整词的走固定池。
+ * 每类用自己的前后缀池，避免各类之间串味；组合规模都在数百到上千，配合去重不容易撞名。
  */
 object EntityNameGenerator {
 
-    private val PREFIX = listOf(
-        "青云", "落霞", "幽泉", "碧落", "苍梧", "赤霄", "玄冰", "紫霄", "白鹿", "翠微",
-        "望月", "听风", "断魂", "寒山", "暮云", "晓星", "烟雨", "流沙", "古道", "碧水",
-        "雁回", "龙门", "凤鸣", "虎跳", "桃花", "杏花", "柳溪", "石桥", "枫林", "竹海",
-        "雪原", "黑水", "青石", "金沙", "玉泉", "天池", "云梦", "浮屠", "长生", "归墟",
+    // ---------- 意象前缀：地名、场景、副本、势力共用 ----------
+    private val SCENERY_PREFIX = listOf(
+        "黄昏", "晨曦", "月影", "苍月", "白雾", "银霜", "苍蓝", "绯红", "翡翠", "琉璃",
+        "黄金", "白银", "漆黑", "纯白", "深绿", "暗紫", "星辉", "雷光", "焰心", "冰晶",
+        "苍翠", "碧蓝", "暗夜", "破晓", "暮色", "霜降", "翠雨", "赤霞", "幽绿", "霜白",
+        "远雷", "薄冰", "砂尘", "潮鸣", "风花", "雪月", "落阳", "流星", "龙脉", "妖精",
     )
 
-    private val MARTIAL_PREFIX = listOf(
-        "太玄", "九霄", "裂空", "焚天", "寒冰", "紫雷", "回风", "落英", "断岳", "沉渊",
-        "无相", "般若", "混元", "青莲", "破军", "流云", "惊鸿", "碎星", "归元", "踏雪",
-        "摘星", "揽月", "听涛", "斩龙", "逐日", "冰心", "赤炎", "血河", "裂山", "奔雷",
+    private val LOCATION_SUFFIX = listOf(
+        "之森", "之湖", "之溪谷", "之平原", "之山脉", "之荒野", "之丘陵", "之湿地",
+        "之海岸", "之群岛", "之王都", "之港町", "之边境", "之峡谷", "之大河",
     )
 
-    private val PLACE_SUFFIX: Map<PlaceKind, List<String>> = mapOf(
-        PlaceKind.Location to listOf(
-            "城", "镇", "村", "寨", "谷", "峰", "岭", "崖", "河", "湖",
-            "海", "江", "溪", "原", "关", "渡", "平原", "森林", "群岛",
-        ),
-        PlaceKind.Scene to listOf(
-            "客栈", "酒馆", "集市", "书院", "祠堂", "废墟", "长街", "深巷", "码头",
-            "牢狱", "演武场", "药铺", "茶馆", "赌坊", "驿站", "钟楼", "广场",
-        ),
-        PlaceKind.Dungeon to listOf(
-            "秘境", "洞窟", "试炼场", "古墓", "禁地", "遗迹", "幻境", "塔", "深渊",
-            "地宫", "迷阵", "秘窟", "战场遗迹",
-        ),
-        PlaceKind.Faction to listOf("帮", "会", "盟", "派", "门", "宗", "殿", "阁", "教", "堂"),
-        PlaceKind.ActiveSkill to listOf(
-            "掌", "拳", "腿法", "指", "剑法", "刀法", "枪法", "身法", "步法", "爪",
-        ),
-        PlaceKind.PassiveSkill to listOf("诀", "经", "体", "心法", "真意", "神通", "秘录"),
-        PlaceKind.Monster to listOf("兽", "蛛", "蛇", "狼", "虎", "蝎", "蟒", "虫", "猿", "鸦", "熊", "蜥"),
-        PlaceKind.Weird to listOf("诡", "怨", "魇", "影", "咒", "鬼将", "邪祟", "魍魉", "阴魂", "童灵"),
+    private val SCENE_SUFFIX = listOf(
+        "冒险者公会", "酒馆", "魔法商店", "炼金工房", "锻造铺", "教会", "孤儿院",
+        "魔法学院", "斗技场", "拍卖行", "旅店", "马厩", "药草园", "转移阵", "大门",
     )
 
-    /** 境界是完整词，不拆前后缀。 */
-    private val WARRIOR_REALM = listOf(
-        "淬体境", "开脉境", "凝血境", "先天境", "宗师境", "大宗师境",
-        "化罡境", "凝神境", "返虚境", "归元境", "通玄境", "渡劫境",
-        "炼骨境", "洗髓境", "易筋境", "筑基境", "金丹境", "元婴境",
+    private val DUNGEON_SUFFIX = listOf(
+        "地下城", "迷宫", "遗迹", "魔物巢穴", "封印之塔", "试炼洞窟", "精灵之森",
+        "魔王城", "古代遗迹", "深渊回廊", "水晶洞窟", "亡灵墓所", "天空回廊", "龙巢",
     )
 
-    private val GYM_SUFFIX = listOf("武馆", "拳馆", "道场", "演武堂", "武社", "镖武堂")
-
-    private val MEDICINE_SUFFIX = listOf("丹", "散", "丸", "膏", "液", "汤", "露")
-
-    private val HERB_SUFFIX = listOf("草", "参", "花", "根", "果", "芝", "藤", "叶", "菌")
-
-    private val MATERIAL_SUFFIX = listOf("铁", "晶", "石", "骨", "皮", "丝", "木", "砂", "玉")
-
-    private val EQUIPMENT_SUFFIX = listOf("剑", "刀", "枪", "铠", "甲", "靴", "护腕", "腰带", "弓")
-
-    private val GYM_PREFIX = listOf(
-        "威远", "镇岳", "振武", "鸿飞", "磐石", "长风", "破云", "铁鹰", "雄风", "青锋",
-        "定海", "镇南", "靖武", "龙腾", "虎啸", "精武", "尚武", "弘武",
+    private val FACTION_SUFFIX = listOf(
+        "骑士团", "魔法结社", "商会", "教团", "盗贼团", "暗杀组织", "炼金协会",
+        "佣兵团", "冒险者公会", "守备队", "神殿", "学派",
     )
 
-    private val ITEM_PREFIX = listOf(
-        "回气", "破障", "养元", "凝血", "清心", "玄元", "九转", "百草", "赤阳", "冰心",
-        "龙涎", "紫芝", "千年", "五行", "聚灵", "固本", "洗髓", "续命", "九幽", "赤霞",
-        "天罡", "玄铁", "金乌", "月华", "寒玉", "火浣", "沉水", "紫檀", "白虹", "青纹",
+    // ---------- 技能（主动） ----------
+    private val SKILL_PREFIX = listOf(
+        "炎", "冰", "雷", "风", "土", "水", "光", "暗", "圣", "魔",
+        "火", "霜", "雷光", "疾风", "岩石", "激流", "圣光", "暗影", "爆炎", "冰刃",
+        "雷牙", "风刃", "地裂", "水镜", "神圣", "冥暗", "红莲", "苍冰", "紫电", "黄金",
+    )
+
+    private val SKILL_SUFFIX = listOf(
+        "爆裂", "斩", "击", "弹", "刃", "枪", "波", "术", "破", "裂",
+        "冲击", "风暴", "突刺", "扫击", "射击", "领域", "召唤", "结界", "斩击", "崩坏",
+    )
+
+    // ---------- 光环（被动） ----------
+    private val AURA_PREFIX = listOf(
+        "剑术", "盾术", "枪术", "弓术", "魔术", "体术", "轻业", "看破", "直觉", "幸运",
+        "先制", "反击", "吸血", "再生", "耐魔", "耐毒", "耐火", "耐寒", "疾走", "怪力",
+        "铁壁", "迅捷", "强运", "狩猎", "采集", "炼成", "精炼", "咏唱", "集中", "精神",
+    )
+
+    private val AURA_SUFFIX = listOf(
+        "加护", "祝福", "耐性", "强化", "增幅", "精通", "心得", "素养", "直觉", "奥义",
+    )
+
+    // ---------- 魔物 ----------
+    private val MONSTER_PREFIX = listOf(
+        "野良", "凶暴", "上位", "古代", "变异", "腐朽", "火翼", "冰爪", "雷牙", "暗鳞",
+        "白银", "黑铁", "赤目", "毒针", "巨躯", "双头", "夜行", "深潭", "岩甲", "暴食",
+    )
+
+    private val MONSTER_RACE = listOf(
+        "哥布林", "史莱姆", "兽人", "骷髅兵", "亡灵骑士", "飞龙", "狼人", "食人魔",
+        "石像鬼", "魅魔", "恶魔", "僵尸", "幽灵", "巨蚁", "大蜘蛛", "蜂群",
+        "蜥蜴人", "半兽人", "树精", "独角兽", "奇美拉", "蛇女",
+    )
+
+    // ---------- 境界 ----------
+    private val REALM_POOL = listOf(
+        "见习", "下级", "中级", "上级", "特级", "英雄级", "传说级", "神话级",
+        "冒险者E级", "冒险者D级", "冒险者C级", "冒险者B级", "冒险者A级", "冒险者S级",
+        "学徒位阶", "初级魔导士", "中级魔导士", "上级魔导士", "宫廷魔导士", "贤者位阶",
+        "白银位阶", "黄金位阶", "秘银位阶", "圣银位阶", "龙骑士位阶", "圣骑士位阶",
+    )
+
+    // ---------- 药品 ----------
+    private val MEDICINE_PREFIX = listOf(
+        "回复", "高级回复", "魔力", "高级魔力", "解毒", "万能", "苏生", "力量", "防御",
+        "敏捷", "知性", "幸运", "经验", "圣", "治愈", "清醒", "护符", "抗魔", "精英", "王级",
+    )
+
+    private val MEDICINE_SUFFIX = listOf("药", "药水", "药剂", "圣水", "软膏", "丸药", "灵药")
+
+    // ---------- 药材 ----------
+    private val HERB_PREFIX = listOf(
+        "月见", "龙胆", "精灵", "银叶", "血根", "魔力", "荧光", "星屑", "魔茸", "龙舌",
+        "苍耳", "紫阳", "白莲", "火焰", "冰晶", "露草", "夜光", "雾草", "金线", "银线",
+        "千年", "妖精", "古树", "神殿", "幻影", "沉眠", "微光", "蜜滴", "苦艾", "甘菊",
+    )
+
+    private val HERB_SUFFIX = listOf("草", "花", "根", "叶", "苔", "茸", "藤", "实", "藓", "蕊")
+
+    // ---------- 材料 ----------
+    private val MATERIAL_PREFIX = listOf(
+        "魔", "龙", "精灵", "古代", "星", "月", "圣", "暗", "炎", "冰",
+        "雷", "风", "大地", "深海", "天空", "妖精", "巨人", "恶魔", "神", "魔王",
+    )
+
+    private val MATERIAL_SUFFIX = listOf(
+        "石", "结晶", "鳞", "皮", "骨", "牙", "爪", "羽", "丝", "木",
+        "金属", "布", "核", "液", "粉", "砂",
+    )
+
+    // ---------- 装备 ----------
+    private val EQUIPMENT_PREFIX = listOf(
+        "铁", "钢", "白银", "黄金", "秘银", "奥利哈钢", "龙鳞", "魔银", "黑铁", "赤铜",
+        "圣银", "苍玉", "红玉", "青玉", "星铁", "妖精", "古代", "咒", "圣", "魔",
+    )
+
+    private val EQUIPMENT_SUFFIX = listOf(
+        "剑", "匕首", "长弓", "短弓", "魔杖", "法杖", "轻铠", "板甲", "皮靴", "护腕",
+        "盾", "短枪", "护符", "头盔", "腰带", "披风",
     )
 
     /**
      * 生成一批素材名。
      *
-     * @param category 大类；人物走 [NameGenerator]
+     * @param exclude 调用方传入的近期已生成名字，用于跨批次去重
      */
     fun generate(
         category: NameCategory,
@@ -121,19 +166,27 @@ object EntityNameGenerator {
         if (count <= 0) return emptyList()
 
         if (category == NameCategory.Realm) {
-            return pickFrom(WARRIOR_REALM, count, exclude, random)
+            return pickFrom(REALM_POOL, count, exclude, random)
         }
 
-        val (prefixes, suffixes) = when (category) {
-            NameCategory.Place -> PREFIX to PLACE_SUFFIX.getValue(place)
-            NameCategory.Gym -> GYM_PREFIX to GYM_SUFFIX
-            NameCategory.Medicine -> ITEM_PREFIX to MEDICINE_SUFFIX
-            NameCategory.Herb -> ITEM_PREFIX to HERB_SUFFIX
-            NameCategory.Material -> ITEM_PREFIX to MATERIAL_SUFFIX
-            NameCategory.Equipment -> ITEM_PREFIX to EQUIPMENT_SUFFIX
+        val (prefixes, suffixes, joiner) = when (category) {
+            NameCategory.Place -> when (place) {
+                PlaceKind.Location -> Triple(SCENERY_PREFIX, LOCATION_SUFFIX, "")
+                PlaceKind.Scene -> Triple(SCENERY_PREFIX, SCENE_SUFFIX, "之")
+                PlaceKind.Dungeon -> Triple(SCENERY_PREFIX, DUNGEON_SUFFIX, "之")
+                PlaceKind.Faction -> Triple(SCENERY_PREFIX, FACTION_SUFFIX, "")
+                PlaceKind.Skill -> Triple(SKILL_PREFIX, SKILL_SUFFIX, "")
+                PlaceKind.Aura -> Triple(AURA_PREFIX, AURA_SUFFIX, "之")
+                PlaceKind.Monster -> Triple(MONSTER_PREFIX, MONSTER_RACE, "之")
+            }
+
+            NameCategory.Medicine -> Triple(MEDICINE_PREFIX, MEDICINE_SUFFIX, "")
+            NameCategory.Herb -> Triple(HERB_PREFIX, HERB_SUFFIX, "")
+            NameCategory.Material -> Triple(MATERIAL_PREFIX, MATERIAL_SUFFIX, "")
+            NameCategory.Equipment -> Triple(EQUIPMENT_PREFIX, EQUIPMENT_SUFFIX, "")
             NameCategory.Character, NameCategory.Realm -> return emptyList()
         }
-        return pickCombined(prefixes, suffixes, count, exclude, random)
+        return pickCombined(prefixes, suffixes, joiner, count, exclude, random)
     }
 
     private fun pickFrom(
@@ -144,7 +197,7 @@ object EntityNameGenerator {
     ): List<String> {
         val picked = LinkedHashSet<String>()
         var attempts = 0
-        val limit = count * 40
+        val limit = count * 60
         while (picked.size < count && attempts < limit) {
             attempts++
             val name = pool[random.nextInt(pool.size)]
@@ -157,16 +210,19 @@ object EntityNameGenerator {
     private fun pickCombined(
         prefixes: List<String>,
         suffixes: List<String>,
+        joiner: String,
         count: Int,
         exclude: Set<String>,
         random: Random,
     ): List<String> {
         val picked = LinkedHashSet<String>()
         var attempts = 0
-        val limit = count * 40
+        val limit = count * 60
         while (picked.size < count && attempts < limit) {
             attempts++
-            val name = prefixes[random.nextInt(prefixes.size)] + suffixes[random.nextInt(suffixes.size)]
+            val name = prefixes[random.nextInt(prefixes.size)] +
+                joiner +
+                suffixes[random.nextInt(suffixes.size)]
             if (name in exclude || picked.contains(name)) continue
             picked.add(name)
         }

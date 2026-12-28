@@ -83,6 +83,8 @@ fun NameGenDialog(
     var surname by remember { mutableStateOf("") }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var restored by remember { mutableStateOf(false) }
+    // 最近生成过的名字：作为排除集避免连着几次出同一批，同时不会像全库历史那样把词库耗尽
+    var recentNames by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
@@ -109,6 +111,7 @@ fun NameGenDialog(
             NameGenerator.generate(
                 styles = setOf(style),
                 count = BATCH_SIZE,
+                exclude = recentNames,
                 surname = surname,
                 genders = setOf(gender),
             )
@@ -117,6 +120,7 @@ fun NameGenDialog(
                 category = category,
                 count = BATCH_SIZE,
                 place = placeKind,
+                exclude = recentNames,
             )
         }
         if (names.isNotEmpty()) {
@@ -126,6 +130,7 @@ fun NameGenDialog(
             )
         }
         batch = names
+        recentNames = (recentNames + names).toList().takeLast(RECENT_KEEP).toSet()
     }
 
     // 切换分类自动出一批，素材原地替换，不清空避免闪一下
@@ -180,8 +185,8 @@ fun NameGenDialog(
                         NameGender.Any.key to stringResource(R.string.name_gen_gender_any),
                         NameGender.Male.key to stringResource(R.string.name_gen_gender_male),
                         NameGender.Female.key to stringResource(R.string.name_gen_gender_female),
-                        NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
                         NameStyle.Medieval.key to stringResource(R.string.name_style_medieval),
+                        NameStyle.NearModern.key to stringResource(R.string.name_style_near_modern),
                         NameStyle.Japanese.key to stringResource(R.string.name_style_japanese),
                     ),
                     selected = setOf(gender.key, style.key),
@@ -254,7 +259,6 @@ private fun NameCategory.categoryLabelRes(): Int = when (this) {
     NameCategory.Character -> R.string.name_cat_character
     NameCategory.Place -> R.string.name_cat_place
     NameCategory.Realm -> R.string.name_cat_realm
-    NameCategory.Gym -> R.string.name_cat_gym
     NameCategory.Medicine -> R.string.name_cat_medicine
     NameCategory.Herb -> R.string.name_cat_herb
     NameCategory.Material -> R.string.name_cat_material
@@ -266,10 +270,12 @@ private fun PlaceKind.labelRes(): Int = when (this) {
     PlaceKind.Scene -> R.string.name_place_scene
     PlaceKind.Dungeon -> R.string.name_place_dungeon
     PlaceKind.Faction -> R.string.name_place_faction
-    PlaceKind.ActiveSkill -> R.string.name_place_active_skill
-    PlaceKind.PassiveSkill -> R.string.name_place_passive_skill
+    PlaceKind.Skill -> R.string.name_place_skill
+    PlaceKind.Aura -> R.string.name_place_aura
     PlaceKind.Monster -> R.string.name_place_monster
-    PlaceKind.Weird -> R.string.name_place_weird
 }
 
 private const val BATCH_SIZE = 9
+
+/** 记多少条近期名字用于跨批去重。 */
+private const val RECENT_KEEP = 180

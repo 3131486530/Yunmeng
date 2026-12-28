@@ -496,14 +496,11 @@
     <string name="editor_more_name_gen">随机取名</string>
     
     <string name="name_cat_warrior">武者</string>
-    <string name="name_cat_gym">武馆</string>
     <string name="name_cat_medicine">药品</string>
     <string name="name_cat_herb">药材</string>
     <string name="name_cat_material">材料</string>
     <string name="name_cat_equipment">装备</string>
     <string name="name_place_faction">势力</string>
-    <string name="name_place_active_skill">主动技能</string>
-    <string name="name_place_passive_skill">被动技能</string>
     <string name="name_enemy_game_monster">游戏怪物</string>
     <string name="name_enemy_evil_spirit">邪祟鬼怪</string>
     <string name="name_warrior_realm">境界</string>
@@ -521,7 +518,7 @@
     <string name="name_warrior_palm">掌法</string>
     <string name="name_warrior_fist">拳法</string>
     <string name="name_warrior_leg">腿法</string>
-    <string name="name_place_monster">怪物</string>
+    <string name="name_place_monster">魔物</string>
     <string name="name_place_weird">诡异</string>
     <string name="name_cat_realm">境界</string>
     <string name="name_cat_character">人物</string>
@@ -530,6 +527,8 @@
     <string name="name_cat_skill">技能</string>
     <string name="name_cat_enemy">敌人</string>
     
+    <string name="name_place_skill">技能</string>
+    <string name="name_place_aura">光环</string>
     <string name="name_place_location">地点</string>
     <string name="name_place_scene">场景</string>
     <string name="name_place_dungeon">副本</string>
