@@ -53,6 +53,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuGroup
 import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
+import androidx.compose.material3.MenuDefaults
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
@@ -263,7 +264,7 @@ fun LexiconManagerScreen(
             categories.take(categories.indexOfFirst { it.id == target.id })
                 .any { it.parent == target.parent }
         ExpressiveMenuSheet(expanded = true, onDismissRequest = { menuTarget = null }) {
-            ExpressiveMenuGroup(shapes = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
                 ExpressiveMenuItem(
                     onClick = {
                         renameTarget = target
