@@ -110,7 +110,7 @@ fun YunmengApp() {
         ) { innerPadding ->
             // entryProvider 要 remember 住：每次重组重建会让 NavEntry 的状态错乱，表现为页面串内容
             val routeEntryProvider = remember(backStack) {
-                entryProvider {
+                entryProvider<NavKey> {
                 entry<Route.Bookshelf> {
                     BookshelfScreen(
                         onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) },
