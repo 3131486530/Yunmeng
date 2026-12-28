@@ -6,8 +6,6 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,13 +22,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.Yunmeng.love.R
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
@@ -58,8 +49,13 @@ import com.Yunmeng.love.feature.stats.StatsScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
 import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.CompactBottomBar
+import com.Yunmeng.love.ui.navigation.Route
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
 
 
 /** 连续两次返回键的间隔阈值，超过则重新计时，与旧版一致。 */
@@ -71,12 +67,16 @@ private const val BACK_EXIT_INTERVAL_MS = 2_000L
  */
 @Composable
 fun YunmengApp() {
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+    // Navigation 3 用类型安全的返回栈替代 NavController
+    val backStack = rememberNavBackStack(Route.Bookshelf)
+    val currentKey = backStack.lastOrNull()
     // 底栏只在根页面显示；子页面（作品详情、正文）不带底栏
-    val isRootPage = TopLevelDestination.entries.any { it.route == currentRoute }
-    val currentBaseRoute = currentRoute?.substringBefore('/')
+    val isRootPage = currentKey is Route.Bookshelf || currentKey is Route.Kakuyomu
+    val currentBaseRoute = when (currentKey) {
+        is Route.Bookshelf -> Routes.BOOKSHELF
+        is Route.Kakuyomu -> Routes.KAKUYOMU
+        else -> null
+    }
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -84,8 +84,8 @@ fun YunmengApp() {
 
     // 返回键处理：子页面回到来源根页面，根页面两秒内再次返回才退出应用
     BackHandler {
-        if (navController.previousBackStackEntry != null) {
-            navController.popBackStack()
+        if (backStack.size > 1) {
+            backStack.removeLastOrNull()
             return@BackHandler
         }
         val now = SystemClock.elapsedRealtime()
@@ -103,105 +103,69 @@ fun YunmengApp() {
                 if (isRootPage) {
                     CompactBottomBar(
                         currentBaseRoute = currentBaseRoute,
-                        onSelect = { destination -> navController.switchRoot(destination) },
+                        onSelect = { destination -> backStack.replaceRoot(destination) },
                     )
                 }
             },
         ) { innerPadding ->
-            NavHost(
-                navController = navController,
-                // 压测包带 extra 时直达指定根页面，否则照常从书架起
-                startDestination = Routes.BOOKSHELF,
-                modifier = Modifier.padding(innerPadding),
-                // 页面切换直接换，不做滑动或淡入淡出：站点内容本身有加载态，
-                // 过渡动画只会额外多出一段「页面在动、内容还没来」的等待观感。
-                enterTransition = { EnterTransition.None },
-                exitTransition = { ExitTransition.None },
-                popEnterTransition = { EnterTransition.None },
-                popExitTransition = { ExitTransition.None },
-            ) {
-                composable(Routes.BOOKSHELF) {
+            NavDisplay(
+                backStack = backStack,
+                onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                entryProvider = entryProvider {
+                entry<Route.Bookshelf> {
                     BookshelfScreen(
-                        onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) },
-                        onOpenStats = { navController.navigate(Routes.STATS) },
-                        onOpenRecycle = { navController.navigate(Routes.RECYCLE) },
-                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) },
+                        onOpenStats = { backStack.add(Route.Stats) },
+                        onOpenRecycle = { backStack.add(Route.Recycle) },
+                        onOpenSettings = { backStack.add(Route.Settings) },
                     )
                 }
-                composable(Routes.KAKUYOMU) {
+                entry<Route.Kakuyomu> {
                     KakuyomuScreen(
                         onOpenWork = { work ->
-                            navController.navigate(Routes.kakuyomuWork(workId = work.id, rank = work.rank))
+                            backStack.add(Route.KakuyomuWork(workId = work.id, rank = work.rank))
                         },
-                        onOpenFavorites = { navController.navigate(Routes.KAKUYOMU_FAVORITES) },
-                        onOpenPublications = { navController.navigate(Routes.KAKUYOMU_PUBLICATIONS) },
-                        onOpenContests = { navController.navigate(Routes.KAKUYOMU_CONTESTS) },
-                        onOpenUserEvents = { navController.navigate(Routes.KAKUYOMU_USER_EVENTS) },
+                        onOpenFavorites = { backStack.add(Route.KakuyomuFavorites) },
+                        onOpenPublications = { backStack.add(Route.KakuyomuPublications) },
+                        onOpenContests = { backStack.add(Route.KakuyomuContests) },
+                        onOpenUserEvents = { backStack.add(Route.KakuyomuUserEvents) },
                     )
                 }
-                composable(Routes.KAKUYOMU_CONTESTS) {
+                entry<Route.KakuyomuContests> {
                     KakuyomuContestsScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWorks = { slug, title, _ ->
-                            navController.navigate(Routes.kakuyomuContestWorks(slug = slug, title = title))
+                            backStack.add(Route.KakuyomuContestWorks(slug = slug, title = title))
                         },
                     )
                 }
-                composable(
-                    Routes.KAKUYOMU_CONTEST_WORKS_ROUTE,
-                    arguments = listOf(
-                        navArgument("slug") { type = NavType.StringType },
-                        navArgument("title") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                        navArgument("category") {
-                            type = NavType.IntType
-                            defaultValue = 0
-                        },
-                    ),
-                ) { entry ->
-                    val slug = entry.arguments?.getString("slug").orEmpty()
-                    val contestTitle = entry.arguments?.getString("title").orEmpty()
+                entry<Route.KakuyomuContestWorks> { key ->
+                    val slug = key.slug
+                    val contestTitle = key.title
                     KakuyomuContestWorksScreen(
                         slug = slug,
                         initialTitle = contestTitle,
-                        startCategory = entry.arguments?.getInt("category") ?: 0,
-                        onBack = { navController.popBackStack() },
+                        startCategory = key.category,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { workId ->
-                            navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
                         onOpenDetail = {
-                            navController.navigate(
-                                Routes.kakuyomuContestDetail(slug = slug, title = contestTitle)
+                            backStack.add(
+                                Route.KakuyomuContestDetail(slug = slug, title = contestTitle)
                             )
                         },
                     )
                 }
-                composable(
-                    Routes.KAKUYOMU_CONTEST_DETAIL_ROUTE,
-                    arguments = listOf(
-                        navArgument("slug") { type = NavType.StringType },
-                        navArgument("title") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                        navArgument("closed") {
-                            type = NavType.BoolType
-                            defaultValue = false
-                        },
-                    ),
-                ) { entry ->
+                entry<Route.KakuyomuContestDetail> { key ->
                     KakuyomuContestDetailScreen(
-                        slug = entry.arguments?.getString("slug").orEmpty(),
-                        initialTitle = entry.arguments?.getString("title").orEmpty(),
-                        closed = entry.arguments?.getBoolean("closed") ?: false,
-                        onBack = { navController.popBackStack() },
+                        slug = key.slug,
+                        initialTitle = key.title,
+                        closed = key.closed,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWorks = { nextSlug, nextTitle, category ->
-                            navController.navigate(
-                                Routes.kakuyomuContestWorks(
+                            backStack.add(
+                                Route.KakuyomuContestWorks(
                                     slug = nextSlug,
                                     title = nextTitle,
                                     category = category,
@@ -210,73 +174,57 @@ fun YunmengApp() {
                         },
                     )
                 }
-                composable(Routes.KAKUYOMU_USER_EVENTS) {
+                entry<Route.KakuyomuUserEvents> {
                     KakuyomuUserEventsScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenDetail = { id, title ->
-                            navController.navigate(Routes.kakuyomuUserEventDetail(eventId = id, title = title))
+                            backStack.add(Route.KakuyomuUserEventDetail(eventId = id, title = title))
                         },
                     )
                 }
-                composable(
-                    Routes.KAKUYOMU_USER_EVENT_DETAIL_ROUTE,
-                    arguments = listOf(
-                        navArgument("eventId") { type = NavType.StringType },
-                        navArgument("title") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                    ),
-                ) { entry ->
+                entry<Route.KakuyomuUserEventDetail> { key ->
                     KakuyomuUserEventDetailScreen(
-                        id = entry.arguments?.getString("eventId").orEmpty(),
-                        initialTitle = entry.arguments?.getString("title").orEmpty(),
-                        onBack = { navController.popBackStack() },
+                        id = key.eventId,
+                        initialTitle = key.title,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { workId ->
-                            navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
                     )
                 }
-                composable(Routes.KAKUYOMU_PUBLICATIONS) {
+                entry<Route.KakuyomuPublications> {
                     KakuyomuPublicationsScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenPublication = { slug, title ->
-                            navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                            backStack.add(Route.KakuyomuPublication(slug = slug, title = title))
                         },
                     )
                 }
-                composable(Routes.KAKUYOMU_FAVORITES) {
+                entry<Route.KakuyomuFavorites> {
                     KakuyomuFavoritesScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { workId ->
-                            navController.navigate(Routes.kakuyomuWork(workId = workId, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
                     )
                 }
-                composable(
-                    route = Routes.KAKUYOMU_WORK_ROUTE,
-                    arguments = listOf(
-                        navArgument("workId") { type = NavType.StringType },
-                        navArgument("rank") { type = NavType.IntType },
-                    ),
-                ) { entry ->
-                    val workId = entry.arguments?.getString("workId").orEmpty()
-                    val rank = entry.arguments?.getInt("rank") ?: 0
+                entry<Route.KakuyomuWork> { key ->
+                    val workId = key.workId
+                    val rank = key.rank
                     KakuyomuWorkScreen(
                         workId = workId,
                         initialTitle = "",
                         initialRank = rank,
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenEpisode = { id, episodeId, _ ->
-                            navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episodeId))
+                            backStack.add(Route.KakuyomuEpisode(workId = id, episodeId = episodeId))
                         },
                         onOpenPublication = { slug, title ->
-                            navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                            backStack.add(Route.KakuyomuPublication(slug = slug, title = title))
                         },
                         onOpenAuthor = { screenName, authorName ->
-                            navController.navigate(
-                                Routes.kakuyomuAuthor(
+                            backStack.add(
+                                Route.KakuyomuAuthor(
                                     screenName = screenName,
                                     authorName = authorName,
                                     currentWorkId = workId,
@@ -284,109 +232,66 @@ fun YunmengApp() {
                             )
                         },
                         onOpenTag = { tag ->
-                            navController.navigate(Routes.kakuyomuTagWorks(tag = tag))
+                            backStack.add(Route.KakuyomuTagWorks(tag = tag))
                         },
                     )
                 }
-                composable(
-                    route = Routes.KAKUYOMU_TAG_WORKS_ROUTE,
-                    arguments = listOf(
-                        navArgument("tag") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                    ),
-                ) { entry ->
+                entry<Route.KakuyomuTagWorks> { key ->
                     KakuyomuTagWorksScreen(
-                        tag = entry.arguments?.getString("tag").orEmpty(),
-                        onBack = { navController.popBackStack() },
+                        tag = key.tag,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { id ->
-                            navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
                     )
                 }
-                composable(
-                    route = Routes.KAKUYOMU_AUTHOR_ROUTE,
-                    arguments = listOf(
-                        navArgument("screenName") { type = NavType.StringType },
-                        navArgument("name") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                        navArgument("workId") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                    ),
-                ) { entry ->
-                    val screenName = entry.arguments?.getString("screenName").orEmpty()
+                entry<Route.KakuyomuAuthor> { key ->
+                    val screenName = key.screenName
                     KakuyomuAuthorScreen(
                         screenName = screenName,
-                        initialName = entry.arguments?.getString("name").orEmpty(),
-                        currentWorkId = entry.arguments?.getString("workId").orEmpty(),
-                        onBack = { navController.popBackStack() },
+                        initialName = key.name,
+                        currentWorkId = key.workId,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { id, _ ->
-                            navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
                         onOpenPublication = { slug, title ->
-                            navController.navigate(Routes.kakuyomuPublication(slug = slug, title = title))
+                            backStack.add(Route.KakuyomuPublication(slug = slug, title = title))
                         },
                     )
                 }
-                composable(
-                    route = Routes.KAKUYOMU_PUBLICATION_ROUTE,
-                    arguments = listOf(
-                        navArgument("slug") { type = NavType.StringType },
-                        navArgument("title") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = ""
-                        },
-                    ),
-                ) { entry ->
-                    val slug = entry.arguments?.getString("slug").orEmpty()
+                entry<Route.KakuyomuPublication> { key ->
+                    val slug = key.slug
                     KakuyomuPublicationScreen(
                         slug = slug,
-                        initialTitle = entry.arguments?.getString("title").orEmpty(),
-                        onBack = { navController.popBackStack() },
+                        initialTitle = key.title,
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenWork = { id, _ ->
-                            navController.navigate(Routes.kakuyomuWork(workId = id, rank = 0))
+                            backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
                         onOpenPublication = { nextSlug, nextTitle ->
-                            navController.navigate(
-                                Routes.kakuyomuPublication(slug = nextSlug, title = nextTitle),
+                            backStack.add(
+                                Route.KakuyomuPublication(slug = nextSlug, title = nextTitle),
                             )
                         },
                     )
                 }
-                composable(
-                    route = Routes.KAKUYOMU_EPISODE_ROUTE,
-                    arguments = listOf(
-                        navArgument("workId") { type = NavType.StringType },
-                        navArgument("episodeId") { type = NavType.StringType },
-                    ),
-                ) { entry ->
-                    val workId = entry.arguments?.getString("workId").orEmpty()
-                    val episodeId = entry.arguments?.getString("episodeId").orEmpty()
+                entry<Route.KakuyomuEpisode> { key ->
+                    val workId = key.workId
+                    val episodeId = key.episodeId
                     KakuyomuEpisodeScreen(
                         workId = workId,
                         episodeId = episodeId,
                         initialTitle = "",
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenEpisode = { id, episode, _ ->
                             // 同一部作品内换话是「替换」当前阅读页，不是继续往返回栈里压：
                             // 否则连翻几话后按返回，退回去的是上一话，看起来像返回失效、没回作品详细页。
-                            navController.navigate(Routes.kakuyomuEpisode(workId = id, episodeId = episode)) {
-                                popUpTo(Routes.KAKUYOMU_EPISODE_ROUTE) { inclusive = true }
-                                launchSingleTop = true
-                            }
+                            backStack.replaceTop(Route.KakuyomuEpisode(workId = id, episodeId = episode))
                         },
                         onOpenAuthor = { screenName, authorName ->
-                            navController.navigate(
-                                Routes.kakuyomuAuthor(
+                            backStack.add(
+                                Route.KakuyomuAuthor(
                                     screenName = screenName,
                                     authorName = authorName,
                                     currentWorkId = workId,
@@ -395,120 +300,96 @@ fun YunmengApp() {
                         },
                     )
                 }
-                composable(Routes.STATS) {
-                    StatsScreen(onBack = { navController.popBackStack() })
+                entry<Route.Stats> {
+                    StatsScreen(onBack = { backStack.removeLastOrNull() })
                 }
-                composable(Routes.RECYCLE) {
-                    RecycleBinScreen(onBack = { navController.popBackStack() })
+                entry<Route.Recycle> {
+                    RecycleBinScreen(onBack = { backStack.removeLastOrNull() })
                 }
-                composable(Routes.SETTINGS) {
-                    SettingsScreen(onBack = { navController.popBackStack() })
+                entry<Route.Settings> {
+                    SettingsScreen(onBack = { backStack.removeLastOrNull() })
                 }
-                composable(Routes.SEARCH) {
+                entry<Route.Search> {
                     SearchScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenChapter = { novelId, chapterId ->
-                            navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                            backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
                     )
                 }
-                composable(Routes.WORKSPACE) {
-                    WorkspaceScreen(onOpenNovel = { novelId -> navController.navigate(Routes.writer(novelId)) })
+                entry<Route.Workspace> {
+                    WorkspaceScreen(onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) })
                 }
-                composable(Routes.READER) {
-                    ReaderScreen(onOpenNovel = { novelId -> navController.navigate(Routes.reader(novelId)) })
+                entry<Route.ReaderHome> {
+                    ReaderScreen(onOpenNovel = { novelId -> backStack.add(Route.Reader(novelId)) })
                 }
-                composable(
-                    route = Routes.READER_ROUTE,
-                    arguments = listOf(
-                        navArgument("novelId") { type = NavType.LongType },
-                        navArgument("chapterId") {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        },
-                    ),
-                ) { entry ->
-                    val startChapterId = entry.arguments?.getLong("chapterId") ?: -1L
+                entry<Route.Reader> { key ->
+                    val startChapterId = key.chapterId ?: -1L
                     ReadingScreen(
-                        novelId = entry.arguments?.getLong("novelId") ?: 0L,
+                        novelId = key.novelId ?: 0L,
                         startChapterId = startChapterId.takeIf { it > 0L },
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                     )
                 }
-                composable(
-                    route = Routes.WRITER_ROUTE,
-                    arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
-                ) { entry ->
-                    val novelId = entry.arguments?.getLong("novelId") ?: 0L
+                entry<Route.Writer> { key ->
+                    val novelId = key.novelId ?: 0L
                     WriterScreen(
                         novelId = novelId,
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenChapter = { chapterId ->
-                            navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                            backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
                         onReadChapter = { chapterId ->
-                            navController.navigate(Routes.reader(novelId = novelId, chapterId = chapterId))
+                            backStack.add(Route.Reader(novelId = novelId, chapterId = chapterId))
                         },
-                        onOpenOutline = { navController.navigate(Routes.outline(novelId = novelId)) },
-                        onOpenGraph = { navController.navigate(Routes.graph(novelId = novelId)) },
+                        onOpenOutline = { backStack.add(Route.Outline(novelId = novelId)) },
+                        onOpenGraph = { backStack.add(Route.Graph(novelId = novelId)) },
                     )
                 }
-                composable(
-                    route = Routes.OUTLINE_ROUTE,
-                    arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
-                ) { entry ->
-                    val novelId = entry.arguments?.getLong("novelId") ?: 0L
+                entry<Route.Outline> { key ->
+                    val novelId = key.novelId ?: 0L
                     OutlineScreen(
                         novelId = novelId,
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenChapter = { chapterId ->
-                            navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                            backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
                     )
                 }
-                composable(
-                    route = Routes.GRAPH_ROUTE,
-                    arguments = listOf(navArgument("novelId") { type = NavType.LongType }),
-                ) { entry ->
-                    val novelId = entry.arguments?.getLong("novelId") ?: 0L
+                entry<Route.Graph> { key ->
+                    val novelId = key.novelId ?: 0L
                     GraphScreen(
                         novelId = novelId,
-                        onBack = { navController.popBackStack() },
+                        onBack = { backStack.removeLastOrNull() },
                         onOpenChapter = { chapterId ->
-                            navController.navigate(Routes.editor(novelId = novelId, chapterId = chapterId))
+                            backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
                     )
                 }
-                composable(
-                    route = Routes.EDITOR_ROUTE,
-                    arguments = listOf(
-                        navArgument("novelId") { type = NavType.LongType },
-                        navArgument("chapterId") { type = NavType.LongType },
-                    ),
-                ) { entry ->
+                entry<Route.Editor> { key ->
                     EditorScreen(
-                        novelId = entry.arguments?.getLong("novelId") ?: 0L,
-                        chapterId = entry.arguments?.getLong("chapterId") ?: 0L,
-                        onBack = { navController.popBackStack() },
+                        novelId = key.novelId ?: 0L,
+                        chapterId = key.chapterId ?: 0L,
+                        onBack = { backStack.removeLastOrNull() },
                         onReadChapter = {
-                            val readingNovelId = entry.arguments?.getLong("novelId") ?: 0L
-                            val readingChapterId = entry.arguments?.getLong("chapterId") ?: 0L
-                            navController.navigate(Routes.reader(readingNovelId, readingChapterId))
+                            val readingNovelId = key.novelId ?: 0L
+                            val readingChapterId = key.chapterId ?: 0L
+                            backStack.add(Route.Reader(readingNovelId, readingChapterId))
                         },
                         onOpenOutline = {
-                            val outlineNovelId = entry.arguments?.getLong("novelId") ?: 0L
-                            navController.navigate(Routes.outline(outlineNovelId))
+                            val outlineNovelId = key.novelId ?: 0L
+                            backStack.add(Route.Outline(outlineNovelId))
                         },
                         onOpenGraph = {
-                            val graphNovelId = entry.arguments?.getLong("novelId") ?: 0L
-                            navController.navigate(Routes.graph(graphNovelId))
+                            val graphNovelId = key.novelId ?: 0L
+                            backStack.add(Route.Graph(graphNovelId))
                         },
                         onOpenChapter = { newChapterId ->
                             // 编辑器里新建章节后直接落到新章节，返回键回到写作台而不是停留在旧章节
-                            val editingNovelId = entry.arguments?.getLong("novelId") ?: 0L
-                            val oldChapterId = entry.arguments?.getLong("chapterId") ?: 0L
-                            navController.navigate(Routes.editor(editingNovelId, newChapterId)) {
-                                popUpTo(Routes.editor(editingNovelId, oldChapterId)) { inclusive = true }
+                            val editingNovelId = key.novelId ?: 0L
+                            val oldChapterId = key.chapterId ?: 0L
+                            backStack.add(Route.Editor(editingNovelId, newChapterId)) {
+                                popUpTo(Route.Editor(editingNovelId, oldChapterId)) { inclusive = true }
                             }
                         },
                     )
@@ -532,12 +413,19 @@ fun YunmengApp() {
 }
 
 /** 根页面切换：保留各自页面状态，避免重复入栈。 */
-private fun androidx.navigation.NavHostController.switchRoot(destination: TopLevelDestination) {
-    navigate(destination.route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
+/** 底栏切换根页面：清空栈只留目标根。 */
+private fun MutableList<NavKey>.replaceRoot(destination: TopLevelDestination) {
+    val key: NavKey = when (destination) {
+        TopLevelDestination.Bookshelf -> Route.Bookshelf
+        TopLevelDestination.Kakuyomu -> Route.Kakuyomu
     }
+    clear()
+    add(key)
+}
+
+/** 替换栈顶：换话这类同层级切换用它。 */
+private fun MutableList<NavKey>.replaceTop(key: NavKey) {
+    if (isEmpty()) add(key) else this[lastIndex] = key
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
