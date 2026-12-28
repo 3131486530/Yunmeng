@@ -214,32 +214,47 @@ object NameGenerator {
      * @param givenLength 名的字数：0 不限、1 单字、2 双字
      * @param gender 性别倾向，只影响候选字的优先级，词池不足时仍可回退
      */
+    /**
+     * 生成人名。
+     *
+     * @param styles 可多选风格，每个名字随机从选中的风格里取词池
+     * @param genders 可多选性别倾向，每个名字随机取一种
+     */
     fun generate(
-        style: NameStyle,
+        styles: Set<NameStyle>,
         count: Int,
         exclude: Set<String> = emptySet(),
         surname: String? = null,
         givenLength: Int = 0,
-        gender: NameGender = NameGender.Any,
+        genders: Set<NameGender> = setOf(NameGender.Any),
         role: NameRole = NameRole.Any,
         random: Random = Random.Default,
     ): List<String> {
         if (count <= 0) return emptyList()
-        val pool = NamePools.poolOf(style)
-        val surnames = pool.surnames.filter { it.isNotBlank() }
-        val firstPool = preferRole(preferGender(pool.first.filter { it.isNotBlank() }, gender), role)
-        val secondPool = preferRole(preferGender(pool.second.filter { it.isNotBlank() }, gender), role)
+        val styleList = styles.ifEmpty { setOf(NameStyle.NearModern) }.toList()
+        val genderList = genders.filter { it != NameGender.Any }.ifEmpty { listOf(NameGender.Any) }
+        // 先校验每个选中的风格都有可用词池，避免混进空池
+        val pools = styleList.map { NamePools.poolOf(it) }.filter {
+            it.surnames.any { s -> s.isNotBlank() } &&
+                it.first.any { c -> c.isNotBlank() } &&
+                it.second.any { c -> c.isNotBlank() }
+        }
+        if (pools.isEmpty()) return emptyList()
         val fixedSurname = surname?.trim()?.takeIf { it.isNotEmpty() }
-        if (surnames.isEmpty() && fixedSurname == null) return emptyList()
-        if (firstPool.isEmpty() || secondPool.isEmpty()) return emptyList()
-        val surnameSource = fixedSurname?.let { listOf(it) } ?: surnames
 
         val picked = LinkedHashSet<String>()
         var attempts = 0
         val limit = count * MAX_ATTEMPTS_PER_NAME
         while (picked.size < count && attempts < limit) {
             attempts++
-            val pickedSurname = surnameSource[random.nextInt(surnameSource.size)]
+            val pool = pools[random.nextInt(pools.size)]
+            val surnames = fixedSurname?.let { listOf(it) }
+                ?: pool.surnames.filter { it.isNotBlank() }
+            val gender = genderList[random.nextInt(genderList.size)]
+            val firstPool = preferRole(preferGender(pool.first.filter { it.isNotBlank() }, gender), role)
+            val secondPool = preferRole(preferGender(pool.second.filter { it.isNotBlank() }, gender), role)
+            if (firstPool.isEmpty() || secondPool.isEmpty()) continue
+            val pickedSurname = surnames[random.nextInt(surnames.size)]
             val given = when (givenLength) {
                 1 -> firstPool[random.nextInt(firstPool.size)]
                 2 -> firstPool[random.nextInt(firstPool.size)] + secondPool[random.nextInt(secondPool.size)]

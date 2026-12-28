@@ -62,6 +62,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
+import com.Yunmeng.love.ui.PillMultiSelector
 
 /**
  * 随机取名面板。
@@ -89,28 +90,28 @@ fun NameGenDialog(
     var skillKind by remember { mutableStateOf(SkillKind.Active) }
     var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
 
-    var style by remember { mutableStateOf(NameStyle.NearModern) }
+    var styles by remember { mutableStateOf(setOf(NameStyle.NearModern)) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var surname by remember { mutableStateOf("") }
-    var gender by remember { mutableStateOf(NameGender.Any) }
+    var genders by remember { mutableStateOf(setOf(NameGender.Any)) }
     var restored by remember { mutableStateOf(false) }
 
     // 首次打开沿用上次的人物设置，之后每次改动都写回
     LaunchedEffect(stored) {
         if (restored) return@LaunchedEffect
         restored = true
-        style = NameStyle.ofKey(stored.styleKey)
+        styles = setOf(NameStyle.ofKey(stored.styleKey))
         surname = stored.surname
-        gender = NameGender.ofKey(stored.genderKey)
+        genders = setOf(NameGender.ofKey(stored.genderKey))
     }
-    LaunchedEffect(style, surname, gender) {
+    LaunchedEffect(styles, surname, genders) {
         if (!restored) return@LaunchedEffect
         namePreferences.save(
             NameGenSettings(
-                styleKey = style.key,
+                styleKey = styles.firstOrNull()?.key ?: NameStyle.NearModern.key,
                 surname = surname,
                 givenLength = 0,
-                genderKey = gender.key,
+                genderKey = genders.firstOrNull()?.key ?: NameGender.Any.key,
                 roleKey = NameRole.Any.key,
             ),
         )
@@ -122,11 +123,11 @@ fun NameGenDialog(
             val exclude = emptySet<String>()
             val names = if (category == NameCategory.Character) {
                 NameGenerator.generate(
-                    style = style,
+                    styles = styles,
                     count = BATCH_SIZE,
                     exclude = exclude,
                     surname = surname,
-                    gender = gender,
+                    genders = genders,
                 )
             } else {
                 EntityNameGenerator.generate(
@@ -217,10 +218,17 @@ fun NameGenDialog(
 
             if (category == NameCategory.Character) {
                 Spacer(modifier = Modifier.height(12.dp))
-                PillSelector(
+                PillMultiSelector(
                     options = NameStyle.entries.map { it to stringResource(it.labelRes()) },
-                    selected = style,
-                    onSelect = { style = it },
+                    selected = styles,
+                    onToggle = { item ->
+                        // 全不选时回落到第一档，避免没有词池可用
+                        styles = if (item in styles) {
+                            (styles - item).ifEmpty { setOf(NameStyle.NearModern) }
+                        } else {
+                            styles + item
+                        }
+                    },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 

@@ -149,3 +149,64 @@ fun <T> PillChips(
         }
     }
 }
+/**
+ * 多选胶囊：每个选项独立成块，选中就填充主色，可以同时选多个。
+ *
+ * 多选时不再用滑动滑块——滑块只能表示单选，多个选中会互相打架。
+ */
+@Composable
+fun <T> PillMultiSelector(
+    options: List<Pair<T, String>>,
+    selected: Set<T>,
+    onToggle: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    if (options.isEmpty()) return
+    val height = 38.dp
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(height / 2))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value in selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(height - 6.dp)
+                    .clip(RoundedCornerShape((height - 6.dp) / 2))
+                    .background(
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable { onToggle(value) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = if (compact) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    },
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
