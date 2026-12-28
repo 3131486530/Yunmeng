@@ -54,8 +54,8 @@ fun LexiconEditorRoute(
     val initialText = remember(categories) { buildCategoryDocument(categories) }
 
     val tocTitles = remember(categories) {
-        val parents = parentTitles(categories)
-        categories.map { displayTitleOf(it, parents) }
+        val byId = categories.associateBy { it.id }
+        categories.map { pathTitleOf(it, byId) }
     }
 
     var ids by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -115,22 +115,19 @@ fun LexiconEditorRoute(
     )
 }
 
-/** 标题表：一级 id → 标题，用于把二级写成「父/子」。 */
-private fun parentTitles(categories: List<LexiconCategory>): Map<String, String> =
-    categories.filter { it.parent == null }.associate { it.id to it.title }
-
-/** 分类在编辑器里的显示标题：一级就是名字，二级写成「父/子」。 */
-fun displayTitleOf(category: LexiconCategory, parents: Map<String, String>): String {
+/** 分类的完整路径标题：一级是名字，往下逐级用「/」连接。 */
+fun pathTitleOf(category: LexiconCategory, byId: Map<String, LexiconCategory>): String {
     val parent = category.parent ?: return category.title
-    return (parents[parent] ?: parent) + "/" + category.title
+    val parentCategory = byId[parent] ?: return category.title
+    return pathTitleOf(parentCategory, byId) + "/" + category.title
 }
 
-/** 把分类表拼成编辑器文本，一级二级都输出，层级用「父/子」表示。 */
+/** 把分类表拼成编辑器文本，任何层级都按「父/子/孙」写出来。 */
 fun buildCategoryDocument(categories: List<LexiconCategory>): String {
-    val parents = parentTitles(categories)
+    val byId = categories.associateBy { it.id }
     return categories.joinToString("\n\n") { category ->
         buildString {
-            append("【").append(displayTitleOf(category, parents)).append("】\n")
+            append("【").append(pathTitleOf(category, byId)).append("】\n")
             append("$PREFIX_BLOCK：").append(category.prefixes.joinToString("、")).append('\n')
             append("---\n")
             append("$SUFFIX_BLOCK：").append(category.suffixes.joinToString("、"))
@@ -139,71 +136,54 @@ fun buildCategoryDocument(categories: List<LexiconCategory>): String {
 }
 
 /**
- * 从编辑器文本重建分类表。
+ * 从编辑器文本重建分类表，支持任意层级。
  *
- * 标题带 `/` 视为二级，斜杠前是父分类名；父分类不存在时自动补一个空的一级，
- * 保证层级完整。分类全删光也允许，面板会变成空的。
+ * 标题里的 `/` 决定层级深度；某一级缺失时会自动补齐，父级 id 尽量沿用原有分类，
+ * 这样内置分类（地点、药品等）的生成逻辑不会因为改名以外的小改动而失效。
  */
 fun parseCategoryDocument(text: String, originals: List<LexiconCategory>): List<LexiconCategory> {
-    val originalByTitle = originals.associateBy { (it.parent ?: "") + "/" + it.title }
-    val originalTop = originals.filter { it.parent == null }.associateBy { it.title }
     val result = mutableListOf<LexiconCategory>()
-    val topIdsByTitle = mutableMapOf<String, String>()
+    val pathToId = mutableMapOf<String, String>()
 
-    val blocks = text.split("【")
-    for (block in blocks) {
+    fun ensurePath(parts: List<String>): String? {
+        var path = ""
+        var parentId: String? = null
+        for (index in parts.indices) {
+            val name = parts[index]
+            path = if (path.isEmpty()) name else "$path/$name"
+            val existingId = pathToId[path]
+            if (existingId == null) {
+                val original = originals.firstOrNull { it.title == name && it.parent == parentId }
+                val id = original?.id
+                    ?: ("c_" + path.hashCode().toString().replace("-", "n"))
+                pathToId[path] = id
+                result += LexiconCategory(id = id, title = name, parent = parentId)
+                parentId = id
+            } else {
+                parentId = existingId
+            }
+        }
+        return pathToId[path]
+    }
+
+    for (block in text.split("【")) {
         if (block.isBlank()) continue
         val close = block.indexOf('】')
         if (close < 0) continue
         val display = block.substring(0, close).trim()
         if (display.isEmpty()) continue
-        val body = block.substring(close + 1)
+        val parts = display.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) continue
+        val id = ensurePath(parts) ?: continue
 
+        val body = block.substring(close + 1)
         val pieces = body.split("---")
         val prefixes = splitWords(pieces.getOrElse(0) { "" }, PREFIX_BLOCK)
         val suffixes = splitWords(pieces.getOrElse(1) { "" }, SUFFIX_BLOCK)
 
-        val slash = display.indexOf('/')
-        if (slash < 0) {
-            // 一级
-            val original = originalTop[display]
-            val id = original?.id ?: ("c_" + display.hashCode().toString().replace("-", "n"))
-            topIdsByTitle[display] = id
-            result.firstOrNull { it.id == id }?.let { return@let }
-            result += LexiconCategory(id = id, title = display, prefixes = prefixes, suffixes = suffixes)
-        } else {
-            val parentTitle = display.substring(0, slash).trim()
-            val childTitle = display.substring(slash + 1).trim()
-            if (childTitle.isEmpty()) continue
-            val parentId = topIdsByTitle[parentTitle]
-                ?: originalTop[parentTitle]?.id
-                ?: ("c_" + parentTitle.hashCode().toString().replace("-", "n"))
-            if (parentTitle !in topIdsByTitle) {
-                topIdsByTitle[parentTitle] = parentId
-                if (result.none { it.id == parentId }) {
-                    val parentOriginal = originalTop[parentTitle]
-                    result += LexiconCategory(
-                        id = parentId,
-                        title = parentTitle,
-                        prefixes = parentOriginal?.prefixes.orEmpty(),
-                        suffixes = parentOriginal?.suffixes.orEmpty(),
-                    )
-                }
-            }
-            val original = originalByTitle["$parentId/$childTitle"] ?: originals.firstOrNull {
-                it.parent == parentId && it.title == childTitle
-            }
-            val id = original?.id
-                ?: ("c_" + parentId + "_" + childTitle.hashCode().toString().replace("-", "n"))
-            if (result.none { it.id == id }) {
-                result += LexiconCategory(
-                    id = id,
-                    title = childTitle,
-                    parent = parentId,
-                    prefixes = prefixes,
-                    suffixes = suffixes,
-                )
-            }
+        val index = result.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            result[index] = result[index].copy(prefixes = prefixes, suffixes = suffixes)
         }
     }
     return result

@@ -177,6 +177,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.MutableState
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -257,6 +258,8 @@ fun EditorScreen(
 
     // 进页不做遮罩、不做预览、不做等待：整章一次性装载，排版只走一次，进页即正文。
     var showTocMenu by remember { mutableStateOf(false) }
+    // 目录跳转请求：顶栏只负责发请求，真正的滚动在正文区按排版结果换算
+    val jumpRequest = remember { mutableStateOf<Int?>(null) }
     val leaveEditor = {
         viewModel.saveNow()
         val cursor = viewModel.textState.selection.end
@@ -463,9 +466,20 @@ fun EditorScreen(
                                             onClick = {
                                                 showTocMenu = false
                                                 val offset = viewModel.textState.text.indexOf("【" + title + "】")
-                                                if (offset >= 0) viewModel.jumpToOffset(offset)
+                                                if (offset >= 0) jumpRequest.value = offset
                                             },
-                                            text = { Text(title) },
+                                            text = {
+                                                val depth = title.count { it == '/' }
+                                                Text(
+                                                    text = title.substringAfterLast('/'),
+                                                    modifier = Modifier.padding(start = (depth * 14).dp),
+                                                    fontWeight = if (depth == 0) {
+                                                        FontWeight.SemiBold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                )
+                                            },
                                             shape = ExpressiveMenuItemShape(index, tocTitles.size),
                                         )
                                     }
@@ -811,6 +825,7 @@ fun EditorScreen(
             EditorBodyArea(
                 viewModel = viewModel,
                 minimalMode = minimalMode,
+                jumpRequest = jumpRequest,
                 editorStyle = editorStyle,
                 paragraphSettings = paragraphSettings,
                 bodyStyle = bodyStyle,
@@ -1175,6 +1190,7 @@ internal fun EditorDialogueColor.labelRes(): Int = when (this) {
 private fun ColumnScope.EditorBodyArea(
     viewModel: EditorViewModel,
     minimalMode: Boolean,
+    jumpRequest: MutableState<Int?>,
     editorStyle: EditorStyle,
     paragraphSettings: ParagraphFormatSettings,
     bodyStyle: TextStyle,
@@ -1276,6 +1292,18 @@ private fun ColumnScope.EditorBodyArea(
     }
     // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
     val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
+    // 目录跳转：把字符位置换算成像素顶边，再滚过去；换算不出来时退回光标定位
+    LaunchedEffect(jumpRequest.value) {
+        val offset = jumpRequest.value ?: return@LaunchedEffect
+        val layout = lineLayoutState.value
+        if (layout != null) {
+            val safe = offset.coerceIn(0, (layout.layoutInput.text.length - 1).coerceAtLeast(0))
+            val top = layout.getBoundingBox(safe).top.toInt()
+            scrollState.scrollTo((top - 80).coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
+        }
+        viewModel.jumpToOffset(offset)
+        jumpRequest.value = null
+    }
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
     // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
