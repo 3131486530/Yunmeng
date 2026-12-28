@@ -75,7 +75,7 @@ class KakuyomuLocalStore(context: Context) {
     private val data = context.applicationContext.kakuyomuDataStore
 
     /** 从后一话往回翻的目标话：作品 ID 到话 ID，内存态，翻过去读完就清掉。 */
-    private val entryFromNext = mutableMapOf<String, String>()
+    private val entryFromNext = mutableMapOf<String, Pair<String, Long>>()
 
     suspend fun readProgress(workId: String): KakuyomuProgress? {
         if (workId.isEmpty()) return null
@@ -156,16 +156,30 @@ class KakuyomuLocalStore(context: Context) {
      * 只放在内存里：翻页是同步动作，紧接着就要读页码，走盘会让导航与读取抢先后。
      * 进程重启后重新从目录进也仍然按记住的页码打开，不会因为丢了标记退回首读的第一页。
      */
-    fun markEntryFromNextEpisode(workId: String, episodeId: String) {
-        if (workId.isEmpty() || episodeId.isEmpty()) return
-        entryFromNext[workId] = episodeId
+    private companion object {
+        /** 回翻标记的有效时间窗。 */
+        const val ENTRY_FROM_NEXT_WINDOW_MS = 10_000L
     }
 
-    /** 取出并清除 [markEntryFromNextEpisode] 的标记，返回本次是否从后一话翻进来。 */
+    fun markEntryFromNextEpisode(workId: String, episodeId: String) {
+        if (workId.isEmpty() || episodeId.isEmpty()) return
+        entryFromNext[workId] = episodeId to System.currentTimeMillis()
+    }
+
+    /**
+     * 判断本次是否从后一话翻进来。
+     *
+     * 标记带时间窗、可重复读取：新页面加载时 ViewModel 可能被创建不止一次，
+     * 一次性消费会让第二次拿不到标记，表现为「回翻落到第一页」。
+     */
     fun consumeEntryFromNextEpisode(workId: String, episodeId: String): Boolean {
         if (workId.isEmpty() || episodeId.isEmpty()) return false
-        if (entryFromNext[workId] != episodeId) return false
-        entryFromNext.remove(workId)
+        val marked = entryFromNext[workId] ?: return false
+        if (marked.first != episodeId) return false
+        if (System.currentTimeMillis() - marked.second > ENTRY_FROM_NEXT_WINDOW_MS) {
+            entryFromNext.remove(workId)
+            return false
+        }
         return true
     }
 
