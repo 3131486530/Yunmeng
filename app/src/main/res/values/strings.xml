@@ -555,6 +555,9 @@
     <string name="name_style_modern">现代</string>
     
     
+    
+    <string name="name_lexicon_rename">改名</string>
+    <string name="name_lexicon_add_child">新建子分类</string>
     <string name="name_lexicon_new">新建</string>
     <string name="name_lexicon_new_category">新分类</string>
     <string name="name_lexicon_count">前缀 %1$d · 后缀 %2$d</string>

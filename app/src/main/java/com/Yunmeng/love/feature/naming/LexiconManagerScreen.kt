@@ -2,11 +2,13 @@
 
 package com.Yunmeng.love.feature.naming
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,18 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,14 +49,17 @@ import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.naming.LexiconCategory
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
-import androidx.compose.foundation.layout.size
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveMenuItem
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
  *
- * 每行是分类名（点击编辑它的词条），右侧可以升级、降级、删除；
- * 顶栏「新建」新增一个一级分类。层级只由 [LexiconCategory.parent] 决定。
+ * 点击分类名进入内容编辑；长按弹出底部面板，里面做改名、升级、降级、删除。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LexiconManagerScreen(
     categories: List<LexiconCategory>,
@@ -60,9 +68,11 @@ fun LexiconManagerScreen(
     onDismiss: () -> Unit,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
-    // 在组合上下文先取好文案，供点击回调使用
     val newCategoryTitle = stringResource(R.string.name_lexicon_new_category)
     var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var menuTarget by remember { mutableStateOf<LexiconCategory?>(null) }
+    var renameTarget by remember { mutableStateOf<LexiconCategory?>(null) }
+    var renameText by remember { mutableStateOf("") }
 
     fun depthOf(category: LexiconCategory): Int {
         var depth = 0
@@ -85,6 +95,48 @@ fun LexiconManagerScreen(
 
     fun hasChildren(category: LexiconCategory): Boolean = categories.any { it.parent == category.id }
 
+    fun addCategory(parent: String? = null) {
+        val id = "c_" + System.currentTimeMillis()
+        onCategoriesChanged(
+            categories + LexiconCategory(id = id, title = newCategoryTitle, parent = parent),
+        )
+        if (parent != null) expanded = expanded + parent
+    }
+
+    fun indent(category: LexiconCategory) {
+        val index = categories.indexOfFirst { it.id == category.id }
+        if (index <= 0) return
+        val newParent = categories.take(index).lastOrNull { it.parent == category.parent } ?: return
+        onCategoriesChanged(
+            categories.map { if (it.id == category.id) it.copy(parent = newParent.id) else it },
+        )
+        expanded = expanded + newParent.id
+    }
+
+    fun outdent(category: LexiconCategory) {
+        val parentId = category.parent ?: return
+        val parent = byId[parentId] ?: return
+        onCategoriesChanged(
+            categories.map { if (it.id == category.id) it.copy(parent = parent.parent) else it },
+        )
+    }
+
+    fun delete(category: LexiconCategory) {
+        val toRemove = mutableSetOf(category.id)
+        var changed = true
+        while (changed) {
+            changed = false
+            categories.forEach { item ->
+                val parent = item.parent
+                if (parent != null && parent in toRemove && item.id !in toRemove) {
+                    toRemove += item.id
+                    changed = true
+                }
+            }
+        }
+        onCategoriesChanged(categories.filterNot { it.id in toRemove })
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.fillMaxSize(),
@@ -93,17 +145,7 @@ fun LexiconManagerScreen(
                 title = stringResource(R.string.name_gen_lexicon),
                 onBack = onDismiss,
                 actions = {
-                    TextButton(
-                        onClick = {
-                            val id = "c_" + System.currentTimeMillis()
-                            onCategoriesChanged(
-                                categories + LexiconCategory(
-                                    id = id,
-                                    title = newCategoryTitle,
-                                ),
-                            )
-                        },
-                    ) {
+                    TextButton(onClick = { addCategory() }) {
                         Text(stringResource(R.string.name_lexicon_new))
                     }
                 },
@@ -114,12 +156,7 @@ fun LexiconManagerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = 8.dp,
-                bottom = 24.dp,
-            ),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
         ) {
             items(items = categories.filter { isVisible(it) }, key = { it.id }) { category ->
                 val depth = depthOf(category)
@@ -136,12 +173,15 @@ fun LexiconManagerScreen(
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             },
                         )
-                        .clickable { onEditContent(category) }
+                        .combinedClickable(
+                            onClick = { onEditContent(category) },
+                            onLongClick = { menuTarget = category },
+                        )
                         .padding(
-                            start = 12.dp + (depth * 16).dp,
-                            end = 4.dp,
-                            top = 8.dp,
-                            bottom = 8.dp,
+                            start = 10.dp + (depth * 16).dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = 10.dp,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -154,18 +194,20 @@ fun LexiconManagerScreen(
                                     expanded + category.id
                                 }
                             },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(26.dp),
                         ) {
                             Icon(
                                 imageVector = if (category.id in expanded) {
-                                    Icons.Filled.ArrowUpward
+                                    Icons.Filled.KeyboardArrowDown
                                 } else {
-                                    Icons.Filled.ArrowDownward
+                                    Icons.Filled.KeyboardArrowRight
                                 },
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
+                    } else {
+                        Spacer(modifier = Modifier.size(26.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -185,76 +227,6 @@ fun LexiconManagerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    // 降级：挂到前面最近的同级分类下
-                    IconButton(
-                        onClick = {
-                            val index = categories.indexOfFirst { it.id == category.id }
-                            if (index <= 0) return@IconButton
-                            val newParent = categories
-                                .take(index)
-                                .lastOrNull { it.parent == category.parent }
-                                ?: return@IconButton
-                            onCategoriesChanged(
-                                categories.map {
-                                    if (it.id == category.id) it.copy(parent = newParent.id) else it
-                                },
-                            )
-                            expanded = expanded + newParent.id
-                        },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ArrowDownward,
-                            contentDescription = stringResource(R.string.name_lexicon_indent),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    // 升级：抬到父级的同级
-                    IconButton(
-                        onClick = {
-                            val parentId = category.parent
-                            if (parentId == null) return@IconButton
-                            val parent = byId[parentId] ?: return@IconButton
-                            onCategoriesChanged(
-                                categories.map {
-                                    if (it.id == category.id) it.copy(parent = parent.parent) else it
-                                },
-                            )
-                        },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ArrowUpward,
-                            contentDescription = stringResource(R.string.name_lexicon_outdent),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            // 删除自身与全部后代
-                            val toRemove = mutableSetOf(category.id)
-                            var changed = true
-                            while (changed) {
-                                changed = false
-                                categories.forEach { item ->
-                                    val parent = item.parent
-                                    if (parent != null && parent in toRemove && item.id !in toRemove) {
-                                        toRemove += item.id
-                                        changed = true
-                                    }
-                                }
-                            }
-                            onCategoriesChanged(categories.filterNot { it.id in toRemove })
-                        },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.action_delete),
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
             item {
@@ -263,15 +235,7 @@ fun LexiconManagerScreen(
                         .fillMaxWidth()
                         .padding(top = 12.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            val id = "c_" + System.currentTimeMillis()
-                            onCategoriesChanged(
-                                categories + LexiconCategory(
-                                    id = id,
-                                    title = newCategoryTitle,
-                                ),
-                            )
-                        }
+                        .clickable { addCategory() }
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -283,11 +247,113 @@ fun LexiconManagerScreen(
                     )
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
-                        text = stringResource(R.string.name_lexicon_new_category),
+                        text = newCategoryTitle,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
         }
+    }
+
+    // 长按弹出的操作面板
+    val target = menuTarget
+    if (target != null) {
+        val canOutdent = target.parent != null
+        val canIndent = categories.indexOfFirst { it.id == target.id } > 0 &&
+            categories.take(categories.indexOfFirst { it.id == target.id })
+                .any { it.parent == target.parent }
+        ExpressiveMenuSheet(expanded = true, onDismissRequest = { menuTarget = null }) {
+            ExpressiveMenuGroup(shapes = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+                ExpressiveMenuItem(
+                    onClick = {
+                        renameTarget = target
+                        renameText = target.title
+                        menuTarget = null
+                    },
+                    text = { Text(stringResource(R.string.name_lexicon_rename)) },
+                    shape = ExpressiveMenuItemShape(0, 4),
+                )
+                ExpressiveMenuItem(
+                    onClick = {
+                        addCategory(parent = target.id)
+                        menuTarget = null
+                    },
+                    text = { Text(stringResource(R.string.name_lexicon_add_child)) },
+                    shape = ExpressiveMenuItemShape(1, 4),
+                )
+                if (canIndent) {
+                    ExpressiveMenuItem(
+                        onClick = {
+                            indent(target)
+                            menuTarget = null
+                        },
+                        text = { Text(stringResource(R.string.name_lexicon_indent)) },
+                        shape = ExpressiveMenuItemShape(2, 4),
+                    )
+                }
+                if (canOutdent) {
+                    ExpressiveMenuItem(
+                        onClick = {
+                            outdent(target)
+                            menuTarget = null
+                        },
+                        text = { Text(stringResource(R.string.name_lexicon_outdent)) },
+                        shape = ExpressiveMenuItemShape(3, 4),
+                    )
+                }
+                ExpressiveMenuItem(
+                    onClick = {
+                        delete(target)
+                        menuTarget = null
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_delete),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    shape = ExpressiveMenuItemShape(4, 5),
+                )
+            }
+        }
+    }
+
+    // 改名对话框
+    val renaming = renameTarget
+    if (renaming != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text(stringResource(R.string.name_lexicon_rename)) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = renameText.trim()
+                        if (name.isNotEmpty()) {
+                            onCategoriesChanged(
+                                categories.map {
+                                    if (it.id == renaming.id) it.copy(title = name) else it
+                                },
+                            )
+                        }
+                        renameTarget = null
+                    },
+                ) {
+                    Text(stringResource(R.string.action_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
