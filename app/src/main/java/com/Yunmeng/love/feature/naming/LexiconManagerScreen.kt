@@ -54,6 +54,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuItem
 import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.foundation.border
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
@@ -133,6 +134,36 @@ fun LexiconManagerScreen(
         )
     }
 
+    /** 同级内上移或下移：只交换兄弟顺序，子孙跟着一起走。 */
+    fun moveSibling(category: LexiconCategory, delta: Int) {
+        val parentId = category.parent
+        val siblings = categories.filter { it.parent == parentId }.toMutableList()
+        val index = siblings.indexOfFirst { it.id == category.id }
+        val targetIndex = index + delta
+        if (index < 0 || targetIndex !in siblings.indices) return
+        val moved = siblings.removeAt(index)
+        siblings.add(targetIndex, moved)
+
+        val childrenByParent = categories.groupBy { it.parent }
+        val result = mutableListOf<LexiconCategory>()
+        val orderAtThisLevel = siblings.map { it.id }
+
+        fun emit(item: LexiconCategory) {
+            result += item
+            val kids = childrenByParent[item.id].orEmpty()
+            val ordered = if (item.parent == parentId) {
+                kids.sortedBy { kid -> orderAtThisLevel.indexOf(kid.id).let { if (it < 0) Int.MAX_VALUE else it } }
+            } else {
+                kids
+            }
+            ordered.forEach { emit(it) }
+        }
+
+        val roots = if (parentId == null) siblings else childrenByParent[null].orEmpty()
+        roots.forEach { emit(it) }
+        onCategoriesChanged(result)
+    }
+
     fun delete(category: LexiconCategory) {
         val toRemove = mutableSetOf(category.id)
         var changed = true
@@ -178,12 +209,15 @@ fun LexiconManagerScreen(
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (depth == 0) {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(
+                            width = 1.dp,
+                            color = if (depth == 0) {
+                                MaterialTheme.colorScheme.outlineVariant
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             },
+                            shape = RoundedCornerShape(12.dp),
                         )
                         .combinedClickable(
                             onClick = { onEditContent(category) },
@@ -281,15 +315,37 @@ fun LexiconManagerScreen(
                         menuTarget = null
                     },
                     text = { Text(stringResource(R.string.name_lexicon_rename)) },
-                    shape = ExpressiveMenuItemShape(0, 4),
+                    shape = ExpressiveMenuItemShape(0, 6),
                 )
+                val siblings = categories.filter { it.parent == target.parent }
+                val siblingIndex = siblings.indexOfFirst { it.id == target.id }
+                if (siblingIndex > 0) {
+                    ExpressiveMenuItem(
+                        onClick = {
+                            moveSibling(target, -1)
+                            menuTarget = null
+                        },
+                        text = { Text(stringResource(R.string.name_lexicon_move_up)) },
+                        shape = ExpressiveMenuItemShape(1, 6),
+                    )
+                }
+                if (siblingIndex in 0 until siblings.lastIndex) {
+                    ExpressiveMenuItem(
+                        onClick = {
+                            moveSibling(target, 1)
+                            menuTarget = null
+                        },
+                        text = { Text(stringResource(R.string.name_lexicon_move_down)) },
+                        shape = ExpressiveMenuItemShape(2, 6),
+                    )
+                }
                 ExpressiveMenuItem(
                     onClick = {
                         addCategory(parent = target.id)
                         menuTarget = null
                     },
                     text = { Text(stringResource(R.string.name_lexicon_add_child)) },
-                    shape = ExpressiveMenuItemShape(1, 4),
+                    shape = ExpressiveMenuItemShape(3, 6),
                 )
                 if (canIndent) {
                     ExpressiveMenuItem(
@@ -298,7 +354,7 @@ fun LexiconManagerScreen(
                             menuTarget = null
                         },
                         text = { Text(stringResource(R.string.name_lexicon_indent)) },
-                        shape = ExpressiveMenuItemShape(2, 4),
+                        shape = ExpressiveMenuItemShape(4, 6),
                     )
                 }
                 if (canOutdent) {
@@ -308,7 +364,7 @@ fun LexiconManagerScreen(
                             menuTarget = null
                         },
                         text = { Text(stringResource(R.string.name_lexicon_outdent)) },
-                        shape = ExpressiveMenuItemShape(3, 4),
+                        shape = ExpressiveMenuItemShape(5, 6),
                     )
                 }
                 ExpressiveMenuItem(
@@ -322,7 +378,7 @@ fun LexiconManagerScreen(
                             color = MaterialTheme.colorScheme.error,
                         )
                     },
-                    shape = ExpressiveMenuItemShape(4, 5),
+                    shape = ExpressiveMenuItemShape(6, 7),
                 )
             }
         }
