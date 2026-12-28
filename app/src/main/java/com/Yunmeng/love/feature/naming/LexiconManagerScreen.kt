@@ -53,6 +53,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.draw.clip
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
