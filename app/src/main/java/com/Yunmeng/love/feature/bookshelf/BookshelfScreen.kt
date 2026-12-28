@@ -154,10 +154,19 @@ fun BookshelfScreen(
                     novelDao = application.container.novelDao,
                     chapterDao = application.container.chapterDao,
                     coverStore = application.container.coverStore,
+                    defaultCover = {
+                        application.resources.openRawResource(R.drawable.default_cover)
+                    },
                 )
             }
         },
     )
+    val uiContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        viewModel.notice.collect { message ->
+            Toast.makeText(uiContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
     val novels by viewModel.novels.collectAsStateWithLifecycle()
     val bookshelfLoaded by viewModel.loaded.collectAsStateWithLifecycle()
 

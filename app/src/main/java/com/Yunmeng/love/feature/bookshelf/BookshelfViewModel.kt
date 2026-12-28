@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 
 /**
  * 书架视图模型。
@@ -30,8 +31,14 @@ class BookshelfViewModel(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
     private val coverStore: CoverStore,
+    /** 新建作品时用的内置默认封面。 */
+    private val defaultCover: (() -> InputStream?)? = null,
 ) : ViewModel() {
 
+    private val _notice = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** 轻提示：重名、保存失败等。 */
+    val notice: SharedFlow<String> = _notice.asSharedFlow()
     private val _coverResult = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
 
     /** 封面写入结果：true 表示已换成新封面，false 表示这张图读不出来。 */
@@ -56,11 +63,29 @@ class BookshelfViewModel(
             initialValue = emptyList(),
         )
 
+    init {
+        // 启动时把上次没清干净的词库草稿真正删掉，避免长期堆积
+        viewModelScope.launch {
+            runCatching {
+                novelDao.observeAllIncludingDeleted().first()
+                    .filter { it.title == com.Yunmeng.love.core.naming.LexiconCatalog.DRAFT_NOVEL_TITLE }
+                    .forEach { novelDao.deleteById(it.id) }
+            }
+        }
+    }
+
     fun createNovel(title: String, author: String = "", cover: (() -> InputStream?)? = null) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
         val now = System.currentTimeMillis()
         viewModelScope.launch {
+            // 作品名唯一：同名的未删除作品已存在就不新建
+            val duplicated = novelDao.observeAllIncludingDeleted().first()
+                .any { it.title == trimmedTitle && it.deletedAt == 0L }
+            if (duplicated) {
+                _notice.tryEmit("已有同名作品：$trimmedTitle")
+                return@launch
+            }
             val novelId = novelDao.upsert(
                 NovelEntity(
                     title = trimmedTitle,
@@ -69,8 +94,9 @@ class BookshelfViewModel(
                     updatedAt = now,
                 ),
             )
-            if (cover == null) return@launch
-            val name = coverStore.save(novelId = novelId, previous = null, open = cover)
+            // 没选封面就用内置默认封面
+            val source = cover ?: defaultCover ?: return@launch
+            val name = coverStore.save(novelId = novelId, previous = null, open = source)
             if (name == null) {
                 _coverResult.tryEmit(false)
                 return@launch
