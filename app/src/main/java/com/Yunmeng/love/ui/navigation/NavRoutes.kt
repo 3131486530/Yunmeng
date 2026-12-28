@@ -46,6 +46,9 @@ data object Search : Route
 data object Workspace : Route
 
 @Serializable
+data object ReaderHome : Route
+
+@Serializable
 data class Reader(val novelId: Long, val chapterId: Long = -1L) : Route
 
 @Serializable
