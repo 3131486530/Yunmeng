@@ -53,8 +53,6 @@ import com.Yunmeng.love.ui.PillMultiSelector
 import com.Yunmeng.love.ui.PillSelector
 import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.combinedClickable
-import android.widget.Toast
 import com.Yunmeng.love.core.naming.GeneratedName
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
@@ -62,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import com.Yunmeng.love.core.naming.UserLexicon
 import com.Yunmeng.love.core.naming.LexiconEntry
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
 
 /**
  * 游戏素材取名面板。
@@ -296,19 +295,7 @@ fun NameGenDialog(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                        .combinedClickable(
-                                            onClick = { onPick(item.name) },
-                                            onLongClick = {
-                                                // 长按看说明；人物没有说明，不弹提示
-                                                if (item.description.isNotBlank()) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "${item.name}\n${item.description}",
-                                                        Toast.LENGTH_LONG,
-                                                    ).show()
-                                                }
-                                            },
-                                        )
+                                        .clickable { onPick(item.name) }
                                         .padding(vertical = 11.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
