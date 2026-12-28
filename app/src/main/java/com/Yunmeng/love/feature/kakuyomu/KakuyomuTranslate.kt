@@ -72,6 +72,14 @@ fun rememberEpisodeDisplay(
         (AutoTranslate.needsTranslation(source) || AutoTranslate.needsShortTranslation(title))
     LaunchedEffect(workId, episodeId, settings, source, needs) {
         if (source.isBlank() || !needs) return@LaunchedEffect
+        // 先从磁盘恢复上次的译文，重启后不必重翻
+        if (translated == null) {
+            AutoTranslate.preloadEpisode(episodeId)
+            AutoTranslate.cachedEpisode(episodeId)?.let { hit ->
+                translated = hit
+                return@LaunchedEffect
+            }
+        }
         // 这一话可能正在被上一话预翻译：先等它把译文落到缓存，不再重复请求。
         repeat(PREFETCH_WAIT_TICKS) {
             if (translated != null) return@LaunchedEffect
@@ -176,6 +184,12 @@ fun rememberWorkHeaderDisplay(
     LaunchedEffect(workId, settings, title, catchphrase, introduction) {
         if (translated != null) return@LaunchedEffect
         if (!settings.configured || title.isBlank() || !needs) return@LaunchedEffect
+        // 先从磁盘恢复上次的头部译文
+        AutoTranslate.preloadHeader(workId)
+        AutoTranslate.cachedHeader(workId)?.let { hit ->
+            translated = hit
+            return@LaunchedEffect
+        }
         val key = "header:$workId"
         if (!AutoTranslate.beginPrefetch(key)) return@LaunchedEffect
         try {
@@ -294,4 +308,51 @@ fun rememberCommentTranslations(episodeId: String): Map<String, String> {
             .filter { it.text.isNotBlank() }
             .associate { it.source to it.text }
     }
+
+/**
+ * 列表里的作品标题译文。
+ *
+ * 命内存或磁盘缓存直接显示；都没有就单独翻这一个标题，翻完落库。
+ * 列表里只翻标题，不连带宣传语与简介，避免一次请求带太多内容。
+ */
+@Composable
+fun rememberWorkTitleDisplay(workId: String, title: String): String {
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settings by application.container.translatePreferences.settings
+        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    var translated by remember(workId, title) {
+        mutableStateOf(AutoTranslate.workTitle(workId, title))
+    }
+    LaunchedEffect(workId, title, settings) {
+        if (title.isBlank()) return@LaunchedEffect
+        if (!AutoTranslate.needsShortTranslation(title)) return@LaunchedEffect
+        if (translated != title) return@LaunchedEffect
+
+        AutoTranslate.preloadHeader(workId)
+        AutoTranslate.cachedHeader(workId)?.title?.takeIf { it.isNotBlank() }?.let { hit ->
+            translated = hit
+            return@LaunchedEffect
+        }
+        if (!settings.configured) return@LaunchedEffect
+        val key = "title:$workId"
+        if (!AutoTranslate.beginPrefetch(key)) return@LaunchedEffect
+        try {
+            AutoTranslate.translateHeader(
+                client = application.container.translateClient,
+                settings = settings,
+                title = title,
+                catchphrase = "",
+                introduction = "",
+            ).getOrNull()?.let { result ->
+                AutoTranslate.storeHeader(workId, result)
+                val next = result.title.ifBlank { title }
+                if (next.isNotBlank()) translated = next
+            }
+        } finally {
+            AutoTranslate.endPrefetch(key)
+        }
+    }
+    return translated
+}
+
 }
