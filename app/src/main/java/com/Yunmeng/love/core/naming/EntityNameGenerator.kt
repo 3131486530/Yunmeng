@@ -283,6 +283,32 @@ object EntityNameGenerator {
         }
     }
 
+    /**
+     * 自定义分类：只用给定的前缀与后缀做组合，规则与素材类一致。
+     */
+    fun generateCustom(
+        prefixes: List<String>,
+        suffixes: List<String>,
+        count: Int,
+        exclude: Set<String> = emptySet(),
+        random: Random = Random.Default,
+    ): List<GeneratedName> {
+        if (count <= 0) return emptyList()
+        if (prefixes.isEmpty() || suffixes.isEmpty()) return emptyList()
+        val picked = LinkedHashMap<String, String>()
+        var attempts = 0
+        val limit = count * 60
+        while (picked.size < count && attempts < limit) {
+            attempts++
+            val prefix = prefixes[random.nextInt(prefixes.size)]
+            val suffix = suffixes[random.nextInt(suffixes.size)]
+            val name = prefix + suffix
+            if (name in exclude || picked.containsKey(name)) continue
+            picked[name] = "自定义分类 · 前缀加后缀组合"
+        }
+        return picked.map { (name, desc) -> GeneratedName(name, desc) }
+    }
+
     private fun pickFrom(
         pool: List<String>,
         count: Int,

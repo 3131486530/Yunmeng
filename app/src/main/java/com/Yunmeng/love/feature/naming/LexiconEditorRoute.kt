@@ -5,6 +5,7 @@ package com.Yunmeng.love.feature.naming
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,34 +19,39 @@ import androidx.compose.ui.platform.LocalContext
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.naming.LexiconCategory
 import com.Yunmeng.love.feature.editor.EditorScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import androidx.compose.material3.ExperimentalMaterial3Api
 
 private const val LEXICON_DRAFT_TITLE = "词库草稿"
-
-/** 词库编辑的一节：标题 + 词条。 */
-data class LexiconSection(val title: String, val words: List<String>)
+private const val PREFIX_BLOCK = "前缀"
+private const val SUFFIX_BLOCK = "后缀"
 
 /**
- * 词库编辑：直接用章节编辑器本体。
+ * 词库编辑：直接用章节编辑器本体编辑整张分类表。
  *
- * 做法是先建一条临时作品与章节，把词库文本写进章节，然后打开真正的 [EditorScreen]，
- * 编辑器长什么样、有什么工具栏、排版如何，词库编辑就是什么样。
- * 退出时取走正文，写回词库并删除临时作品。
+ * 每个分类一段，段内用 `---` 分出前缀与后缀：
  *
- * 文本用「【栏目名】」分段，以便把一篇文章拆回多个栏目。
+ * ```
+ * 【地点】
+ * 黄昏、晨曦
+ * ---
+ * 森、湖、溪谷
+ * ```
+ *
+ * 改【】里的文字即改名，整段删掉即删除分类，调整段落顺序即调整分类顺序，
+ * 新写一段即新增分类（按前缀 + 后缀组合生成）。
  */
 @Composable
 fun LexiconEditorRoute(
-    sections: List<LexiconSection>,
-    onDismiss: (List<LexiconSection>) -> Unit,
+    categories: List<LexiconCategory>,
+    onDismiss: (List<LexiconCategory>) -> Unit,
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as YunmengApplication
     val scope = rememberCoroutineScope()
-    val initialText = remember(sections) { buildLexiconBody(sections) }
+    val initialText = remember(categories) { buildCategoryDocument(categories) }
 
     var ids by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var closed by remember { mutableStateOf(false) }
@@ -93,49 +99,90 @@ fun LexiconEditorRoute(
         captureTextOnExit = { text ->
             if (!closed) {
                 closed = true
-                val parsed = parseLexiconBody(text)
+                val rebuilt = parseCategoryDocument(text, categories)
                 scope.launch(Dispatchers.IO) {
-                    // 临时作品用完即删，级联清掉章节
                     application.container.novelDao.deleteById(novelId)
                 }
-                onDismiss(parsed)
+                onDismiss(rebuilt)
             }
         },
     )
 }
 
-/** 把各栏目拼成一段带标题的正文。 */
-fun buildLexiconBody(sections: List<LexiconSection>): String =
-    sections.joinToString("\n\n") { section ->
-        "【${section.title}】\n" + section.words.joinToString("、")
-    }
-
-/** 从正文里按【标题】拆回各栏目，词条沿用顿号或换行分隔。 */
-fun parseLexiconBody(text: String): List<LexiconSection> {
-    val result = mutableListOf<LexiconSection>()
-    var title: String? = null
-    val buffer = StringBuilder()
-
-    fun flush() {
-        val t = title ?: return
-        val words = buffer.toString()
-            .split('\n', '，', ',', '、', ' ')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("【") }
-            .distinct()
-        result += LexiconSection(t, words)
-        buffer.setLength(0)
-    }
-
-    for (line in text.lines()) {
-        val trimmed = line.trim()
-        if (trimmed.startsWith("【") && trimmed.endsWith("】")) {
-            flush()
-            title = trimmed.removePrefix("【").removeSuffix("】")
-        } else {
-            buffer.append(line).append('\n')
+/** 把分类表拼成编辑器里的文本，只输出有词库的分类（容器不占段落）。 */
+fun buildCategoryDocument(categories: List<LexiconCategory>): String =
+    categories
+        .filter { it.prefixes.isNotEmpty() || it.suffixes.isNotEmpty() }
+        .joinToString("\n\n") { category ->
+            buildString {
+                append("【").append(category.title).append("】\n")
+                append("$PREFIX_BLOCK：").append(category.prefixes.joinToString("、")).append('\n')
+                append("---\n")
+                append("$SUFFIX_BLOCK：").append(category.suffixes.joinToString("、"))
+            }
         }
+
+/**
+ * 从编辑器文本重建分类表。
+ *
+ * 标题能对上原有分类就沿用其 id 与归属；对不上就当作新分类，挂在一级。
+ */
+fun parseCategoryDocument(text: String, originals: List<LexiconCategory>): List<LexiconCategory> {
+    val byTitle = originals.associateBy { it.title }
+    val parsed = mutableListOf<LexiconCategory>()
+
+    val blocks = text.split("【")
+    for (block in blocks) {
+        if (block.isBlank()) continue
+        val close = block.indexOf('】')
+        if (close < 0) continue
+        val title = block.substring(0, close).trim()
+        if (title.isEmpty()) continue
+        val body = block.substring(close + 1)
+
+        val pieces = body.split("---")
+        val prefixText = pieces.getOrElse(0) { "" }
+        val suffixText = pieces.getOrElse(1) { "" }
+
+        val prefixes = splitWords(prefixText, PREFIX_BLOCK)
+        val suffixes = splitWords(suffixText, SUFFIX_BLOCK)
+        if (prefixes.isEmpty() && suffixes.isEmpty()) continue
+
+        val original = byTitle[title]
+        parsed += LexiconCategory(
+            id = original?.id ?: ("custom_" + title.hashCode().toString().replace("-", "n")),
+            title = title,
+            parent = original?.parent,
+            prefixes = prefixes,
+            suffixes = suffixes,
+        )
     }
-    flush()
+
+    // 容器分类（自身没有词库、只做分组）保持存在，交给子分类引用
+    val containers = originals.filter { original ->
+        original.parent == null && originals.any { it.parent == original.id }
+    }
+    val result = mutableListOf<LexiconCategory>()
+    val emittedContainers = mutableSetOf<String>()
+    for (category in parsed) {
+        val parent = category.parent
+        if (parent != null && emittedContainers.add(parent)) {
+            containers.firstOrNull { it.id == parent }?.let { result += it }
+        }
+        result += category
+    }
+    // 仍无子分类的容器丢弃，面板会自然隐藏
     return result
+}
+
+/** 去掉「前缀：」这类标签，再按顿号/换行/逗号切词。 */
+private fun splitWords(raw: String, label: String): List<String> {
+    val cleaned = raw
+        .replace("$label：", "")
+        .replace("$label:", "")
+    return cleaned
+        .split('\n', '，', ',', '、', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
 }
