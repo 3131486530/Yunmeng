@@ -1,6 +1,5 @@
 package com.Yunmeng.love.ui
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,10 +50,8 @@ fun <T> PillSelector(
     ) {
         val itemWidth = maxWidth / options.size
         val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-        val offsetX by animateDpAsState(
-            targetValue = itemWidth * selectedIndex,
-            label = "pill",
-        )
+        // 直接给位置，不做滑动动画：切换时文字与底色同时到位，不会出现滑块追文字的错位感
+        val offsetX = itemWidth * selectedIndex
 
         // 滑块
         Box(

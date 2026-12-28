@@ -16,6 +16,18 @@ enum class NameCategory(val key: String) {
     }
 }
 
+/** 地名细分。 */
+enum class PlaceKind(val key: String) {
+    Location("location"),
+    Scene("scene"),
+    Dungeon("dungeon"),
+    ;
+
+    companion object {
+        fun ofKey(raw: String?): PlaceKind = entries.firstOrNull { it.key == raw } ?: Location
+    }
+}
+
 /** 势力细分。 */
 enum class FactionKind(val key: String) {
     Gang("gang"),
@@ -70,10 +82,20 @@ object EntityNameGenerator {
         "雪原", "黑水", "青石", "金沙", "玉泉", "天池", "云梦", "浮屠", "长生", "归墟",
     )
 
-    private val PLACE_SUFFIX = listOf(
-        "城", "镇", "村", "寨", "谷", "峰", "岭", "崖", "洞", "河",
-        "湖", "海", "江", "溪", "林", "原", "关", "渡", "桥", "寺",
-        "秘境", "遗迹", "古战场", "禁地",
+    /** 地名按细分给不同后缀：地点是地理实体，场景是能走进去的地方，副本是能刷的地方。 */
+    private val PLACE_SUFFIX: Map<PlaceKind, List<String>> = mapOf(
+        PlaceKind.Location to listOf(
+            "城", "镇", "村", "寨", "谷", "峰", "岭", "崖", "河", "湖",
+            "海", "江", "溪", "原", "关", "渡", "平原", "森林", "群岛",
+        ),
+        PlaceKind.Scene to listOf(
+            "客栈", "酒馆", "集市", "书院", "祠堂", "废墟", "长街", "深巷", "码头",
+            "牢狱", "演武场", "药铺", "茶馆", "赌坊", "驿站", "钟楼", "广场",
+        ),
+        PlaceKind.Dungeon to listOf(
+            "秘境", "洞窟", "试炼场", "古墓", "禁地", "遗迹", "幻境", "塔", "深渊",
+            "地宫", "迷阵", "秘窟", "战场遗迹",
+        ),
     )
 
     private val FACTION_PREFIX = listOf(
@@ -125,6 +147,7 @@ object EntityNameGenerator {
         category: NameCategory,
         count: Int,
         exclude: Set<String> = emptySet(),
+        place: PlaceKind = PlaceKind.Location,
         faction: FactionKind = FactionKind.Gang,
         skill: SkillKind = SkillKind.Active,
         enemy: EnemyKind = EnemyKind.Monster,
@@ -132,7 +155,7 @@ object EntityNameGenerator {
     ): List<String> {
         if (count <= 0) return emptyList()
         val (prefixes, suffixes) = when (category) {
-            NameCategory.Place -> PLACE_PREFIX to PLACE_SUFFIX
+            NameCategory.Place -> PLACE_PREFIX to PLACE_SUFFIX.getValue(place)
             NameCategory.Faction -> FACTION_PREFIX to FACTION_SUFFIX.getValue(faction)
             NameCategory.Skill -> SKILL_PREFIX to SKILL_SUFFIX.getValue(skill)
             NameCategory.Enemy -> ENEMY_PREFIX to ENEMY_SUFFIX.getValue(enemy)

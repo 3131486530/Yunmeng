@@ -500,6 +500,10 @@
     <string name="name_cat_faction">势力</string>
     <string name="name_cat_skill">技能</string>
     <string name="name_cat_enemy">敌人</string>
+    
+    <string name="name_place_location">地点</string>
+    <string name="name_place_scene">场景</string>
+    <string name="name_place_dungeon">副本</string>
     <string name="name_faction_gang">帮派</string>
     <string name="name_faction_escort">镖局</string>
     <string name="name_faction_gym">武馆</string>

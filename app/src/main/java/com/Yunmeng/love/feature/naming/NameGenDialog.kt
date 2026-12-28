@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
 import com.Yunmeng.love.ui.PillMultiSelector
+import com.Yunmeng.love.core.naming.PlaceKind
 
 /**
  * 随机取名面板。
@@ -86,6 +87,7 @@ fun NameGenDialog(
     )
 
     var category by remember { mutableStateOf(NameCategory.Character) }
+    var placeKind by remember { mutableStateOf(PlaceKind.Location) }
     var factionKind by remember { mutableStateOf(FactionKind.Gang) }
     var skillKind by remember { mutableStateOf(SkillKind.Active) }
     var enemyKind by remember { mutableStateOf(EnemyKind.Monster) }
@@ -134,6 +136,7 @@ fun NameGenDialog(
                     category = category,
                     count = BATCH_SIZE,
                     exclude = exclude,
+                    place = placeKind,
                     faction = factionKind,
                     skill = skillKind,
                     enemy = enemyKind,
@@ -149,7 +152,7 @@ fun NameGenDialog(
     }
 
     // 切换分类自动出一批，省得每次都要先点一下按钮
-    LaunchedEffect(category, factionKind, skillKind, enemyKind) {
+    LaunchedEffect(category, placeKind, factionKind, skillKind, enemyKind) {
         regenerate()
     }
 
@@ -177,20 +180,26 @@ fun NameGenDialog(
             PillSelector(
                 options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
                 selected = category,
-                onSelect = {
-                    category = it
-                    batch = emptyList()
-                },
+                onSelect = { category = it },
             )
 
             // 二级分类
             when (category) {
+                NameCategory.Place -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillSelector(
+                        options = PlaceKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = placeKind,
+                        onSelect = { placeKind = it },
+                    )
+                }
+
                 NameCategory.Faction -> {
                     Spacer(modifier = Modifier.height(10.dp))
                     PillSelector(
                         options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = factionKind,
-                        onSelect = { factionKind = it; batch = emptyList() },
+                        onSelect = { factionKind = it },
                         compact = true,
                     )
                 }
@@ -200,7 +209,7 @@ fun NameGenDialog(
                     PillSelector(
                         options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = skillKind,
-                        onSelect = { skillKind = it; batch = emptyList() },
+                        onSelect = { skillKind = it },
                     )
                 }
 
@@ -209,7 +218,7 @@ fun NameGenDialog(
                     PillSelector(
                         options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
                         selected = enemyKind,
-                        onSelect = { enemyKind = it; batch = emptyList() },
+                        onSelect = { enemyKind = it },
                     )
                 }
 
@@ -300,6 +309,12 @@ private fun NameCategory.categoryLabelRes(): Int = when (this) {
     NameCategory.Faction -> R.string.name_cat_faction
     NameCategory.Skill -> R.string.name_cat_skill
     NameCategory.Enemy -> R.string.name_cat_enemy
+}
+
+private fun PlaceKind.labelRes(): Int = when (this) {
+    PlaceKind.Location -> R.string.name_place_location
+    PlaceKind.Scene -> R.string.name_place_scene
+    PlaceKind.Dungeon -> R.string.name_place_dungeon
 }
 
 private fun FactionKind.labelRes(): Int = when (this) {
