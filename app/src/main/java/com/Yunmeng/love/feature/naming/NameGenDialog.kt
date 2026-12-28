@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.Yunmeng.love.feature.naming
 
 import android.content.ClipData
@@ -55,6 +57,7 @@ import com.Yunmeng.love.core.naming.SkillKind
 import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import kotlinx.coroutines.launch
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 /**
  * 随机取名面板。
