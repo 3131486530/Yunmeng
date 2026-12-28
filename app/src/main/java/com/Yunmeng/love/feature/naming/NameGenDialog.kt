@@ -56,6 +56,12 @@ import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.Yunmeng.love.ui.PillChips
 import com.Yunmeng.love.ui.PillSelector
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Box
 
 /**
  * 随机取名面板。
@@ -86,9 +92,7 @@ fun NameGenDialog(
     var style by remember { mutableStateOf(NameStyle.NearModern) }
     var batch by remember { mutableStateOf<List<String>>(emptyList()) }
     var surname by remember { mutableStateOf("") }
-    var givenLength by remember { mutableIntStateOf(0) }
     var gender by remember { mutableStateOf(NameGender.Any) }
-    var role by remember { mutableStateOf(NameRole.Any) }
     var restored by remember { mutableStateOf(false) }
 
     // 首次打开沿用上次的人物设置，之后每次改动都写回
@@ -97,34 +101,32 @@ fun NameGenDialog(
         restored = true
         style = NameStyle.ofKey(stored.styleKey)
         surname = stored.surname
-        givenLength = stored.givenLength
         gender = NameGender.ofKey(stored.genderKey)
-        role = NameRole.ofKey(stored.roleKey)
     }
-    LaunchedEffect(style, surname, givenLength, gender, role) {
+    LaunchedEffect(style, surname, gender) {
         if (!restored) return@LaunchedEffect
         namePreferences.save(
             NameGenSettings(
                 styleKey = style.key,
                 surname = surname,
-                givenLength = givenLength,
+                givenLength = 0,
                 genderKey = gender.key,
-                roleKey = role.key,
+                roleKey = NameRole.Any.key,
             ),
         )
     }
 
     suspend fun regenerate() {
-            val exclude = dao.listNames().toSet()
+            // 不再把库里全部历史名字当排除集：那样词库组合迟早被耗尽，
+            // 表现为点换一批越来越难出、最后干脆空白。批内去重由生成器自己保证。
+            val exclude = emptySet<String>()
             val names = if (category == NameCategory.Character) {
                 NameGenerator.generate(
                     style = style,
                     count = BATCH_SIZE,
                     exclude = exclude,
                     surname = surname,
-                    givenLength = givenLength,
                     gender = gender,
-                    role = role,
                 )
             } else {
                 EntityNameGenerator.generate(
@@ -222,75 +224,45 @@ fun NameGenDialog(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Text(
-                    text = stringResource(R.string.name_gen_given_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                PillSelector(
-                    options = listOf(
-                        0 to stringResource(R.string.name_gen_given_any),
-                        1 to stringResource(R.string.name_gen_given_one),
-                        2 to stringResource(R.string.name_gen_given_two),
-                    ),
-                    selected = givenLength,
-                    onSelect = { givenLength = it },
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = stringResource(R.string.name_gen_gender_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                PillSelector(
-                    options = listOf(
-                        NameGender.Any to stringResource(R.string.name_gen_gender_any),
-                        NameGender.Male to stringResource(R.string.name_gen_gender_male),
-                        NameGender.Female to stringResource(R.string.name_gen_gender_female),
-                    ),
-                    selected = gender,
-                    onSelect = { gender = it },
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = stringResource(R.string.name_gen_role_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                PillSelector(
-                    options = listOf(
-                        NameRole.Any to stringResource(R.string.name_gen_role_any),
-                        NameRole.Elder to stringResource(R.string.name_gen_role_elder),
-                        NameRole.Villain to stringResource(R.string.name_gen_role_villain),
-                        NameRole.Youth to stringResource(R.string.name_gen_role_youth),
-                        NameRole.FemaleElder to stringResource(R.string.name_gen_role_female_elder),
-                    ),
-                    selected = role,
-                    onSelect = { role = it },
-                )
             }
 
             if (batch.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = stringResource(R.string.name_gen_batch),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    batch.forEach { name ->
-                        AssistChip(
-                            // 点名字直接插入正文，比复制粘贴少一步
-                            onClick = { onPick(name) },
-                            label = { Text(name) },
-                        )
+                Spacer(modifier = Modifier.height(8.dp))
+                // 固定三列，九个名字排成三行；点名字直接插入正文
+                batch.chunked(3).forEach { rowNames ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowNames.forEach { name ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .clickable { onPick(name) }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        repeat(3 - rowNames.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
 
@@ -343,4 +315,4 @@ private fun NameStyle.labelRes(): Int = when (this) {
     NameStyle.Japanese -> R.string.name_style_japanese
 }
 
-private const val BATCH_SIZE = 12
+private const val BATCH_SIZE = 9
