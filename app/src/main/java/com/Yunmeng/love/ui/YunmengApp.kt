@@ -138,7 +138,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuContestWorks>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuContestWorks>(clazzContentKey = { it.toString() }) { key ->
                     val slug = key.slug
                     val contestTitle = key.title
                     KakuyomuContestWorksScreen(
@@ -156,7 +156,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuContestDetail>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuContestDetail>(clazzContentKey = { it.toString() }) { key ->
                     KakuyomuContestDetailScreen(
                         slug = key.slug,
                         initialTitle = key.title,
@@ -181,7 +181,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuUserEventDetail>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuUserEventDetail>(clazzContentKey = { it.toString() }) { key ->
                     KakuyomuUserEventDetailScreen(
                         id = key.eventId,
                         initialTitle = key.title,
@@ -207,7 +207,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuWork>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuWork>(clazzContentKey = { it.toString() }) { key ->
                     val workId = key.workId
                     val rank = key.rank
                     KakuyomuWorkScreen(
@@ -235,7 +235,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuTagWorks>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuTagWorks>(clazzContentKey = { it.toString() }) { key ->
                     KakuyomuTagWorksScreen(
                         tag = key.tag,
                         onBack = { backStack.removeLastOrNull() },
@@ -244,7 +244,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuAuthor>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuAuthor>(clazzContentKey = { it.toString() }) { key ->
                     val screenName = key.screenName
                     KakuyomuAuthorScreen(
                         screenName = screenName,
@@ -259,7 +259,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuPublication>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuPublication>(clazzContentKey = { it.toString() }) { key ->
                     val slug = key.slug
                     KakuyomuPublicationScreen(
                         slug = slug,
@@ -275,7 +275,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuEpisode>(clazzContentKey = { it }) { key ->
+                entry<Route.KakuyomuEpisode>(clazzContentKey = { it.toString() }) { key ->
                     val workId = key.workId
                     val episodeId = key.episodeId
                     KakuyomuEpisodeScreen(
@@ -322,7 +322,7 @@ fun YunmengApp() {
                 entry<Route.ReaderHome> {
                     ReaderScreen(onOpenNovel = { novelId -> backStack.add(Route.Reader(novelId)) })
                 }
-                entry<Route.Reader>(clazzContentKey = { it }) { key ->
+                entry<Route.Reader>(clazzContentKey = { it.toString() }) { key ->
                     val startChapterId = key.chapterId ?: -1L
                     ReadingScreen(
                         novelId = key.novelId ?: 0L,
@@ -330,7 +330,7 @@ fun YunmengApp() {
                         onBack = { backStack.removeLastOrNull() },
                     )
                 }
-                entry<Route.Writer>(clazzContentKey = { it }) { key ->
+                entry<Route.Writer>(clazzContentKey = { it.toString() }) { key ->
                     val novelId = key.novelId ?: 0L
                     WriterScreen(
                         novelId = novelId,
@@ -345,7 +345,7 @@ fun YunmengApp() {
                         onOpenGraph = { backStack.add(Route.Graph(novelId = novelId)) },
                     )
                 }
-                entry<Route.Outline>(clazzContentKey = { it }) { key ->
+                entry<Route.Outline>(clazzContentKey = { it.toString() }) { key ->
                     val novelId = key.novelId ?: 0L
                     OutlineScreen(
                         novelId = novelId,
@@ -355,7 +355,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.Graph>(clazzContentKey = { it }) { key ->
+                entry<Route.Graph>(clazzContentKey = { it.toString() }) { key ->
                     val novelId = key.novelId ?: 0L
                     GraphScreen(
                         novelId = novelId,
@@ -365,7 +365,7 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.Editor>(clazzContentKey = { it }) { key ->
+                entry<Route.Editor>(clazzContentKey = { it.toString() }) { key ->
                     EditorScreen(
                         novelId = key.novelId ?: 0L,
                         chapterId = key.chapterId ?: 0L,
