@@ -3,7 +3,6 @@
 package com.Yunmeng.love.feature.naming
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +53,9 @@ import com.Yunmeng.love.ui.PillMultiSelector
 import com.Yunmeng.love.ui.PillSelector
 import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.combinedClickable
+import android.widget.Toast
+import com.Yunmeng.love.core.naming.GeneratedName
 
 /**
  * 游戏素材取名面板。
@@ -78,10 +80,10 @@ fun NameGenDialog(
     var category by remember { mutableStateOf(NameCategory.Character) }
     var placeKind by remember { mutableStateOf(PlaceKind.Location) }
 
-    var style by remember { mutableStateOf(NameStyle.NearModern) }
+    var style by remember { mutableStateOf(NameStyle.Medieval) }
     var gender by remember { mutableStateOf(NameGender.Any) }
     var surname by remember { mutableStateOf("") }
-    var batch by remember { mutableStateOf<List<String>>(emptyList()) }
+    var batch by remember { mutableStateOf<List<GeneratedName>>(emptyList()) }
     var restored by remember { mutableStateOf(false) }
     // 最近生成过的名字：作为排除集避免连着几次出同一批，同时不会像全库历史那样把词库耗尽
     var recentNames by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -114,7 +116,7 @@ fun NameGenDialog(
                 exclude = recentNames,
                 surname = surname,
                 genders = setOf(gender),
-            )
+            ).map { GeneratedName(it, "") }
         } else {
             EntityNameGenerator.generate(
                 category = category,
@@ -126,11 +128,13 @@ fun NameGenDialog(
         if (names.isNotEmpty()) {
             val now = System.currentTimeMillis()
             dao.insertIgnore(
-                names.map { GeneratedNameEntity(name = it, style = category.key, createdAt = now) },
+                names.map {
+                    GeneratedNameEntity(name = it.name, style = category.key, createdAt = now)
+                },
             )
         }
         batch = names
-        recentNames = (recentNames + names).toList().takeLast(RECENT_KEEP).toSet()
+        recentNames = (recentNames + names.map { it.name }).toList().takeLast(RECENT_KEEP).toSet()
     }
 
     // 切换分类自动出一批，素材原地替换，不清空避免闪一下
@@ -216,18 +220,30 @@ fun NameGenDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        rowNames.forEach { name ->
+                        rowNames.forEach { item ->
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .clickable { onPick(name) }
+                                    .combinedClickable(
+                                        onClick = { onPick(item.name) },
+                                        onLongClick = {
+                                            // 长按看说明；人物没有说明，不弹提示
+                                            if (item.description.isNotBlank()) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "${item.name}\n${item.description}",
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                        },
+                                    )
                                     .padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = name,
+                                    text = item.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

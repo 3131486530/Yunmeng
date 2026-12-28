@@ -34,74 +34,86 @@ enum class PlaceKind(val key: String) {
     }
 }
 
+/** 一条素材：名字 + 供长按查看的说明。 */
+data class GeneratedName(val name: String, val description: String)
+
 /**
  * 游戏素材命名，整体走日系异世界幻想风格。
  *
- * 每类用自己的前后缀池，避免各类之间串味；组合规模都在数百到上千，配合去重不容易撞名。
+ * 前后缀直接拼接，不用连接词；每类自带说明文案，长按可查看用途。
  */
 object EntityNameGenerator {
 
-    // ---------- 意象前缀：地名、场景、副本、势力共用 ----------
+    // ---------- 地点 ----------
     private val SCENERY_PREFIX = listOf(
         "黄昏", "晨曦", "月影", "苍月", "白雾", "银霜", "苍蓝", "绯红", "翡翠", "琉璃",
         "黄金", "白银", "漆黑", "纯白", "深绿", "暗紫", "星辉", "雷光", "焰心", "冰晶",
         "苍翠", "碧蓝", "暗夜", "破晓", "暮色", "霜降", "翠雨", "赤霞", "幽绿", "霜白",
         "远雷", "薄冰", "砂尘", "潮鸣", "风花", "雪月", "落阳", "流星", "龙脉", "妖精",
+        "无声", "微光", "苍古", "沉静", "静谧", "喧嚣", "寂寥", "浮云", "游霞", "残照",
     )
 
     private val LOCATION_SUFFIX = listOf(
-        "之森", "之湖", "之溪谷", "之平原", "之山脉", "之荒野", "之丘陵", "之湿地",
-        "之海岸", "之群岛", "之王都", "之港町", "之边境", "之峡谷", "之大河",
+        "森", "湖", "溪谷", "平原", "山脉", "荒野", "丘陵", "湿地", "海岸", "群岛",
+        "王都", "港町", "边境", "峡谷", "大河", "火山", "冰原", "密林", "盆地", "裂谷",
     )
 
     private val SCENE_SUFFIX = listOf(
         "冒险者公会", "酒馆", "魔法商店", "炼金工房", "锻造铺", "教会", "孤儿院",
         "魔法学院", "斗技场", "拍卖行", "旅店", "马厩", "药草园", "转移阵", "大门",
+        "图书馆", "监狱", "赌场", "浴场", "武具店",
     )
 
     private val DUNGEON_SUFFIX = listOf(
         "地下城", "迷宫", "遗迹", "魔物巢穴", "封印之塔", "试炼洞窟", "精灵之森",
         "魔王城", "古代遗迹", "深渊回廊", "水晶洞窟", "亡灵墓所", "天空回廊", "龙巢",
+        "沉没神殿", "废弃矿坑", "蚀骨湿地", "断罪间", "无尽阶梯", "终焉祭坛",
     )
 
     private val FACTION_SUFFIX = listOf(
         "骑士团", "魔法结社", "商会", "教团", "盗贼团", "暗杀组织", "炼金协会",
-        "佣兵团", "冒险者公会", "守备队", "神殿", "学派",
+        "佣兵团", "冒险者公会", "守备队", "神殿", "学派", "骑士队", "商队", "游击队",
     )
 
-    // ---------- 技能（主动） ----------
+    // ---------- 技能 ----------
     private val SKILL_PREFIX = listOf(
         "炎", "冰", "雷", "风", "土", "水", "光", "暗", "圣", "魔",
         "火", "霜", "雷光", "疾风", "岩石", "激流", "圣光", "暗影", "爆炎", "冰刃",
         "雷牙", "风刃", "地裂", "水镜", "神圣", "冥暗", "红莲", "苍冰", "紫电", "黄金",
+        "毒", "腐", "血", "虚无", "空间", "时间", "幻", "咒", "精霊", "星",
     )
 
     private val SKILL_SUFFIX = listOf(
         "爆裂", "斩", "击", "弹", "刃", "枪", "波", "术", "破", "裂",
         "冲击", "风暴", "突刺", "扫击", "射击", "领域", "召唤", "结界", "斩击", "崩坏",
+        "之矢", "之雨", "之枪", "爆炎", "爆破",
     )
 
-    // ---------- 光环（被动） ----------
+    // ---------- 光环 ----------
     private val AURA_PREFIX = listOf(
         "剑术", "盾术", "枪术", "弓术", "魔术", "体术", "轻业", "看破", "直觉", "幸运",
         "先制", "反击", "吸血", "再生", "耐魔", "耐毒", "耐火", "耐寒", "疾走", "怪力",
         "铁壁", "迅捷", "强运", "狩猎", "采集", "炼成", "精炼", "咏唱", "集中", "精神",
+        "回避", "格挡", "连击", "暴击", "魔力效率", "经验", "金钱", "掉宝", "潜行", "探索",
     )
 
     private val AURA_SUFFIX = listOf(
         "加护", "祝福", "耐性", "强化", "增幅", "精通", "心得", "素养", "直觉", "奥义",
+        "精通者", "极意", "悟性", "共鸣",
     )
 
     // ---------- 魔物 ----------
     private val MONSTER_PREFIX = listOf(
         "野良", "凶暴", "上位", "古代", "变异", "腐朽", "火翼", "冰爪", "雷牙", "暗鳞",
         "白银", "黑铁", "赤目", "毒针", "巨躯", "双头", "夜行", "深潭", "岩甲", "暴食",
+        "饥渴", "狂暴", "统领", "巢穴主", "幼体", "老练", "魔化", "瘴气", "血染", "咒缚",
     )
 
     private val MONSTER_RACE = listOf(
         "哥布林", "史莱姆", "兽人", "骷髅兵", "亡灵骑士", "飞龙", "狼人", "食人魔",
         "石像鬼", "魅魔", "恶魔", "僵尸", "幽灵", "巨蚁", "大蜘蛛", "蜂群",
-        "蜥蜴人", "半兽人", "树精", "独角兽", "奇美拉", "蛇女",
+        "蜥蜴人", "半兽人", "树精", "独角兽", "奇美拉", "蛇女", "巨魔", "地精",
+        "蝙蝠群", "毒蛙", "沙蟲", "雪怪", "炎精灵", "冰精灵",
     )
 
     // ---------- 境界 ----------
@@ -110,49 +122,54 @@ object EntityNameGenerator {
         "冒险者E级", "冒险者D级", "冒险者C级", "冒险者B级", "冒险者A级", "冒险者S级",
         "学徒位阶", "初级魔导士", "中级魔导士", "上级魔导士", "宫廷魔导士", "贤者位阶",
         "白银位阶", "黄金位阶", "秘银位阶", "圣银位阶", "龙骑士位阶", "圣骑士位阶",
+        "初位", "中位", "高位", "最高位", "超越者", "觉醒者",
     )
 
     // ---------- 药品 ----------
     private val MEDICINE_PREFIX = listOf(
         "回复", "高级回复", "魔力", "高级魔力", "解毒", "万能", "苏生", "力量", "防御",
         "敏捷", "知性", "幸运", "经验", "圣", "治愈", "清醒", "护符", "抗魔", "精英", "王级",
+        "解毒", "解咒", "麻痹", "睡眠", "石化", "盲目", "沉默", "狂化", "神酒", "秘药",
     )
 
-    private val MEDICINE_SUFFIX = listOf("药", "药水", "药剂", "圣水", "软膏", "丸药", "灵药")
+    private val MEDICINE_SUFFIX = listOf("药", "药水", "药剂", "圣水", "软膏", "丸药", "灵药", "秘药")
 
     // ---------- 药材 ----------
     private val HERB_PREFIX = listOf(
         "月见", "龙胆", "精灵", "银叶", "血根", "魔力", "荧光", "星屑", "魔茸", "龙舌",
         "苍耳", "紫阳", "白莲", "火焰", "冰晶", "露草", "夜光", "雾草", "金线", "银线",
         "千年", "妖精", "古树", "神殿", "幻影", "沉眠", "微光", "蜜滴", "苦艾", "甘菊",
+        "毒芹", "醉仙", "眠", "炎心", "霜华", "雷纹", "地脉", "月华", "星芒", "血花",
     )
 
-    private val HERB_SUFFIX = listOf("草", "花", "根", "叶", "苔", "茸", "藤", "实", "藓", "蕊")
+    private val HERB_SUFFIX = listOf("草", "花", "根", "叶", "苔", "茸", "藤", "实", "藓", "蕊", "果", "皮")
 
     // ---------- 材料 ----------
     private val MATERIAL_PREFIX = listOf(
         "魔", "龙", "精灵", "古代", "星", "月", "圣", "暗", "炎", "冰",
         "雷", "风", "大地", "深海", "天空", "妖精", "巨人", "恶魔", "神", "魔王",
+        "上位", "劣质", "精炼", "纯净", "浑浊", "咒", "血", "骨", "星陨", "神代",
     )
 
     private val MATERIAL_SUFFIX = listOf(
         "石", "结晶", "鳞", "皮", "骨", "牙", "爪", "羽", "丝", "木",
-        "金属", "布", "核", "液", "粉", "砂",
+        "金属", "布", "核", "液", "粉", "砂", "矿", "髓", "筋", "膜",
     )
 
     // ---------- 装备 ----------
     private val EQUIPMENT_PREFIX = listOf(
         "铁", "钢", "白银", "黄金", "秘银", "奥利哈钢", "龙鳞", "魔银", "黑铁", "赤铜",
         "圣银", "苍玉", "红玉", "青玉", "星铁", "妖精", "古代", "咒", "圣", "魔",
+        "粗糙", "破损", "精制", "名匠", "王赐", "神授", "深渊", "天空", "雷鸣", "霜纹",
     )
 
     private val EQUIPMENT_SUFFIX = listOf(
         "剑", "匕首", "长弓", "短弓", "魔杖", "法杖", "轻铠", "板甲", "皮靴", "护腕",
-        "盾", "短枪", "护符", "头盔", "腰带", "披风",
+        "盾", "短枪", "护符", "头盔", "腰带", "披风", "手甲", "戒指", "项链", "护腿",
     )
 
     /**
-     * 生成一批素材名。
+     * 生成一批素材名与说明。
      *
      * @param exclude 调用方传入的近期已生成名字，用于跨批次去重
      */
@@ -162,31 +179,32 @@ object EntityNameGenerator {
         exclude: Set<String> = emptySet(),
         place: PlaceKind = PlaceKind.Location,
         random: Random = Random.Default,
-    ): List<String> {
+    ): List<GeneratedName> {
         if (count <= 0) return emptyList()
 
         if (category == NameCategory.Realm) {
             return pickFrom(REALM_POOL, count, exclude, random)
+                .map { GeneratedName(it, "实力阶位 · 用于标注角色或冒险者的实力层次") }
         }
 
-        val (prefixes, suffixes, joiner) = when (category) {
+        val (prefixes, suffixes) = when (category) {
             NameCategory.Place -> when (place) {
-                PlaceKind.Location -> Triple(SCENERY_PREFIX, LOCATION_SUFFIX, "")
-                PlaceKind.Scene -> Triple(SCENERY_PREFIX, SCENE_SUFFIX, "之")
-                PlaceKind.Dungeon -> Triple(SCENERY_PREFIX, DUNGEON_SUFFIX, "之")
-                PlaceKind.Faction -> Triple(SCENERY_PREFIX, FACTION_SUFFIX, "")
-                PlaceKind.Skill -> Triple(SKILL_PREFIX, SKILL_SUFFIX, "")
-                PlaceKind.Aura -> Triple(AURA_PREFIX, AURA_SUFFIX, "之")
-                PlaceKind.Monster -> Triple(MONSTER_PREFIX, MONSTER_RACE, "之")
+                PlaceKind.Location -> SCENERY_PREFIX to LOCATION_SUFFIX
+                PlaceKind.Scene -> SCENERY_PREFIX to SCENE_SUFFIX
+                PlaceKind.Dungeon -> SCENERY_PREFIX to DUNGEON_SUFFIX
+                PlaceKind.Faction -> SCENERY_PREFIX to FACTION_SUFFIX
+                PlaceKind.Skill -> SKILL_PREFIX to SKILL_SUFFIX
+                PlaceKind.Aura -> AURA_PREFIX to AURA_SUFFIX
+                PlaceKind.Monster -> MONSTER_PREFIX to MONSTER_RACE
             }
 
-            NameCategory.Medicine -> Triple(MEDICINE_PREFIX, MEDICINE_SUFFIX, "")
-            NameCategory.Herb -> Triple(HERB_PREFIX, HERB_SUFFIX, "")
-            NameCategory.Material -> Triple(MATERIAL_PREFIX, MATERIAL_SUFFIX, "")
-            NameCategory.Equipment -> Triple(EQUIPMENT_PREFIX, EQUIPMENT_SUFFIX, "")
+            NameCategory.Medicine -> MEDICINE_PREFIX to MEDICINE_SUFFIX
+            NameCategory.Herb -> HERB_PREFIX to HERB_SUFFIX
+            NameCategory.Material -> MATERIAL_PREFIX to MATERIAL_SUFFIX
+            NameCategory.Equipment -> EQUIPMENT_PREFIX to EQUIPMENT_SUFFIX
             NameCategory.Character, NameCategory.Realm -> return emptyList()
         }
-        return pickCombined(prefixes, suffixes, joiner, count, exclude, random)
+        return pickCombined(category, place, prefixes, suffixes, count, exclude, random)
     }
 
     private fun pickFrom(
@@ -208,24 +226,45 @@ object EntityNameGenerator {
     }
 
     private fun pickCombined(
+        category: NameCategory,
+        place: PlaceKind,
         prefixes: List<String>,
         suffixes: List<String>,
-        joiner: String,
         count: Int,
         exclude: Set<String>,
         random: Random,
-    ): List<String> {
-        val picked = LinkedHashSet<String>()
+    ): List<GeneratedName> {
+        val picked = LinkedHashMap<String, String>()
         var attempts = 0
         val limit = count * 60
         while (picked.size < count && attempts < limit) {
             attempts++
-            val name = prefixes[random.nextInt(prefixes.size)] +
-                joiner +
-                suffixes[random.nextInt(suffixes.size)]
-            if (name in exclude || picked.contains(name)) continue
-            picked.add(name)
+            val prefix = prefixes[random.nextInt(prefixes.size)]
+            val suffix = suffixes[random.nextInt(suffixes.size)]
+            val name = prefix + suffix
+            if (name in exclude || picked.containsKey(name)) continue
+            picked[name] = describe(category, place, suffix)
         }
-        return picked.toList()
+        return picked.map { (name, desc) -> GeneratedName(name, desc) }
     }
+
+    /** 说明文案：按类别与后缀给用途，前缀只作为修饰词。 */
+    private fun describe(category: NameCategory, place: PlaceKind, suffix: String): String =
+        when (category) {
+            NameCategory.Place -> when (place) {
+                PlaceKind.Location -> "$suffix · 野外地形，适合作为探索或赶路的场景"
+                PlaceKind.Scene -> "$suffix · 城镇内的功能性场所，可承载剧情与交易"
+                PlaceKind.Dungeon -> "$suffix · 可攻略区域，建议设置层数与首领"
+                PlaceKind.Faction -> "$suffix · 阵营组织，可作为委托方或敌对势力"
+                PlaceKind.Skill -> "$suffix · 主动技能，消耗魔力造成效果"
+                PlaceKind.Aura -> "$suffix · 被动光环，常驻提升某项能力"
+                PlaceKind.Monster -> "$suffix · 魔物种族，可作杂兵或精英"
+            }
+
+            NameCategory.Medicine -> "$suffix · 消耗品，用于回复或临时增益"
+            NameCategory.Herb -> "$suffix · 采集材料，用于炼药或炼成"
+            NameCategory.Material -> "$suffix · 素材，用于锻造、炼金或强化"
+            NameCategory.Equipment -> "$suffix · 可装备物品，提供属性或特效"
+            NameCategory.Character, NameCategory.Realm -> ""
+        }
 }
