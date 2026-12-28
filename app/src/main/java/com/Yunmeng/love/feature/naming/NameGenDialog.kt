@@ -22,9 +22,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +55,8 @@ import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import kotlinx.coroutines.launch
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.Yunmeng.love.ui.PillChips
+import com.Yunmeng.love.ui.PillSelector
 
 /**
  * 随机取名面板。
@@ -172,48 +171,44 @@ fun NameGenDialog(
                 }
             }
 
-            // 一级分类
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                NameCategory.entries.forEachIndexed { index, item ->
-                    SegmentedButton(
-                        selected = category == item,
-                        onClick = {
-                            category = item
-                            batch = emptyList()
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = NameCategory.entries.size,
-                        ),
-                        label = {
-                            Text(
-                                text = stringResource(item.categoryLabelRes()),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
-                    )
-                }
-            }
+            // 一级分类：自绘胶囊滑块
+            PillSelector(
+                options = NameCategory.entries.map { it to stringResource(it.categoryLabelRes()) },
+                selected = category,
+                onSelect = {
+                    category = it
+                    batch = emptyList()
+                },
+            )
 
             // 二级分类
             when (category) {
-                NameCategory.Faction -> KindsRow(
-                    options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
-                    selected = factionKind,
-                    onSelect = { factionKind = it; batch = emptyList() },
-                )
+                NameCategory.Faction -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillChips(
+                        options = FactionKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = factionKind,
+                        onSelect = { factionKind = it; batch = emptyList() },
+                    )
+                }
 
-                NameCategory.Skill -> KindsRow(
-                    options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
-                    selected = skillKind,
-                    onSelect = { skillKind = it; batch = emptyList() },
-                )
+                NameCategory.Skill -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillChips(
+                        options = SkillKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = skillKind,
+                        onSelect = { skillKind = it; batch = emptyList() },
+                    )
+                }
 
-                NameCategory.Enemy -> KindsRow(
-                    options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
-                    selected = enemyKind,
-                    onSelect = { enemyKind = it; batch = emptyList() },
-                )
+                NameCategory.Enemy -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PillChips(
+                        options = EnemyKind.entries.map { it to stringResource(it.labelRes()) },
+                        selected = enemyKind,
+                        onSelect = { enemyKind = it; batch = emptyList() },
+                    )
+                }
 
                 else -> Unit
             }
@@ -335,36 +330,6 @@ fun NameGenDialog(
                 }
             }
         }
-    }
-}
-
-/** 二级分类一行内的分段按钮。 */
-@Composable
-private fun <T> KindsRow(
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    Spacer(modifier = Modifier.height(10.dp))
-    // 势力有八项，分两行排，避免挤出屏幕
-    options.chunked(4).forEach { rowItems ->
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            rowItems.forEachIndexed { index, (value, label) ->
-                SegmentedButton(
-                    selected = selected == value,
-                    onClick = { onSelect(value) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = rowItems.size),
-                    label = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                    },
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
     }
 }
 
