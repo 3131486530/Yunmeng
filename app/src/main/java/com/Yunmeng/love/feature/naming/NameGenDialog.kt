@@ -362,3 +362,23 @@ private fun LexiconEditorDialog(
 
 /** 每批素材数：两列三行，共六个。 */
 private const val BATCH_SIZE = 6
+
+private fun NameCategory.categoryLabelRes(): Int = when (this) {
+    NameCategory.Character -> R.string.name_cat_character
+    NameCategory.Place -> R.string.name_cat_place
+    NameCategory.Realm -> R.string.name_cat_realm
+    NameCategory.Medicine -> R.string.name_cat_medicine
+    NameCategory.Herb -> R.string.name_cat_herb
+    NameCategory.Material -> R.string.name_cat_material
+    NameCategory.Equipment -> R.string.name_cat_equipment
+}
+
+private fun PlaceKind.labelRes(): Int = when (this) {
+    PlaceKind.Location -> R.string.name_place_location
+    PlaceKind.Scene -> R.string.name_place_scene
+    PlaceKind.Dungeon -> R.string.name_place_dungeon
+    PlaceKind.Faction -> R.string.name_place_faction
+    PlaceKind.Skill -> R.string.name_place_skill
+    PlaceKind.Aura -> R.string.name_place_aura
+    PlaceKind.Monster -> R.string.name_place_monster
+}
