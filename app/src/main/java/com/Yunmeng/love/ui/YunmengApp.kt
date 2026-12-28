@@ -381,7 +381,7 @@ fun YunmengApp() {
                             backStack.add(Route.Outline(outlineNovelId))
                         },
                         onOpenGraph = {
-                            val graphNovelId = key.novelId ?: 0L
+                            val graphNovelId = key.novelId
                             backStack.add(Route.Graph(graphNovelId))
                         },
                         onOpenChapter = { newChapterId ->
@@ -393,7 +393,8 @@ fun YunmengApp() {
                         },
                     )
                 }
-            }
+                }
+            )
         }
 
 
