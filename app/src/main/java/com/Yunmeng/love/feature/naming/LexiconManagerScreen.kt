@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.naming.LexiconCategory
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import androidx.compose.foundation.layout.size
 
 /**
  * 词库分类管理：像大纲那样维护分类树。
@@ -59,6 +60,8 @@ fun LexiconManagerScreen(
     onDismiss: () -> Unit,
 ) {
     val byId = remember(categories) { categories.associateBy { it.id } }
+    // 在组合上下文先取好文案，供点击回调使用
+    val newCategoryTitle = stringResource(R.string.name_lexicon_new_category)
     var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     fun depthOf(category: LexiconCategory): Int {
@@ -96,7 +99,7 @@ fun LexiconManagerScreen(
                             onCategoriesChanged(
                                 categories + LexiconCategory(
                                     id = id,
-                                    title = stringResource(R.string.name_lexicon_new_category),
+                                    title = newCategoryTitle,
                                 ),
                             )
                         },
@@ -265,7 +268,7 @@ fun LexiconManagerScreen(
                             onCategoriesChanged(
                                 categories + LexiconCategory(
                                     id = id,
-                                    title = stringResource(R.string.name_lexicon_new_category),
+                                    title = newCategoryTitle,
                                 ),
                             )
                         }

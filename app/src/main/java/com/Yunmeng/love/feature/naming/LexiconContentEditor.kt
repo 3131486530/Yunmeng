@@ -44,7 +44,7 @@ private const val SUFFIX_BLOCK = "后缀"
 @Composable
 fun LexiconContentEditor(
     category: LexiconCategory,
-    onDismiss: (prefixes: String, suffixes: String) -> Unit,
+    onDismiss: (prefixes: List<String>, suffixes: List<String>) -> Unit,
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as YunmengApplication
