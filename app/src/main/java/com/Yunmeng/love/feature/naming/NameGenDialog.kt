@@ -160,26 +160,55 @@ fun NameGenDialog(
     }
 
     if (showLexiconEditor) {
-        LexiconEditorScreen(
-            title = stringResource(category.categoryLabelRes()) +
-                if (category == NameCategory.Place) " · " + stringResource(placeKind.labelRes()) else "",
-            isCharacter = category == NameCategory.Character,
-            initialPrefixes = (customEntry.prefixes.ifEmpty {
-                if (category == NameCategory.Character) builtinCharacter.second else builtinPool.first
-            }).joinToString("、"),
-            initialSuffixes = (customEntry.suffixes.ifEmpty {
-                if (category == NameCategory.Character) builtinCharacter.third else builtinPool.second
-            }).joinToString("、"),
-            initialSurnames = (customEntry.surnames.ifEmpty { builtinCharacter.first }).joinToString("、"),
-            onDismiss = { showLexiconEditor = false },
-            onSave = { prefixes, suffixes, surnames ->
+        // 直接用章节编辑器本体：先拼成带栏目标题的正文，退出时再拆回各栏目
+        val sectionTitles = if (category == NameCategory.Character) {
+            listOf(
+                stringResource(R.string.name_lexicon_surname),
+                stringResource(R.string.name_lexicon_first),
+                stringResource(R.string.name_lexicon_second),
+            )
+        } else {
+            listOf(
+                stringResource(R.string.name_lexicon_prefix),
+                stringResource(R.string.name_lexicon_suffix),
+            )
+        }
+        val builtinWords = if (category == NameCategory.Character) {
+            listOf(
+                (customEntry.surnames.ifEmpty { builtinCharacter.first }),
+                (customEntry.prefixes.ifEmpty { builtinCharacter.second }),
+                (customEntry.suffixes.ifEmpty { builtinCharacter.third }),
+            )
+        } else {
+            listOf(
+                (customEntry.prefixes.ifEmpty { builtinPool.first }),
+                (customEntry.suffixes.ifEmpty { builtinPool.second }),
+            )
+        }
+        LexiconEditorRoute(
+            sections = sectionTitles.mapIndexed { index, name ->
+                LexiconSection(name, builtinWords[index])
+            },
+            onDismiss = { parsed ->
+                val words = parsed.map { it.words }
                 scope.launch {
-                    userLexicon.save(lexiconKey, prefixes, suffixes, surnames)
+                    userLexicon.save(
+                        key = lexiconKey,
+                        prefixes = words.getOrElse(if (category == NameCategory.Character) 1 else 0) { emptyList() }
+                            .joinToString("、"),
+                        suffixes = words.getOrElse(if (category == NameCategory.Character) 2 else 1) { emptyList() }
+                            .joinToString("、"),
+                        surnames = if (category == NameCategory.Character) {
+                            words.getOrElse(0) { emptyList() }.joinToString("、")
+                        } else {
+                            ""
+                        },
+                    )
                     showLexiconEditor = false
                 }
             },
         )
-    } else {
+    } else {    } else {
         ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier

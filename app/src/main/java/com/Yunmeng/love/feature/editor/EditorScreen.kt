@@ -189,6 +189,8 @@ fun EditorScreen(
     onOpenGraph: () -> Unit = {},
     onOpenChapter: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
+    /** 退出时把正文原样回传，供词库编辑这类复用编辑器的场景取走内容。 */
+    captureTextOnExit: ((String) -> Unit)? = null,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val container = application.container
@@ -255,6 +257,8 @@ fun EditorScreen(
         val cursor = viewModel.textState.selection.end
         val scroll = scrollState.value
         scope.launch { cursorStore.save(chapterId, cursor, scroll) }
+        // 直接取内存里的正文，不依赖异步落库
+        captureTextOnExit?.invoke(viewModel.textState.text.toString())
         onBack()
     }
     BackHandler(onBack = leaveEditor)
