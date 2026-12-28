@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.Yunmeng.love.feature.naming
 
 import androidx.compose.foundation.background
@@ -53,6 +55,7 @@ import com.Yunmeng.love.ui.PillChips
 import com.Yunmeng.love.ui.PillMultiSelector
 import com.Yunmeng.love.ui.PillSelector
 import kotlinx.coroutines.launch
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 /**
  * 游戏素材取名面板。

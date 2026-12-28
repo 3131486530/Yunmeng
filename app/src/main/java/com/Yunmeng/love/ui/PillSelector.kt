@@ -109,6 +109,7 @@ fun <T> PillChips(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
