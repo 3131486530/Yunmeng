@@ -92,13 +92,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 
 
-internal const val INTRO_FOLD_THRESHOLD = 240
-internal const val INTRO_FOLDED_LINES = 8
-internal const val INTRO_LINE_HEIGHT = 1.7f
-internal const val CATALOG_FILTER_THRESHOLD = 12
-
-/** 目录自动定位时目标话在视口里的纵向位置，与旧版 ensureVisible 的 0.2 对齐 */
-internal const val RESUME_ALIGN_RATIO = 0.2f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

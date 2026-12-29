@@ -93,6 +93,14 @@ import kotlinx.coroutines.flow.first
 
 /** 作品详情页内容区：目录列表、作品头部与章节行。 */
 
+private const val INTRO_FOLD_THRESHOLD = 240
+private const val INTRO_FOLDED_LINES = 8
+private const val INTRO_LINE_HEIGHT = 1.7f
+private const val CATALOG_FILTER_THRESHOLD = 12
+
+/** 目录自动定位时目标话在视口里的纵向位置，与旧版 ensureVisible 的 0.2 对齐 */
+private const val RESUME_ALIGN_RATIO = 0.2f
+
 @Composable
 internal fun KakuyomuWorkContent(
     detail: KakuyomuWorkDetail,
