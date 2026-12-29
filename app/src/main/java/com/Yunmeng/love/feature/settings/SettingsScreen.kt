@@ -205,122 +205,12 @@ fun SettingsScreen(
                         onThemeClick = { showThemeSheet = true },
                         onFontClick = { showFontSheet = true },
                     )
-                    Text(
-                        text = stringResource(R.string.settings_section_about),
-                        style = MaterialTheme.typography.titleMedium,
+                    UpdateSection(
+                        updateState = updateState,
+                        downloadState = downloadState,
+                        onCheckUpdate = viewModel::checkForUpdate,
+                        onDownloadAndInstall = viewModel::downloadAndInstall,
                     )
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_version),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text(
-                                    text = BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.settings_brand),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = viewModel::checkForUpdate,
-                                    enabled = updateState !is UpdateUiState.Checking,
-                                ) {
-                                    Text(text = stringResource(R.string.settings_check_update))
-                                }
-                                if (updateState is UpdateUiState.Checking) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier
-                                            .padding(start = 8.dp)
-                                            .size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                }
-                            }
-                            val statusText = when (val state = updateState) {
-                                is UpdateUiState.Idle -> null
-                                is UpdateUiState.Checking -> stringResource(R.string.settings_update_checking)
-                                is UpdateUiState.Available -> stringResource(
-                                    R.string.settings_update_available,
-                                    state.versionName,
-                                )
-
-                                is UpdateUiState.UpToDate -> stringResource(
-                                    R.string.settings_update_latest,
-                                    state.versionName,
-                                )
-
-                                is UpdateUiState.Failed -> stringResource(
-                                    R.string.settings_update_failed,
-                                    state.reason,
-                                )
-                            }
-                            if (statusText != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            val available = updateState as? UpdateUiState.Available
-                            if (available != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Button(
-                                        onClick = viewModel::downloadAndInstall,
-                                        enabled = downloadState !is DownloadUiState.Downloading,
-                                    ) {
-                                        Text(text = stringResource(R.string.settings_download_install))
-                                    }
-                                    if (downloadState is DownloadUiState.Downloading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .padding(start = 12.dp)
-                                                .size(16.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    }
-                                }
-                                val downloadText = when (val state = downloadState) {
-                                    is DownloadUiState.Idle -> null
-                                    is DownloadUiState.Downloading ->
-                                        stringResource(R.string.settings_downloading, state.percent)
-
-                                    is DownloadUiState.NeedPermission ->
-                                        stringResource(R.string.settings_install_permission)
-
-                                    is DownloadUiState.Ready -> stringResource(R.string.settings_install_launched)
-                                    is DownloadUiState.Failed ->
-                                        stringResource(R.string.settings_download_failed, state.reason)
-                                }
-                                if (downloadText != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = downloadText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
                     Text(
                         text = stringResource(R.string.settings_section_sync),
                         style = MaterialTheme.typography.titleMedium,
@@ -578,124 +468,37 @@ fun SettingsScreen(
                     )
                 }
             }
-            ExpressiveMenuSheet(
+            InterfaceFontSheet(
                 expanded = showFontSheet,
-                onDismissRequest = {
+                appearance = appearance,
+                importedFonts = importedFonts,
+                showColorPanel = showInterfaceColor,
+                onDismiss = {
                     showFontSheet = false
                     showInterfaceColor = false
                 },
-                title = stringResource(
-                    if (showInterfaceColor) {
-                        R.string.settings_interface_font_color
+                onShowColorPanel = { showInterfaceColor = true },
+                onBackFromColor = { showInterfaceColor = false },
+                onSelectFont = appearanceViewModel::setInterfaceFont,
+                onSetTextColor = appearanceViewModel::setInterfaceTextColor,
+                onSetFontScale = appearanceViewModel::setInterfaceFontScale,
+                onImportFont = {
+                    fontImportLauncher.launch(
+                        arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
+                    )
+                },
+                onDeleteFont = { file ->
+                    val id = EditorFontCatalog.idOf(file)
+                    if (appearance.fontId == id) {
+                        appearanceViewModel.setInterfaceFont(EditorFontCatalog.SYSTEM_FONT_ID)
                     } else {
-                        R.string.settings_interface_font
-                    },
-                ),
-            ) {
-                if (showInterfaceColor) {
-                    val currentArgb = appearance.interfaceTextColorArgb
-                    val followArgb = followingInterfaceColorArgb()
-                    val interfaceColors = InterfaceTextColor.entries
-                    val swatches = interfaceColorSwatches(currentArgb, followArgb)
-                    EditorColorPanel(
-                        swatches = swatches,
-                        argb = if (currentArgb == INTERFACE_TEXT_COLOR_FOLLOW_THEME) {
-                            followArgb
-                        } else {
-                            currentArgb
-                        },
-                        onPickSwatch = { swatch ->
-                            // 按色块在列表中的位置回查档位，「跟随主题」色块只是借用未染色前景色预览。
-                            val picked = interfaceColors.getOrNull(swatches.indexOf(swatch))
-                            if (picked != null) {
-                                appearanceViewModel.setInterfaceTextColor(picked.argb)
-                            }
-                        },
-                        onApplyCustom = { argb ->
-                            appearanceViewModel.setInterfaceTextColor(argb)
-                        },
-                        onBack = { showInterfaceColor = false },
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.settings_interface_font_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    )
-                    // 界面字体只换界面文字，正文、章节标题、阅读页正文各自在排版面板里独立选字体。
-                    EditorFontSelector(
-                        fontId = appearance.fontId,
-                        importedFonts = importedFonts,
-                        onSelect = { appearanceViewModel.setInterfaceFont(it) },
-                        onImportFont = {
-                            fontImportLauncher.launch(
-                                arrayOf("font/ttf", "font/otf", "font/ttc", "application/octet-stream"),
-                            )
-                        },
-                        onDeleteFont = { file ->
-                            val id = EditorFontCatalog.idOf(file)
-                            if (appearance.fontId == id) {
-                                appearanceViewModel.setInterfaceFont(EditorFontCatalog.SYSTEM_FONT_ID)
-                            }
-                            fontScope.launch(Dispatchers.IO) {
-                                EditorFontCatalog.deleteFont(context, id)
-                                withContext(Dispatchers.Main) { fontLibraryVersion++ }
-                            }
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    // 界面字号只缩放主题排版，正文与标题字号在写作台排版面板里单独调。
-                    ExpressiveStepperRow(
-                        label = stringResource(R.string.settings_interface_font_size),
-                        value = interfaceFontScaleLabel(appearance.interfaceFontScale),
-                        onDecrease = {
-                            appearanceViewModel.setInterfaceFontScale(
-                                quantizeFontScale(appearance.interfaceFontScale - INTERFACE_FONT_SCALE_STEP),
-                            )
-                        },
-                        onIncrease = {
-                            appearanceViewModel.setInterfaceFontScale(
-                                quantizeFontScale(appearance.interfaceFontScale + INTERFACE_FONT_SCALE_STEP),
-                            )
-                        },
-                        canDecrease = appearance.interfaceFontScale > INTERFACE_FONT_SCALE_MIN,
-                        canIncrease = appearance.interfaceFontScale < INTERFACE_FONT_SCALE_MAX,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showInterfaceColor = true }
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_interface_font_color),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = interfaceColorName(appearance.interfaceTextColorArgb),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        fontScope.launch(Dispatchers.IO) {
+                            EditorFontCatalog.deleteFont(context, id)
+                            withContext(Dispatchers.Main) { fontLibraryVersion++ }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(interfaceColorPreview(appearance.interfaceTextColorArgb)),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                }
-            }
+                },
+            )
         }
     }
 }
