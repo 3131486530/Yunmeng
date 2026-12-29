@@ -107,6 +107,15 @@ class KakuyomuWorkViewModel(
         }
     }
 
+    /**
+     * 重读本地进度与收藏状态。
+     * 阅读进度是在阅读页写进去的，作品页只靠 init 读一次的话，Navigation 3 复用 ViewModel 后
+     * 「继续阅读」入口会一直停在进入时的旧值（显示「开始阅读」），必须杀掉进程才会重新读。
+     */
+    fun refreshLocal() {
+        viewModelScope.launch { reloadLocal() }
+    }
+
     private suspend fun reloadLocal() {
         _progress.value = store.readProgress(workId)
         _favorite.value = store.isFavorite(workId)
