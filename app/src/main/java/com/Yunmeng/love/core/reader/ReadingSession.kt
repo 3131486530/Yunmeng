@@ -58,6 +58,10 @@ class ReadingSession(
      * 不重新跳回旧值。
      */
     fun onPaginated(key: Any?, result: List<ReaderPage>) {
+        // 这份分页属于哪一段内容，决定旧的页码还能不能用：
+        // 同一段内容重排（字号、可用高度、原文换译文）沿用当前页并只做越界收敛；
+        // 换成另一段内容时上一段的页码没有意义，不能拿它去收敛。
+        val sameContent = pagesKey != null && pagesKey == key
         pages = result
         pagesKey = key
         if (result.isEmpty()) {
@@ -70,7 +74,7 @@ class ReadingSession(
             pageIndex = restore.coerceIn(0, result.lastIndex)
             return
         }
-        pageIndex = pageIndex.coerceIn(0, result.lastIndex)
+        pageIndex = if (sameContent) pageIndex.coerceIn(0, result.lastIndex) else 0
     }
 
     /** 登记：接下来的内容要停在末页（回翻上一章时用）。 */
