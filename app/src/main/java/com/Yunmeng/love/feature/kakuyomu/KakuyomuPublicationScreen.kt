@@ -2,9 +2,7 @@
 
 package com.Yunmeng.love.feature.kakuyomu
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,18 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -51,19 +41,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
-import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
-import com.Yunmeng.love.core.kakuyomu.kakuyomuDaysUntilRelease
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 
 
 /** 简介超过这个字数才折叠，短文不占按钮。 */
 private const val INTRO_FOLD_THRESHOLD = 240
 private const val INTRO_FOLDED_LINES = 8
-
-/** 相关书籍横排的固定高度，按封面加两行标题留足空间。 */
-private val RELATED_ROW_HEIGHT = 214.dp
 
 /**
  * 书籍化详情页。
@@ -294,194 +279,16 @@ private fun PublicationIntro(introduction: String, slug: String) {
     }
 }
 
-@Composable
-private fun ProductInfoCard(detail: KakuyomuPublicationDetail) {
-    val days = kakuyomuDaysUntilRelease(detail.releasedDate)
-    val releaseValue = when {
-        detail.releasedDate == null -> ""
-        days == null -> detail.releasedDateLabel
-        days > 0 -> stringResource(
-            R.string.kakuyomu_publication_release_in_days,
-            detail.releasedDateLabel,
-            days,
-        )
-        days == 0 -> stringResource(R.string.kakuyomu_publication_release_today)
-        else -> stringResource(
-            R.string.kakuyomu_publication_release_passed,
-            detail.releasedDateLabel,
-            -days,
-        )
-    }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(text = stringResource(R.string.kakuyomu_publication_product_info))
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                KakuyomuProductInfoRow(
-                    label = stringResource(
-                        if (detail.isUpcoming) R.string.kakuyomu_publication_release_date_upcoming
-                        else R.string.kakuyomu_publication_release_date,
-                    ),
-                    value = releaseValue,
-                )
-                KakuyomuProductInfoRow(
-                    label = stringResource(R.string.kakuyomu_publication_publisher),
-                    value = detail.publisherLabel,
-                )
-                KakuyomuProductInfoRow(
-                    label = stringResource(R.string.kakuyomu_publication_label),
-                    value = detail.labelName,
-                )
-                KakuyomuProductInfoRow(
-                    label = stringResource(R.string.kakuyomu_publication_format),
-                    value = detail.bookFormat,
-                )
-                KakuyomuProductInfoRow(
-                    label = stringResource(R.string.kakuyomu_publication_isbn),
-                    value = detail.isbn,
-                )
-                KakuyomuProductInfoRow(
-                    label = stringResource(R.string.kakuyomu_publication_price),
-                    value = detail.priceTag,
-                )
-            }
-        }
-    }
+/** 站点给的是 #RRGGBB 或 #AARRGGBB，解析不出来就用主题色。 */
+private fun parseHexColor(value: String): Color? {
+    val text = value.trim().removePrefix("#")
+    if (text.length != 6 && text.length != 8) return null
+    val parsed = text.toLongOrNull(16) ?: return null
+    return if (text.length == 6) Color(0xFF000000L or parsed) else Color(parsed)
 }
 
 @Composable
-private fun SourceWorkCard(
-    detail: KakuyomuPublicationDetail,
-    onOpenWork: (workId: String, title: String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(text = stringResource(R.string.kakuyomu_publication_source))
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = detail.sourceWorkTitle.ifBlank { detail.title },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val meta = buildList {
-                    if (detail.sourceWorkAuthorName.isNotBlank()) add(detail.sourceWorkAuthorName)
-                    if (detail.sourceWorkEpisodeCount > 0) {
-                        add(
-                            stringResource(
-                                R.string.kakuyomu_publication_source_episodes,
-                                detail.sourceWorkEpisodeCount,
-                            ),
-                        )
-                    }
-                }
-                if (meta.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = meta.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(onClick = { onOpenWork(detail.sourceWorkId, detail.sourceWorkTitle) }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.kakuyomu_publication_source_read))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RelatedSection(
-    publications: List<KakuyomuPublication>,
-    onOpenPublication: (slug: String, title: String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(
-            text = stringResource(R.string.kakuyomu_publication_related),
-            trailing = stringResource(R.string.kakuyomu_publication_count, publications.size),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyRow(
-            modifier = Modifier.height(RELATED_ROW_HEIGHT),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(items = publications, key = { publication -> publication.slug }) { publication ->
-                RelatedTile(
-                    publication = publication,
-                    onClick = { onOpenPublication(publication.slug, publication.title) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RelatedTile(
-    publication: KakuyomuPublication,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .width(96.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Box {
-            KakuyomuCoverImage(width = 96.dp, url = publication.coverUrl)
-            Box(modifier = Modifier.padding(4.dp)) {
-                KakuyomuPublicationKindBadge(kind = publication.kind)
-            }
-            if (publication.isUpcoming) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp),
-                ) {
-                    KakuyomuPublicationUpcomingBadge(
-                        container = MaterialTheme.colorScheme.primary,
-                        content = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = publication.title,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (publication.releaseStateLabel.isNotBlank()) {
-            Text(
-                text = publication.releaseStateLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SectionTitle(text: String, trailing: String = "") {
+internal fun SectionTitle(text: String, trailing: String = "") {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = text,
@@ -497,12 +304,4 @@ private fun SectionTitle(text: String, trailing: String = "") {
             )
         }
     }
-}
-
-/** 站点给的是 #RRGGBB 或 #AARRGGBB，解析不出来就用主题色。 */
-private fun parseHexColor(value: String): Color? {
-    val text = value.trim().removePrefix("#")
-    if (text.length != 6 && text.length != 8) return null
-    val parsed = text.toLongOrNull(16) ?: return null
-    return if (text.length == 6) Color(0xFF000000L or parsed) else Color(parsed)
 }
