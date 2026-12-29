@@ -2,27 +2,16 @@
 
 package com.Yunmeng.love.feature.kakuyomu
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -30,7 +19,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,16 +39,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
-import com.Yunmeng.love.ui.ExpressiveMenuSheet
-import com.Yunmeng.love.ui.ExpressiveFilterSheet
-import com.Yunmeng.love.ui.ExpressiveSheetActionRow
-import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
-import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
-import com.Yunmeng.love.ui.ExpressiveMenuGroup
-import com.Yunmeng.love.ui.ExpressiveMenuItem
-import com.Yunmeng.love.ui.ExpressiveMenuItemShape
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 
@@ -138,60 +117,17 @@ fun KakuyomuFavoritesScreen(
                 title = stringResource(R.string.kakuyomu_favorites_title),
                 onBack = onBack,
                 actions = {
-                        if (state.total > 0) {
-                            Text(
-                                text = stringResource(R.string.kakuyomu_favorites_count, state.total),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 4.dp),
-                            )
-                        }
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                enabled = state.total > 0,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
-                                )
-                            }
-                            ExpressiveFilterSheet(
-                                visible = menuExpanded,
-                                title = stringResource(R.string.kakuyomu_favorites_sort_tooltip),
-                                onDismissRequest = { menuExpanded = false },
-                            ) {
-                                KakuyomuFavoritesSort.entries.forEach { sort ->
-                                    ExpressiveSheetChoiceRow(
-                                        label = sortLabels.getValue(sort),
-                                        selected = state.sort == sort,
-                                        onClick = {
-                                            menuExpanded = false
-                                            viewModel.setSort(sort)
-                                        },
-                                    )
-                                }
-                                ExpressiveSwitchRow(
-                                    label = stringResource(R.string.kakuyomu_favorites_only_updated),
-                                    checked = state.onlyUpdated,
-                                    onCheckedChange = {
-                                        menuExpanded = false
-                                        viewModel.toggleOnlyUpdated()
-                                    },
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                                ExpressiveSheetActionRow(
-                                    label = stringResource(R.string.kakuyomu_favorites_clear),
-                                    onClick = {
-                                        menuExpanded = false
-                                        showClearConfirm = true
-                                    },
-                                    icon = Icons.Filled.Delete,
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                        }
+                        FavoriteTopBarActions(
+                            total = state.total,
+                            selectedSort = state.sort,
+                            onlyUpdated = state.onlyUpdated,
+                            sortLabels = sortLabels,
+                            menuExpanded = menuExpanded,
+                            onMenuExpandedChange = { menuExpanded = it },
+                            onSelectSort = viewModel::setSort,
+                            onToggleOnlyUpdated = viewModel::toggleOnlyUpdated,
+                            onClearRequest = { showClearConfirm = true },
+                        )
                 },
             )
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -231,95 +167,21 @@ fun KakuyomuFavoritesScreen(
                         )
 
                         // 与旧版一致：先看「只看有更新」这道筛选，再落到搜索无结果
-                        state.visible.isEmpty() -> {
-                            if (state.onlyUpdated) {
-                                FilteredEmptyState(onShowAll = { viewModel.setOnlyUpdated(false) })
-                            } else {
-                                EmptyState(
-                                    icon = Icons.Filled.SearchOff,
-                                    title = stringResource(
-                                        R.string.kakuyomu_favorites_no_result,
-                                        state.effectiveQuery,
-                                    ),
-                                    description = null,
-                                )
-                            }
-                        }
+                        state.visible.isEmpty() -> FavoritesEmptyBranch(
+                            onlyUpdated = state.onlyUpdated,
+                            effectiveQuery = state.effectiveQuery,
+                            onShowAll = { viewModel.setOnlyUpdated(false) },
+                        )
 
-                        else -> PullToRefreshBox(
-                            isRefreshing = state.refreshing,
+                        else -> FavoriteListSection(
+                            entries = state.visible,
+                            refreshing = state.refreshing,
                             onRefresh = viewModel::refresh,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    bottom = 32.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                cacheWindow = LazyLayoutCacheWindow(ahead = 240.dp, behind = 120.dp),
-                            ) {
-                                items(items = state.visible, key = { it.favorite.workId }) { entry ->
-                                    Box {
-                                        SwipeableFavoriteRow(
-                                            onClick = { onOpenWork(entry.favorite.workId) },
-                                            onLongClick = { actionTarget = entry.favorite },
-                                            onSwipeRemove = { viewModel.remove(entry.favorite) },
-                                        ) {
-                                            FavoriteRowContent(entry = entry, onRemove = { viewModel.remove(entry.favorite) })
-                                        }
-                                        // 菜单类入口统一从屏幕底部展开（ExpressiveMenuSheet），不再锚定触发控件，也不再叠加浮层卡片。
-                                        ExpressiveMenuSheet(
-                                            expanded = actionTarget?.workId == entry.favorite.workId,
-                                            onDismissRequest = { actionTarget = null },
-                                        ) {
-                                            ExpressiveMenuGroup(shapes = MenuDefaults.groupShape(0, 2)) {
-                                                ExpressiveMenuItem(
-                                                    onClick = {
-                                                        actionTarget = null
-                                                        onOpenWork(entry.favorite.workId)
-                                                    },
-                                                    text = {
-                                                        Text(stringResource(R.string.kakuyomu_favorites_open_work))
-                                                    },
-                                                    shape = ExpressiveMenuItemShape(0, 2),
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.Star,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                    },
-                                                )
-                                                ExpressiveMenuItem(
-                                                    onClick = {
-                                                        actionTarget = null
-                                                        viewModel.remove(entry.favorite)
-                                                    },
-                                                    text = {
-                                                        Text(
-                                                            text = stringResource(R.string.kakuyomu_unfavorite),
-                                                            color = MaterialTheme.colorScheme.error,
-                                                        )
-                                                    },
-                                                    shape = ExpressiveMenuItemShape(1, 2),
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.Delete,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(18.dp),
-                                                            tint = MaterialTheme.colorScheme.error,
-                                                        )
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            actionTarget = actionTarget,
+                            onActionTargetChange = { actionTarget = it },
+                            onOpenWork = onOpenWork,
+                            onRemove = viewModel::remove,
+                        )
                     }
                 }
             }
