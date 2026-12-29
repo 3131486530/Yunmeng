@@ -49,15 +49,9 @@ class KakuyomuEpisodeViewModel(
             // 从后一话往回翻进来时停在上一话的最后一页：页数要等分页完才知道，先用标记值占位。
             val fromNext = store.consumeEntryFromNextEpisode(workId, episodeId)
             val episodePage = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull()
-            // 顺序很关键：这一话有记住的页数就用它，包括「往回翻」的情况
-            // （往回翻时上次正好从末页离开，记住的就是末页）；
-            // 只有这一话从没读过（没有页数记录）才退回「从下一话翻进来就停末页」。
-            val page = when {
-                episodePage != null -> episodePage
-                fromNext -> LAST_PAGE
-                saved?.episodeId == episodeId -> saved.page
-                else -> 0
-            }
+            // 只认这一话自己记住的页码；没有记录就从头开始。
+            // 不再用「从下一话翻进来就停末页」的覆盖逻辑：那会盖掉记住的位置。
+            val page = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull() ?: 0
             _initialPage.value = page
             savedPage = page
             val result = runCatching {
@@ -89,22 +83,26 @@ class KakuyomuEpisodeViewModel(
 
     /** 阅读页翻到第 [page] 页时调用：页码变了才写盘。 */
     fun savePage(page: Int) {
-        val current = _state.value as? KakuyomuEpisodeUiState.Success ?: return
         val safe = page.coerceAtLeast(0)
-        if (current.content.index < 0 || safe == savedPage) return
+        if (safe == savedPage) return
         savedPage = safe
+        val current = _state.value as? KakuyomuEpisodeUiState.Success
         viewModelScope.launch {
-            store.saveProgress(
-                workId = workId,
-                progress = KakuyomuProgress(
-                    episodeId = episodeId,
-                    index = current.content.index,
-                    readAt = System.currentTimeMillis(),
-                    page = safe,
-                ),
-            )
-            // 按话各记一条页码，从下一话翻回来才能回到这一页而不是第一页。
-            store.saveEpisodePage(workId, episodeId, safe)
+            // 页码先单独落盘：进度写入即便失败或序号还没就绪，也不能把页码一起丢掉
+            runCatching { store.saveEpisodePage(workId, episodeId, safe) }
+            if (current != null && current.content.index >= 0) {
+                runCatching {
+                    store.saveProgress(
+                        workId = workId,
+                        progress = KakuyomuProgress(
+                            episodeId = episodeId,
+                            index = current.content.index,
+                            readAt = System.currentTimeMillis(),
+                            page = safe,
+                        ),
+                    )
+                }
+            }
         }
     }
 
