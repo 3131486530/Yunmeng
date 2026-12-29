@@ -134,11 +134,17 @@ class KakuyomuLocalStore(context: Context) {
         return if (value >= 0) value else null
     }
 
-    /** 记录某一话读到第几页，只保留最近 [EPISODE_PAGE_KEEP] 话。 */
-    fun saveEpisodePage(workId: String, episodeId: String, page: Int) {
-        if (workId.isEmpty() || episodeId.isEmpty()) return
+    /** 临时诊断：直接读盘上原始值，-1 表示这一话没有记录，-2 表示键为空。 */
+    fun readEpisodePageRaw(workId: String, episodeId: String): Int {
+        if (workId.isEmpty() || episodeId.isEmpty()) return -2
+        return pagePrefs.getInt(pageKey(workId, episodeId), -1)
+    }
+
+    /** 记录某一话读到第几页，只保留最近 [EPISODE_PAGE_KEEP] 话。返回是否真的写进去了。 */
+    fun saveEpisodePage(workId: String, episodeId: String, page: Int): Boolean {
+        if (workId.isEmpty() || episodeId.isEmpty()) return false
         // commit 同步落盘：不依赖协程，页面销毁也不会取消
-        pagePrefs.edit().putInt(pageKey(workId, episodeId), page.coerceAtLeast(0)).commit()
+        return pagePrefs.edit().putInt(pageKey(workId, episodeId), page.coerceAtLeast(0)).commit()
     }
 
     private fun pageKey(workId: String, episodeId: String) = "p_" + workId + "_" + episodeId

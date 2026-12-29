@@ -47,6 +47,18 @@ class KakuyomuEpisodeViewModel(
     private val _debugSavedPage = MutableStateFlow(-1)
     val debugSavedPage: StateFlow<Int> = _debugSavedPage.asStateFlow()
 
+    /** 临时诊断：进入时从盘上读到的原始值（-1 无记录，-2 键为空）。 */
+    private val _debugReadPage = MutableStateFlow(-9)
+    val debugReadPage: StateFlow<Int> = _debugReadPage.asStateFlow()
+
+    /** 临时诊断：最近一次写盘是否成功（1 成功，0 失败）。 */
+    private val _debugWriteOk = MutableStateFlow(-9)
+    val debugWriteOk: StateFlow<Int> = _debugWriteOk.asStateFlow()
+
+    /** 临时诊断：实际用于读写的键，workId/episodeId 各取末尾 6 位。 */
+    private val _debugKey = MutableStateFlow("")
+    val debugKey: StateFlow<String> = _debugKey.asStateFlow()
+
     init {
         load()
     }
@@ -57,10 +69,12 @@ class KakuyomuEpisodeViewModel(
             val saved = runCatching { store.readProgress(workId) }.getOrNull()
             // 从后一话往回翻进来时停在上一话的最后一页：页数要等分页完才知道，先用标记值占位。
             val fromNext = store.consumeEntryFromNextEpisode(workId, episodeId)
-            val episodePage = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull()
             // 只认这一话自己记住的页码；没有记录就从头开始。
             // 不再用「从下一话翻进来就停末页」的覆盖逻辑：那会盖掉记住的位置。
-            val page = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull() ?: 0
+            val rawPage = runCatching { store.readEpisodePageRaw(workId, episodeId) }.getOrDefault(-2)
+            val page = if (rawPage >= 0) rawPage else 0
+            _debugReadPage.value = rawPage
+            _debugKey.value = workId.takeLast(6) + "/" + episodeId.takeLast(6)
             _initialPage.value = page
             savedPage = page
             _debugSavedPage.value = page
@@ -100,9 +114,10 @@ class KakuyomuEpisodeViewModel(
         val current = _state.value as? KakuyomuEpisodeUiState.Success
         // 必须用不随 ViewModel 取消的作用域：翻完页马上退出页面时，viewModelScope 会被取消，
         // 写盘协程中途死掉，页码等于从未保存过——这正是「退出再进又回第一页」的原因。
+        // 页码在主线程同步落盘：不排队、不等协程，翻完立刻退出也不会丢
+        val written = runCatching { store.saveEpisodePage(workId, episodeId, safe) }.getOrDefault(false)
+        _debugWriteOk.value = if (written) 1 else 0
         appScope.launch {
-            // 页码先单独落盘：进度写入即便失败或序号还没就绪，也不能把页码一起丢掉
-            runCatching { store.saveEpisodePage(workId, episodeId, safe) }
             if (current != null && current.content.index >= 0) {
                 runCatching {
                     store.saveProgress(
