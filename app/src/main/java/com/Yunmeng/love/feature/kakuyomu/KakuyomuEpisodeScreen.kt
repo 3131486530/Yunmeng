@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,8 +113,8 @@ fun KakuyomuEpisodeScreen(
             viewModel.onPageTurned(ReaderPositionStore.read(context, workId, episodeId) ?: 0)
         }
     }
-    // 与章节编辑器的阅读模式一致：进入默认显示顶栏，点正文中部切换。
-    var chromeVisible by remember { mutableStateOf(true) }
+    // 进入阅读即沉浸：顶栏默认隐藏，点正文中部才唤出；换话重新回到隐藏。
+    var chromeVisible by rememberSaveable(episodeId) { mutableStateOf(false) }
     var commentsOpen by remember(episodeId) { mutableStateOf(false) }
     var catalogOpen by remember(episodeId) { mutableStateOf(false) }
     val catalogEpisodes = rememberEpisodeCatalog(workId = workId, enabled = catalogOpen)
