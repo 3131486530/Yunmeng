@@ -8,9 +8,6 @@ package com.Yunmeng.love.core.database.dao
  */
 private const val CHAPTER_CONTENT_CHUNK = 128 * 1024
 
-/** 一次能安全读出的最大正文长度，超过就认定为大章节。 */
-const val OVERSIZED_CHAPTER_THRESHOLD = 1_000_000
-
 suspend fun ChapterDao.readChapterContent(chapterId: Long): String {
     val total = contentLength(chapterId) ?: return ""
     if (total <= 0) return ""

@@ -65,7 +65,7 @@ class WriterViewModel(
     /** 把章节移入回收站。位置改写为作品内的最小值减一，腾出在架唯一位置且不影响排序。 */
     fun deleteChapter(chapterId: Long) {
         viewModelScope.launch {
-            val target = chapterDao.findByIdIncludingDeleted(chapterId) ?: return@launch
+            val target = chapterDao.findMetaIncludingDeleted(chapterId) ?: return@launch
             if (target.deletedAt != 0L) return@launch
             val now = System.currentTimeMillis()
             val recycledPosition = chapterDao.minPosition(novelId) - 1

@@ -171,6 +171,30 @@ abstract class YunmengDatabase : RoomDatabase() {
                         connection.execSQL("CREATE INDEX IF NOT EXISTS `index_graph_edges_to_node_id` ON `graph_edges` (`to_node_id`)")
                 }
         }
+
+        /**
+         * v6 -> v7：新增翻译缓存表。v7 升版时漏了这一条迁移，
+         * 旧版升级会因找不到迁移直接崩在 open 阶段；缓存可丢，建表用 IF NOT EXISTS 兜底。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `translation_cache` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`cache_key` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, " +
+                        "`origin` TEXT NOT NULL, " +
+                        "`translated` TEXT NOT NULL, " +
+                        "`char_count` INTEGER NOT NULL, " +
+                        "`created_at` INTEGER NOT NULL, " +
+                        "`accessed_at` INTEGER NOT NULL)",
+                )
+                connection.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_translation_cache_cache_key` ON `translation_cache` (`cache_key`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_translation_cache_origin` ON `translation_cache` (`origin`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_translation_cache_accessed_at` ON `translation_cache` (`accessed_at`)")
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -187,7 +211,7 @@ abstract class YunmengDatabase : RoomDatabase() {
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
     }
 }

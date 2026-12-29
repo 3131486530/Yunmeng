@@ -107,7 +107,7 @@ class ReadingViewModel(
     private suspend fun restoreProgress() {
         val saved = progressDao.find(novelId)
         val savedChapter = saved?.chapterId?.let { chapterDao.findMeta(it) }
-        val target = savedChapter ?: chapterDao.firstChapterOf(novelId)
+        val target = savedChapter ?: chapterDao.firstChapterMetaOf(novelId)
         if (target == null) {
             _currentChapterId.value = null
             _restoreParagraphIndex.value = 0

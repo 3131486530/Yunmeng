@@ -225,7 +225,7 @@ class SyncEngine(
         val keepIds = novelId == source.novel.id
         val chapterIdMap = HashMap<Long, Long>()
         source.chapters.forEach { chapter ->
-            val occupied = chapterDao.findByIdIncludingDeleted(chapter.id)
+            val occupied = chapterDao.findMetaIncludingDeleted(chapter.id)
             val id = if (keepIds && (occupied == null || occupied.novelId == novelId)) chapter.id else 0L
             val inserted = chapterDao.upsert(chapter.toEntity(novelId = novelId, id = id))
             chapterIdMap[chapter.id] = inserted

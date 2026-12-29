@@ -19,8 +19,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ChapterDao {
 
-    @Query("SELECT * FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
-    fun observeAll(): Flow<List<ChapterEntity>>
+    /** 全书章节元信息，正文列用空串占位，避免列表查询把正文读进游标。 */
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
     fun observeAllMeta(): Flow<List<ChapterEntity>>
 
@@ -34,9 +33,6 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
     suspend fun listByNovelWithContent(novelId: Long): List<ChapterEntity>
 
-    @Query("SELECT * FROM chapters WHERE id = :id AND deleted_at = 0")
-    suspend fun findById(id: Long): ChapterEntity?
-
     /** 只取章节元信息，不含正文：正文可能远超游标窗口，写回时由调用方另行提供。 */
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE id = :id AND deleted_at = 0")
     suspend fun findMeta(id: Long): ChapterEntity?
@@ -49,16 +45,16 @@ interface ChapterDao {
     @Query("SELECT substr(content, :start, :length) FROM chapters WHERE id = :id")
     suspend fun contentChunk(id: Long, start: Int, length: Int): String?
 
-    /** 正文超过阈值的章节，导入大文件或历史数据可能命中。 */
-    @Query("SELECT id FROM chapters WHERE length(content) > :threshold")
-    suspend fun oversizedChapterIds(threshold: Int): List<Long>
+    /**
+     * 含回收站内的章节，只取元信息：删除、恢复与同步合并都只看 novel_id / deleted_at，
+     * 读全列会在正文数 MB 的超大章节上触发 CursorWindow 上限。
+     */
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE id = :id")
+    suspend fun findMetaIncludingDeleted(id: Long): ChapterEntity?
 
-    /** 含回收站内的章节，恢复与彻底删除时需要。 */
-    @Query("SELECT * FROM chapters WHERE id = :id")
-    suspend fun findByIdIncludingDeleted(id: Long): ChapterEntity?
-
-    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC LIMIT 1")
-    suspend fun firstChapterOf(novelId: Long): ChapterEntity?
+    /** 作品首章元信息，正文由分段读取另外取。 */
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC LIMIT 1")
+    suspend fun firstChapterMetaOf(novelId: Long): ChapterEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(chapter: ChapterEntity): Long
