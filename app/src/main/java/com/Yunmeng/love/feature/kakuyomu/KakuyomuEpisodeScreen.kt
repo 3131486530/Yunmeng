@@ -497,8 +497,11 @@ private fun EpisodeReaderBody(
             }
         }
     }
-    LaunchedEffect(pageIndex, restored) {
-        if (restored) onPageChanged(pageIndex)
+    // 每次页码变化都落盘：退出或换设备回来才能回到这一页。
+    // 原来看 restored，一旦分页未就绪就永远不保存，页数笔记等于没记。
+    LaunchedEffect(pageIndex) {
+        onPageChanged(pageIndex)
+    }
     }
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
