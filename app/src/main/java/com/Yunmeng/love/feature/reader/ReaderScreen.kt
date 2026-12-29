@@ -352,8 +352,10 @@ fun ReadingScreen(
     }
 
     fun saveCurrentPage() {
-        val page = pages.getOrNull(pageIndex) ?: return
         val chapterId = currentChapter?.id ?: return
+        // 分页还没跟上这一章时（换章途中屏幕上仍是上一章），这一页码不属于当前章，不能落盘
+        if (!session.isReady(chapterId)) return
+        val page = pages.getOrNull(pageIndex) ?: return
         // 页码就是这一章的阅读位置，落在与轻小说共用的位置存储里；段落索引仍写进 Room。
         ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
         viewModel.saveProgressNow(page.paragraphIndex)
@@ -387,9 +389,12 @@ fun ReadingScreen(
         anchorOffset = page.startOffset
     }
 
-    LaunchedEffect(pageIndex, pages, currentChapter?.id) {
-        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+    LaunchedEffect(pageIndex, pages, currentChapter?.id, session.pagesKey) {
         val chapterId = currentChapter?.id ?: return@LaunchedEffect
+        // 换章途中分页结果还属于上一章，这一页码不能写进当前章的位置：
+        // 否则「第一章 27 页翻到第二章 13 页」会把第二章的页码记成第一章读到第 13 页。
+        if (!session.isReady(chapterId)) return@LaunchedEffect
+        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
         // 页码先落位置存储（内存即刻生效，进程被杀也不丢），段落索引随后防抖写进 Room，
         // 供作品页「继续阅读」与同步使用。
         ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
