@@ -62,6 +62,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.crash.CrashArchive
 import com.Yunmeng.love.core.editor.EditorFontCatalog
+import com.Yunmeng.love.core.sync.SyncSettings
 import com.Yunmeng.love.core.theme.AppearanceSettings
 import com.Yunmeng.love.core.theme.INTERFACE_FONT_SCALE_MAX
 import com.Yunmeng.love.core.theme.INTERFACE_FONT_SCALE_MIN
@@ -70,6 +71,7 @@ import com.Yunmeng.love.core.theme.INTERFACE_TEXT_COLOR_FOLLOW_THEME
 import com.Yunmeng.love.core.theme.InterfaceTextColor
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.core.theme.ThemePalette
+import com.Yunmeng.love.core.translate.TranslateSettings
 import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.editor.EditorColorPanel
 import com.Yunmeng.love.feature.editor.EditorFontSelector
@@ -545,6 +547,247 @@ internal fun InterfaceFontSheet(
                     imageVector = Icons.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SyncSection(
+    syncViewModel: SyncSettingsViewModel,
+    syncDraft: SyncSettings,
+    syncStatus: SyncStatus,
+    lastSyncAt: Long,
+) {
+    Text(
+        text = stringResource(R.string.settings_section_sync),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.settings_sync_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = syncDraft.serverUrl,
+                onValueChange = syncViewModel::setServerUrl,
+                label = { Text(text = stringResource(R.string.settings_sync_server)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = syncDraft.username,
+                onValueChange = syncViewModel::setUsername,
+                label = { Text(text = stringResource(R.string.settings_sync_username)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = syncDraft.password,
+                onValueChange = syncViewModel::setPassword,
+                label = { Text(text = stringResource(R.string.settings_sync_password)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = syncDraft.fileName,
+                onValueChange = syncViewModel::setFileName,
+                label = { Text(text = stringResource(R.string.settings_sync_file)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val syncBusy = syncStatus is SyncStatus.Running
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = syncViewModel::testConnection,
+                    enabled = !syncBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_sync_test))
+                }
+                Button(
+                    onClick = syncViewModel::smartSync,
+                    enabled = !syncBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_sync_now))
+                }
+                if (syncBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = syncViewModel::uploadLocal,
+                    enabled = !syncBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_sync_upload))
+                }
+                TextButton(
+                    onClick = syncViewModel::downloadRemote,
+                    enabled = !syncBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_sync_download))
+                }
+            }
+            val statusText = when (val state = syncStatus) {
+                is SyncStatus.Idle -> null
+                is SyncStatus.Running -> state.label
+                is SyncStatus.Done -> state.message
+                is SyncStatus.Failed -> state.message
+            }
+            if (statusText != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncStatus is SyncStatus.Failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (lastSyncAt <= 0L) {
+                    stringResource(R.string.settings_sync_never)
+                } else {
+                    stringResource(
+                        R.string.settings_sync_last,
+                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .format(Date(lastSyncAt)),
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TranslateSection(
+    translateViewModel: TranslateSettingsViewModel,
+    translateDraft: TranslateSettings,
+    translateStatus: TranslateStatus,
+) {
+    Text(
+        text = stringResource(R.string.settings_section_translate),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.settings_translate_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = translateDraft.endpoint,
+                onValueChange = translateViewModel::setEndpoint,
+                label = { Text(text = stringResource(R.string.settings_translate_endpoint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = translateDraft.model,
+                onValueChange = translateViewModel::setModel,
+                label = { Text(text = stringResource(R.string.settings_translate_model)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = translateDraft.apiKey,
+                onValueChange = translateViewModel::setApiKey,
+                label = { Text(text = stringResource(R.string.settings_translate_key)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = translateDraft.targetLanguage,
+                onValueChange = translateViewModel::setTargetLanguage,
+                label = { Text(text = stringResource(R.string.settings_translate_target)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = translateDraft.requestsPerMinute.toString(),
+                onValueChange = translateViewModel::setRequestsPerMinute,
+                label = { Text(text = stringResource(R.string.settings_translate_rpm)) },
+                supportingText = {
+                    Text(text = stringResource(R.string.settings_translate_rpm_hint))
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val translateBusy = translateStatus is TranslateStatus.Running ||
+                translateStatus is TranslateStatus.Queued
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = translateViewModel::saveAndTest,
+                    enabled = !translateBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_translate_test))
+                }
+                if (translateBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+            val translateStatusText = when (val state = translateStatus) {
+                is TranslateStatus.Idle -> null
+                is TranslateStatus.Running -> stringResource(R.string.settings_translate_running)
+                is TranslateStatus.Queued -> stringResource(
+                    R.string.settings_translate_queued,
+                    state.waitSeconds,
+                )
+                is TranslateStatus.Done -> state.message
+                is TranslateStatus.Failed -> state.message
+            }
+            if (translateStatusText != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = translateStatusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (translateStatus is TranslateStatus.Failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }
