@@ -99,6 +99,12 @@ fun KakuyomuEpisodeScreen(
     val debugRead by viewModel.debugReadPage.collectAsStateWithLifecycle()
     val debugWrite by viewModel.debugWriteOk.collectAsStateWithLifecycle()
     val debugKey by viewModel.debugKey.collectAsStateWithLifecycle()
+    val debugEnter by viewModel.debugEnterCount.collectAsStateWithLifecycle()
+    // 每次进入阅读页都重读一次盘上页码：ViewModel 不随页面退出而销毁时，init 里的一次性读取不会重跑，
+    // initialPage 会永远停在第一次进入时的 0，表现就是「页码存住了，再进来还是第一页」。
+    LaunchedEffect(workId, episodeId) {
+        viewModel.refreshSavedPageOnEnter()
+    }
     val content = (state as? KakuyomuEpisodeUiState.Success)?.content
     // 标题与整章正文在同一个请求里翻好，顶栏标题也用译文。
     val display = rememberEpisodeDisplay(
@@ -178,6 +184,7 @@ fun KakuyomuEpisodeScreen(
                                 debugRead = debugRead,
                                 debugWrite = debugWrite,
                                 debugKey = debugKey,
+                                debugEnter = debugEnter,
                                 content = current.content,
                                 workId = workId,
                                 text = display.text,
@@ -463,6 +470,7 @@ private fun EpisodeReaderBody(
     debugRead: Int,
     debugWrite: Int,
     debugKey: String,
+    debugEnter: Int,
     onPageChanged: (Int) -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onMarkEntryFromNext: (episodeId: String) -> Unit,
@@ -557,7 +565,7 @@ private fun EpisodeReaderBody(
         bottomPadding = 0.dp,
         footer = { index, count ->
             Text(
-                text = "初$initialPage 存$debugSaved 读$debugRead 写$debugWrite",
+                text = "进$debugEnter 初$initialPage 存$debugSaved 读$debugRead 写$debugWrite",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(end = 8.dp),

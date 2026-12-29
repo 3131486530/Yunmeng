@@ -59,6 +59,10 @@ class KakuyomuEpisodeViewModel(
     private val _debugKey = MutableStateFlow("")
     val debugKey: StateFlow<String> = _debugKey.asStateFlow()
 
+    /** 临时诊断：进入阅读页的次数，用来确认每次进入是否真的重读了盘上页码。 */
+    private val _debugEnterCount = MutableStateFlow(0)
+    val debugEnterCount: StateFlow<Int> = _debugEnterCount.asStateFlow()
+
     init {
         load()
     }
@@ -105,6 +109,25 @@ class KakuyomuEpisodeViewModel(
         }
     }
 
+    /**
+     * 每次进入阅读页都重读一次盘上的页码。
+     *
+     * Navigation 3 下同一路由的 ViewModel 不一定随页面退出而销毁，init 里的一次性读取不会重跑，
+     * initialPage 就会永远停在第一次进入时的值——表现为「页码存住了，再进来还是第一页」。
+     */
+    fun refreshSavedPageOnEnter() {
+        _debugEnterCount.value = _debugEnterCount.value + 1
+        val raw = runCatching { store.readEpisodePageRaw(workId, episodeId) }.getOrDefault(-2)
+        _debugReadPage.value = raw
+        _debugWriteOk.value = -9
+        _debugKey.value = workId.takeLast(6) + "/" + episodeId.takeLast(6)
+        // 盘上有记录才恢复；没有记录就从头看，别把内存里上一次的页码当成本次的位置。
+        val restored = if (raw >= 0) raw else 0
+        savedPage = restored
+        _debugSavedPage.value = restored
+        _initialPage.value = restored
+    }
+
     /** 阅读页翻到第 [page] 页时调用：页码变了才写盘。 */
     fun savePage(page: Int) {
         val safe = page.coerceAtLeast(0)
@@ -116,7 +139,12 @@ class KakuyomuEpisodeViewModel(
         // 写盘协程中途死掉，页码等于从未保存过——这正是「退出再进又回第一页」的原因。
         // 页码在主线程同步落盘：不排队、不等协程，翻完立刻退出也不会丢
         val written = runCatching { store.saveEpisodePage(workId, episodeId, safe) }.getOrDefault(false)
-        _debugWriteOk.value = if (written) 1 else 0
+        // 写后立刻回读：确认盘上真的是这个页码，而不是只有内存里的值
+        _debugWriteOk.value = if (written) {
+            runCatching { store.readEpisodePageRaw(workId, episodeId) }.getOrDefault(-2)
+        } else {
+            -1
+        }
         appScope.launch {
             if (current != null && current.content.index >= 0) {
                 runCatching {
