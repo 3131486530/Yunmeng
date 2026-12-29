@@ -1,6 +1,7 @@
 package com.Yunmeng.love.core.sync
 
 import com.Yunmeng.love.core.database.dao.ChapterDao
+import com.Yunmeng.love.core.database.dao.readChapterContent
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.NovelDao
@@ -47,7 +48,10 @@ class SyncEngine(
     suspend fun exportLocal(deviceName: String): SyncSnapshot {
         val novels = novelDao.observeAllIncludingDeleted().first()
         val payload = novels.map { novel ->
-            val chapters = chapterDao.listByNovelWithContent(novel.id)
+            // 正文按 128KB 分块读：单行超 CursorWindow 上限时整行 SELECT 会直接抛 SQLiteBlobTooBigException。
+            val chapters = chapterDao.listByNovel(novel.id).map { meta ->
+                meta.copy(content = chapterDao.readChapterContent(meta.id))
+            }
             val outline = outlineNodeDao.listByNovel(novel.id)
             val nodes = graphDao.listNodes(novel.id)
             val edges = graphDao.observeEdges(novel.id).first()

@@ -29,10 +29,6 @@ interface ChapterDao {
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
     suspend fun listByNovel(novelId: Long): List<ChapterEntity>
 
-    /** 同步导出需要完整正文，单独保留原查询，避免被列表接口的投影波及。 */
-    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
-    suspend fun listByNovelWithContent(novelId: Long): List<ChapterEntity>
-
     /** 只取章节元信息，不含正文：正文可能远超游标窗口，写回时由调用方另行提供。 */
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE id = :id AND deleted_at = 0")
     suspend fun findMeta(id: Long): ChapterEntity?
