@@ -504,15 +504,9 @@ private fun EpisodeReaderBody(
     }
     // 每次页码变化都落盘：退出或换设备回来才能回到这一页。
     // 原来看 restored，一旦分页未就绪就永远不保存，页数笔记等于没记。
-    LaunchedEffect(pageIndex) {
-        onPageChanged(pageIndex)
-    }
-    // 退出这一话时再同步保存一次当前页码：翻页后立刻返回的场景下，
-    // 上面那个副作用可能还没轮到执行，页面就已经没了。
-    val latestPageIndex by rememberUpdatedState(pageIndex)
-    DisposableEffect(Unit) {
-        onDispose { onPageChanged(latestPageIndex) }
-    }
+    // 只在「用户真的翻页」时保存。
+    // 原来监听 pageIndex 变化就保存，但刚进页面时 pageIndex 还是 0，
+    // 会立刻把记住的页数覆盖成 0——这就是退出再进总是第一页的原因。
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
         bodyStyle = readerStyles.bodyStyle,
@@ -524,6 +518,8 @@ private fun EpisodeReaderBody(
         onRequestPage = { delta ->
             if (paging.turn(delta)) {
                 pinnedToLastPage = false
+                // 用户自己翻页，立刻记住这一页
+                onPageChanged(paging.pageIndex)
             } else {
                 val next = content.next
                 val previous = content.previous
