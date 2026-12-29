@@ -175,6 +175,9 @@ fun KakuyomuEpisodeScreen(
                         is KakuyomuEpisodeUiState.Success -> {
                             EpisodeReaderBody(
                                 debugSaved = debugSaved,
+                                debugRead = debugRead,
+                                debugWrite = debugWrite,
+                                debugKey = debugKey,
                                 content = current.content,
                                 workId = workId,
                                 text = display.text,
@@ -457,6 +460,9 @@ private fun EpisodeReaderBody(
     text: String,
     initialPage: Int,
     debugSaved: Int,
+    debugRead: Int,
+    debugWrite: Int,
+    debugKey: String,
     onPageChanged: (Int) -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onMarkEntryFromNext: (episodeId: String) -> Unit,
