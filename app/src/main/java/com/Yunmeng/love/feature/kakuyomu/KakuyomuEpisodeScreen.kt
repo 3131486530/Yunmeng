@@ -477,7 +477,19 @@ private fun EpisodeReaderBody(
         lineRuleColor = readerStyles.lineRuleColor,
         pageIndex = session.pageIndex,
         emptyText = stringResource(R.string.reader_chapter_empty),
-        onPaginated = { paginated -> session.onPages(paginated) },
+        onPaginated = { paginated ->
+            session.onPages(paginated)
+            if (session.pages.isNotEmpty()) {
+                // 结算出来的这一页就是屏幕上正在显示的那一页，直接记下来。
+                // 以前只有「用户翻页成功」才写盘，跨话翻到上一话后停在末页而不翻，这一话就被当成没读过，
+                // 返回后再进来还是原来那一话，要再翻一次才记上。
+                val settled = session.pageIndex
+                if (ReaderPositionStore.read(context, workId, episodeId) != settled) {
+                    ReaderPositionStore.save(context, workId, episodeId, settled)
+                    onPageTurned(settled)
+                }
+            }
+        },
         onRequestPage = { delta ->
             // 分页没就绪时不能当成翻到边界，否则一进页面就被带去下一话。
             if (session.pages.isNotEmpty()) {

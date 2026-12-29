@@ -75,16 +75,20 @@ class KakuyomuEpisodeViewModel(
                 val previous = runCatching { store.readProgress(workId) }.getOrNull()
                 val keepPage = if (previous?.episodeId == episodeId) previous.page else 0
                 writtenPage = keepPage
-                runCatching {
-                    store.saveProgress(
-                        workId = workId,
-                        progress = KakuyomuProgress(
-                            episodeId = episodeId,
-                            index = content.index,
-                            readAt = System.currentTimeMillis(),
-                            page = keepPage,
-                        ),
-                    )
+                // 写盘不能挂在 viewModelScope 上：跨话翻到上一话后马上返回，ViewModel 被清掉，
+                // 这一条「读到这一话」就会随协程一起取消，表现为第一次跨话回翻的进度不记、第二次才记。
+                progressScope.launch {
+                    runCatching {
+                        store.saveProgress(
+                            workId = workId,
+                            progress = KakuyomuProgress(
+                                episodeId = episodeId,
+                                index = content.index,
+                                readAt = System.currentTimeMillis(),
+                                page = keepPage,
+                            ),
+                        )
+                    }
                 }
             }
         }

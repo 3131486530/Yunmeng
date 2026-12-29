@@ -128,16 +128,12 @@ fun KakuyomuFavoritesScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    // 从作品页回来时进度可能刚被写过，重新读一遍再显示；首次进入的 ON_RESUME 跳过
-    var enteredOnce by remember { mutableStateOf(false) }
+    // 从作品页回来时进度可能刚被写过，每次都重读一遍；首次进入也要读，
+    // 「首次跳过、第二次才刷新」在返回场景下恰好漏掉需要刷新的那一次。
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
-            if (enteredOnce) {
-                viewModel.refresh()
-            } else {
-                enteredOnce = true
-            }
+            viewModel.refreshQuiet()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

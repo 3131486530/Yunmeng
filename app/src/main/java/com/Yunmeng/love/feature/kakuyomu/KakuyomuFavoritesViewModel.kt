@@ -180,6 +180,20 @@ class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewMo
         }
     }
 
+    /**
+     * 从作品页返回时的静默刷新：只重读进度并重排列表，不显示下拉刷新指示。
+     *
+     * 进度是别的页面刚写下的，本页在 init 里只读过一次；Navigation 3 下返回不会重建 ViewModel，
+     * 不重读就会一直显示旧的读到第几话。
+     */
+    fun refreshQuiet() {
+        viewModelScope.launch {
+            progressCache.clear()
+            loadMissingProgress(items)
+            rebuild()
+        }
+    }
+
     private suspend fun loadMissingProgress(latest: List<KakuyomuFavorite>) {
         val keep = latest.map { it.workId }.toSet()
         progressCache.keys.retainAll(keep)
