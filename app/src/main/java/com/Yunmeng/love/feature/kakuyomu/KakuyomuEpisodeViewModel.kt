@@ -10,6 +10,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,14 +47,46 @@ class KakuyomuEpisodeViewModel(
     private val _state = MutableStateFlow<KakuyomuEpisodeUiState>(KakuyomuEpisodeUiState.Loading)
     val state: StateFlow<KakuyomuEpisodeUiState> = _state.asStateFlow()
 
-    /** 该话在整本目录里的下标，取不到时为 -1。 */
+    /** 该话在整本目录里的下标，取不到时为 -1。写盘线程也要读，故加可见性修饰。 */
+    @Volatile
     private var episodeIndex = -1
 
-    /** 最近一次随进度写下的页码，避免同一页反复写。 */
-    private var writtenPage = -1
+    /**
+     * 页码写入队列：按到达顺序串行写盘，后到的页会顶掉还没写的页，并发时不会把旧页写回去。
+     *
+     * 是否真的需要写，一律以盘上进度为准判断，不做内存去重——同一话的 ViewModel 会被 Activity
+     * 复用，内存里记的「上次写的页」在别的页面改过进度以后已经不代表盘上状态。
+     */
+    private val pageQueue = Channel<Int>(Channel.CONFLATED)
 
     init {
         load()
+        progressScope.launch {
+            for (page in pageQueue) {
+                runCatching { writeProgress(page) }
+            }
+        }
+    }
+
+    /** 把「读到第 [page] 页」写进作品进度；盘上已经是这一话这一页就跳过。 */
+    private suspend fun writeProgress(page: Int) {
+        val index = episodeIndex
+        if (index < 0) return
+        val persisted = runCatching { store.readProgress(workId) }.getOrNull()
+        val unchanged = persisted != null &&
+            persisted.episodeId == episodeId &&
+            persisted.index == index &&
+            persisted.page == page
+        if (unchanged) return
+        store.saveProgress(
+            workId = workId,
+            progress = KakuyomuProgress(
+                episodeId = episodeId,
+                index = index,
+                readAt = System.currentTimeMillis(),
+                page = page,
+            ),
+        )
     }
 
     fun load() {
@@ -74,22 +107,9 @@ class KakuyomuEpisodeViewModel(
                 // 记录「读到这一话」，但不能把已经记住的页码顺手抹成 0：同一话沿用原页码，换话才是新起点。
                 val previous = runCatching { store.readProgress(workId) }.getOrNull()
                 val keepPage = if (previous?.episodeId == episodeId) previous.page else 0
-                writtenPage = keepPage
                 // 写盘不能挂在 viewModelScope 上：跨话翻到上一话后马上返回，ViewModel 被清掉，
                 // 这一条「读到这一话」就会随协程一起取消，表现为第一次跨话回翻的进度不记、第二次才记。
-                progressScope.launch {
-                    runCatching {
-                        store.saveProgress(
-                            workId = workId,
-                            progress = KakuyomuProgress(
-                                episodeId = episodeId,
-                                index = content.index,
-                                readAt = System.currentTimeMillis(),
-                                page = keepPage,
-                            ),
-                        )
-                    }
-                }
+                pageQueue.trySend(keepPage)
             }
         }
     }
@@ -101,24 +121,10 @@ class KakuyomuEpisodeViewModel(
      * 所以即使这里排队失败，重新进来仍然回到正确页。
      */
     fun onPageTurned(page: Int) {
-        val safe = page.coerceAtLeast(0)
-        if (safe == writtenPage) return
-        writtenPage = safe
-        val index = episodeIndex
-        if (index < 0) return
-        progressScope.launch {
-            runCatching {
-                store.saveProgress(
-                    workId = workId,
-                    progress = KakuyomuProgress(
-                        episodeId = episodeId,
-                        index = index,
-                        readAt = System.currentTimeMillis(),
-                        page = safe,
-                    ),
-                )
-            }
-        }
+        // 一律排队、由 writeProgress 对盘上进度做比较：Navigation 3 下同一话的 ViewModel 被 Activity
+        // 持有，跨话回翻再次进入这一话时既不重建也不跑 init，「读到这一话」只在新建时写过一次，
+        // 那一次进入就漏记，继续阅读仍停在原来那一话，要多翻一次才补上。
+        pageQueue.trySend(page.coerceAtLeast(0))
     }
 }
 

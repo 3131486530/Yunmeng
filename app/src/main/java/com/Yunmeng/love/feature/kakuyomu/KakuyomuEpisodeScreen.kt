@@ -103,6 +103,14 @@ fun KakuyomuEpisodeScreen(
         source = content?.text.orEmpty(),
     )
     val title = display.title.ifBlank { initialTitle }
+    // 正文一到手就先记一次「读到这一话」：跨话回翻再次进入这一话时 ViewModel 被 Activity 复用，
+    // init 不再执行，只在分页结算时记的话，分页还没跑完就返回仍会漏记，继续阅读留在原来那一话。
+    val context = LocalContext.current
+    LaunchedEffect(workId, episodeId, content != null) {
+        if (content != null) {
+            viewModel.onPageTurned(ReaderPositionStore.read(context, workId, episodeId))
+        }
+    }
     // 与章节编辑器的阅读模式一致：进入默认显示顶栏，点正文中部切换。
     var chromeVisible by remember { mutableStateOf(true) }
     var commentsOpen by remember(episodeId) { mutableStateOf(false) }
@@ -486,8 +494,11 @@ private fun EpisodeReaderBody(
                 val settled = session.pageIndex
                 if (ReaderPositionStore.read(context, workId, episodeId) != settled) {
                     ReaderPositionStore.save(context, workId, episodeId, settled)
-                    onPageTurned(settled)
                 }
+                // 结算页就是屏幕上显示的那一页，无论阅读位置有没有变化都要对账一次进度：
+                // 位置存储早就记着这一话的页码时，如果跟着跳过回调，跨话回到这一话就不会被记成
+                // 「读到这一话」，继续阅读于是仍进原来那一话。
+                onPageTurned(settled)
             }
         },
         onRequestPage = { delta ->
