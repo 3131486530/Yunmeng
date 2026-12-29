@@ -228,33 +228,13 @@ fun SettingsScreen(
                     )
                 }
             }
-            ExpressiveMenuSheet(
+            ThemeSheet(
                 expanded = showThemeSheet,
-                onDismissRequest = { showThemeSheet = false },
-                title = stringResource(R.string.settings_theme),
-            ) {
-                ThemeMode.entries.forEach { mode ->
-                    ExpressiveSheetChoiceRow(
-                        label = stringResource(modeLabelRes(mode)),
-                        selected = appearance.mode == mode,
-                        onClick = { appearanceViewModel.setMode(mode) },
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.settings_theme_palette),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
-                )
-                ThemePalette.entries.forEach { palette ->
-                    ExpressiveSheetChoiceRow(
-                        label = stringResource(paletteLabelRes(palette)),
-                        selected = appearance.palette == palette,
-                        onClick = { appearanceViewModel.setPalette(palette) },
-                    )
-                }
-            }
+                appearance = appearance,
+                onDismiss = { showThemeSheet = false },
+                onSelectMode = appearanceViewModel::setMode,
+                onSelectPalette = appearanceViewModel::setPalette,
+            )
             InterfaceFontSheet(
                 expanded = showFontSheet,
                 appearance = appearance,
