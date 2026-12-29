@@ -123,17 +123,12 @@ fun KakuyomuWorkScreen(
     val favorite by viewModel.favorite.collectAsStateWithLifecycle()
     val publications by viewModel.publications.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // 从阅读页回到作品页时，进度是在阅读页里写进去的，必须重读本地才能把「开始阅读」换成「继续阅读」；
-    // 首次进入的 ON_RESUME 交给 ViewModel 的 init，不重复读。
-    var resumedOnce by remember { mutableStateOf(false) }
+    // 从阅读页回到作品页时，进度是在阅读页里写进去的，必须重读本地才能把「开始阅读」换成「继续阅读」。
+    // Navigation 3 的场景生命周期在转场结束时会回到 RESUMED，被盖住的作品页会被移出组合，
+    // 因此这里不做「首次跳过」：每次 RESUMED 都重读一次，读者路径上多读一次本地进度没有成本。
     DisposableEffect(viewModel, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
-            if (resumedOnce) {
-                viewModel.refreshLocal()
-            } else {
-                resumedOnce = true
-            }
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshLocal()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
