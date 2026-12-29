@@ -74,6 +74,7 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPositionStore
+import com.Yunmeng.love.core.reader.ReadingEntry
 import com.Yunmeng.love.core.reader.ReadingSession
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
@@ -287,12 +288,20 @@ fun ReadingScreen(
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
 
+    // 本次换章落在哪一页：单章阅读（进入阅读模式、编辑器点读、目录选章）按这一章记住的页码；
+    // 连续阅读跨章时，从末页翻到下一章从第一页开始，从第一页翻回上一章停在末页。
+    var entryIntent by remember { mutableStateOf(ReadingEntry.Restore) }
+
     // 换章时把会话跟到这一章，并同步读出这一章上次读到的页码：位置以页为准，先读盘再定位。
+    // 续读意图只对这一次换章生效，用掉就清掉，避免影响之后的目录选章等入口。
     LaunchedEffect(currentChapter?.id) {
         val chapterId = currentChapter?.id ?: return@LaunchedEffect
+        val intent = entryIntent
+        entryIntent = ReadingEntry.Restore
         session.followContent(
             contentId = chapterId.toString(),
             restoredPage = ReaderPositionStore.read(context, novelId, chapterId),
+            intent = intent,
         )
     }
 
@@ -305,8 +314,14 @@ fun ReadingScreen(
         shownChapterId = textChapterId
         shownChapterText = text
         if (isNewChapter && session.isReady(textChapterId)) {
-            // 分页已跟上才定位，否则交给下面的收敛逻辑，避免用旧分页算页码
-            session.settle(session.restoredPage ?: 0)
+            // 分页已跟上才定位，否则交给下面的收敛逻辑，避免用旧分页算页码。
+            // 落点顺序与分页结算一致：续读意图 > 这一章记着的页码 > 第一页。
+            val target = when (session.entryIntent) {
+                ReadingEntry.FirstPage -> 0
+                ReadingEntry.LastPage -> session.pages.lastIndex.coerceAtLeast(0)
+                ReadingEntry.Restore -> session.restoredPage ?: 0
+            }
+            session.settle(target)
         }
     }
 
@@ -369,12 +384,13 @@ fun ReadingScreen(
         if (session.turn(delta) != null) return
         if (delta > 0) {
             if (!canGoNext) return
-            session.dropLastPageFlag()
+            // 连续阅读从末页翻到下一章：下一章从第一页开始，不接着这一章记着的页码
+            entryIntent = ReadingEntry.FirstPage
             viewModel.nextChapter()
         } else {
             if (!canGoPrevious) return
-            // 回翻上一章要停在它的末页
-            session.requestLastPage()
+            // 连续阅读从第一页翻回上一章：上一章停在末页，同样不看它自己记着的页码
+            entryIntent = ReadingEntry.LastPage
             viewModel.previousChapter()
         }
     }
@@ -418,19 +434,23 @@ fun ReadingScreen(
         }
         val chapterChanged = lastChapterId != chapterId
         lastChapterId = chapterId
-        // 换章落点优先取这一章上次读到的页码；没记过页码（老进度）才回退到段落索引换算，
-        // 保证旧数据照样能定位上去。
-        val restored = if (chapterChanged) session.restoredPage else null
-        val targetIndex = if (restored != null) {
-            restored.coerceIn(0, pages.lastIndex)
-        } else {
-            val targetOffset = if (chapterChanged) {
-                val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
-                paragraphStarts[paragraphIndex]
-            } else {
-                anchorOffset
+        // 换章落点顺序：续读意图（跨章从末页翻过来的从第一页开始、翻回去的停末页）>
+        // 这一章上次读到的页码 > 老进度的段落索引换算，保证旧数据照样能定位上去。
+        val entry = session.entryIntent
+        val restored = if (chapterChanged && entry == ReadingEntry.Restore) session.restoredPage else null
+        val targetIndex = when {
+            chapterChanged && entry == ReadingEntry.FirstPage -> 0
+            chapterChanged && entry == ReadingEntry.LastPage -> pages.lastIndex
+            restored != null -> restored.coerceIn(0, pages.lastIndex)
+            else -> {
+                val targetOffset = if (chapterChanged) {
+                    val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
+                    paragraphStarts[paragraphIndex]
+                } else {
+                    anchorOffset
+                }
+                pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
             }
-            pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
         }
         session.settle(targetIndex)
     }
@@ -506,7 +526,8 @@ fun ReadingScreen(
                                         onClose = { showToc = false },
                                         onPick = { chapterId ->
                                             showToc = false
-                                            session.dropLastPageFlag()
+                                            // 目录选章是单章阅读，按这一章记住的页码进入
+                                            entryIntent = ReadingEntry.Restore
                                             viewModel.openChapter(chapterId)
                                         },
                                     )

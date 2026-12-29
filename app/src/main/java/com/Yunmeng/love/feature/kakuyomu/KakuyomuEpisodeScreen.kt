@@ -54,8 +54,10 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeContent
+import com.Yunmeng.love.core.reader.ReaderEntryIntent
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPositionStore
+import com.Yunmeng.love.core.reader.ReadingEntry
 import com.Yunmeng.love.core.reader.ReadingSession
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.feature.editor.EditorIconButton
@@ -479,10 +481,19 @@ private fun EpisodeReaderBody(
     val readerStyles = rememberEditorReaderTextStyles(chapterText = text, style = editorStyle)
     // 会话按话创建、不按正文创建：原文换成译文只是重排，不能连阅读位置一起换掉。
     val session = remember(workId, episodeId) {
+        // 换话是换路由、换新的阅读页实例，续读意图按话 id 暂存一次再取走：
+        // 从上一话末页翻过来就从第一页开始，从下一话第一页翻回去就停在末页；
+        // 没有意图（自己点开这一话、从目录进入）才按这一话记住的页码进入。
+        val intent = ReaderEntryIntent.consume(episodeId)
         ReadingSession(
             workId = workId,
             contentId = episodeId,
-            restoredPage = ReaderPositionStore.read(context, workId, episodeId),
+            restoredPage = if (intent == ReadingEntry.Restore) {
+                ReaderPositionStore.read(context, workId, episodeId)
+            } else {
+                null
+            },
+            entryIntent = intent,
         )
     }
     EditorReaderPagedBody(
@@ -519,8 +530,16 @@ private fun EpisodeReaderBody(
                     val next = content.next
                     val previous = content.previous
                     when {
-                        delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
-                        delta < 0 && previous != null -> onOpenEpisode(workId, previous.id, previous.title)
+                        delta > 0 && next != null -> {
+                            // 连续阅读从末页翻到下一话：下一话从第一页开始，不接着这一话记着的页码
+                            ReaderEntryIntent.request(next.id, ReadingEntry.FirstPage)
+                            onOpenEpisode(workId, next.id, next.title)
+                        }
+                        delta < 0 && previous != null -> {
+                            // 连续阅读从第一页翻回上一话：上一话停在末页
+                            ReaderEntryIntent.request(previous.id, ReadingEntry.LastPage)
+                            onOpenEpisode(workId, previous.id, previous.title)
+                        }
                     }
                 }
             }

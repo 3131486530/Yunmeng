@@ -7,6 +7,47 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
+ * 进入一段内容时的落点意图。
+ *
+ * - [Restore]：单章/单话单独打开，按这段内容记住的页码进入；
+ * - [FirstPage]：在连续阅读里从上一段的末页翻过来，从第一页开始，不沿用这段内容记着的页码；
+ * - [LastPage]：在连续阅读里从下一段的第一页翻回来，停在末页，同样不沿用记着的页码。
+ */
+enum class ReadingEntry {
+    Restore,
+    FirstPage,
+    LastPage,
+}
+
+/**
+ * 跨页面续读的一次性落点意图。
+ *
+ * 轻小说换话是换路由、换一个新的阅读页实例，意图传不过去状态；
+ * 这里按目标内容 id 暂存一次，新阅读页建会话时取走，其它入口拿到的仍然是 [ReadingEntry.Restore]。
+ */
+object ReaderEntryIntent {
+    private var pendingContentId: String? = null
+    private var pendingIntent: ReadingEntry = ReadingEntry.Restore
+
+    /** 记下「接下来要进入 [contentId] 这段内容」时的落点意图。 */
+    fun request(contentId: String, intent: ReadingEntry) {
+        pendingContentId = contentId
+        pendingIntent = intent
+    }
+
+    /** 取走给 [contentId] 准备的意图；没有就按记住页码进入。 */
+    fun consume(contentId: String): ReadingEntry {
+        if (pendingContentId == contentId) {
+            pendingContentId = null
+            val intent = pendingIntent
+            pendingIntent = ReadingEntry.Restore
+            return intent
+        }
+        return ReadingEntry.Restore
+    }
+}
+
+/**
  * 通用的分页阅读会话：已分页结果、当前页、待恢复页只有这一份真值。
  *
  * 章节编辑器阅读页与轻小说阅读页共用这一个状态机，不再各写一套：
@@ -15,6 +56,8 @@ import androidx.compose.runtime.setValue
  * - 会话按内容创建、不按正文创建：原文换成译文只是重排，不能连阅读位置一起换掉；
  * - 结算只发生一次、且只发生在分页结果到达那一刻，之后译文替换、字号变化、可用高度变化
  *   导致的重排只做越界收敛，不会把用户已经翻到的位置拉回旧值；
+ * - 落点意图 [entryIntent] 只在首次结算时生效：连续阅读跨章/跨话从末页翻过来的从第一页开始、
+ *   从第一页翻回去的停在末页，单章/单话打开才按 [restoredPage] 记住的页码；
  * - 翻页越界返回 null，由调用方决定是切上一章/下一话还是什么都不做。
  */
 @Stable
@@ -25,6 +68,8 @@ class ReadingSession(
     contentId: String,
     /** 这段内容上次读到第几页，决定首次结算落点；没读过传 null 从首页开始。 */
     restoredPage: Int?,
+    /** 进入这段内容时的落点意图，见 [ReadingEntry]。 */
+    entryIntent: ReadingEntry = ReadingEntry.Restore,
 ) {
 
     /** 当前内容键。换内容时由 [followContent] 更新。 */
@@ -33,6 +78,10 @@ class ReadingSession(
 
     /** 这段内容上次读到第几页。 */
     var restoredPage: Int? by mutableStateOf(restoredPage)
+        private set
+
+    /** 进入这段内容时的落点意图，只在首次结算时生效。 */
+    var entryIntent: ReadingEntry by mutableStateOf(entryIntent)
         private set
 
     var pages: List<ReaderPage> by mutableStateOf(emptyList())
@@ -76,9 +125,16 @@ class ReadingSession(
             return
         }
         val restore = restoredPage
-        if (!settled && restore != null) {
+        if (!settled) {
+            // 首次结算才决定落点，顺序是：续读意图 > 这段内容记着的页码 > 第一页。
+            // 意图只在这里生效一次，之后重排仍按当前页做越界收敛，不会把用户翻到的位置拉回去。
             settled = true
-            pageIndex = restore.coerceIn(0, result.lastIndex)
+            pageIndex = when {
+                entryIntent == ReadingEntry.FirstPage -> 0
+                entryIntent == ReadingEntry.LastPage -> result.lastIndex
+                restore != null -> restore.coerceIn(0, result.lastIndex)
+                else -> 0
+            }
             return
         }
         pageIndex = if (sameContent) pageIndex.coerceIn(0, result.lastIndex) else 0
@@ -134,11 +190,20 @@ class ReadingSession(
      *
      * 已分页结果保留到新内容的分页到达再替换，换内容途中页码冻结，
      * 不会拿上一章的分页去算页码。
+     *
+     * @param intent 落点意图：连续阅读跨章/跨话的边界翻页传 [ReadingEntry.FirstPage] /
+     *   [ReadingEntry.LastPage]，此时忽略 [restoredPage]，不看这段内容记着的页码；
+     *   单章/单话打开传 [ReadingEntry.Restore]，按记着的页码进入。
      */
-    fun followContent(contentId: String, restoredPage: Int?) {
+    fun followContent(
+        contentId: String,
+        restoredPage: Int?,
+        intent: ReadingEntry = ReadingEntry.Restore,
+    ) {
         this.contentId = contentId
-        this.restoredPage = restoredPage
+        this.entryIntent = intent
+        this.restoredPage = if (intent == ReadingEntry.Restore) restoredPage else null
         settled = false
-        wantLastPage = false
+        wantLastPage = intent == ReadingEntry.LastPage
     }
 }
