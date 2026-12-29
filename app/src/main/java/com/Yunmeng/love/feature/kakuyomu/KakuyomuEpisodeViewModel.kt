@@ -106,6 +106,11 @@ class KakuyomuEpisodeViewModel(
     }
 
     /** 从后一话往回翻进入 [previousEpisodeId] 之前调用，标记这一话要停在最后一页。 */
+    /** 用户在这话里自己翻过页，回翻停末页的标记失效。 */
+    fun clearEntryFromNextMark() {
+        store.clearEntryFromNextEpisode(workId)
+    }
+
     fun markEntryFromNextEpisode(previousEpisodeId: String) {
         store.markEntryFromNextEpisode(workId, previousEpisodeId)
     }

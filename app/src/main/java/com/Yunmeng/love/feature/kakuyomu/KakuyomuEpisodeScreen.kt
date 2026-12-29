@@ -511,6 +511,8 @@ private fun EpisodeReaderBody(
         onRequestPage = { delta ->
             if (paging.turn(delta)) {
                 pinnedToLastPage = false
+                // 自己翻了页，就不再坚持「进来停末页」
+                runCatching { viewModel.clearEntryFromNextMark() }
             } else {
                 val next = content.next
                 val previous = content.previous

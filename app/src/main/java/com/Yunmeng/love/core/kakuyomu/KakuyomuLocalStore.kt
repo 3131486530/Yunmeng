@@ -169,18 +169,17 @@ class KakuyomuLocalStore(context: Context) {
     /**
      * 判断本次是否从后一话翻进来。
      *
-     * 标记带时间窗、可重复读取：新页面加载时 ViewModel 可能被创建不止一次，
-     * 一次性消费会让第二次拿不到标记，表现为「回翻落到第一页」。
+     * 标记不自动失效、也不在读到时清除：用户往回翻就该永远落在末页，
+     * 只有他自己在这话里翻过页，才由 [clearEntryFromNextEpisode] 清掉。
      */
     fun consumeEntryFromNextEpisode(workId: String, episodeId: String): Boolean {
         if (workId.isEmpty() || episodeId.isEmpty()) return false
-        val marked = entryFromNext[workId] ?: return false
-        if (marked.first != episodeId) return false
-        if (System.currentTimeMillis() - marked.second > ENTRY_FROM_NEXT_WINDOW_MS) {
-            entryFromNext.remove(workId)
-            return false
-        }
-        return true
+        return entryFromNext[workId]?.first == episodeId
+    }
+
+    /** 用户在这一话里自己翻过页，回翻停末页的意图随之失效。 */
+    fun clearEntryFromNextEpisode(workId: String) {
+        entryFromNext.remove(workId)
     }
 
     suspend fun favorites(): List<KakuyomuFavorite> = readFavorites()
