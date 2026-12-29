@@ -213,7 +213,12 @@ fun ReadingScreen(
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
+    // 阅读页的 ViewModel 必须按「本次进入的是哪一章」区分：ViewModelStore 挂在宿主 Activity 上，
+    // 不换 key 就会把上一次进入的那一章连同它的位置一起复用，
+    // 表现为不管从目录还是编辑器点第几章进入，都回到上次看的那一章那一页。
+    // 键的口径与轻小说单话页（key = "$workId/$episodeId"）保持一致。
     val viewModel: ReadingViewModel = viewModel(
+        key = "reader-$novelId-${startChapterId ?: -1L}",
         factory = viewModelFactory {
             initializer {
                 ReadingViewModel(
@@ -227,6 +232,15 @@ fun ReadingScreen(
             }
         },
     )
+    // 兜底：即使拿到的是复用的实例，也要保证「从哪一章进来就读哪一章」，
+    // 不在这一章上沿用别处留下的段落位置。
+    LaunchedEffect(novelId, startChapterId) {
+        val target = startChapterId?.takeIf { it > 0L } ?: return@LaunchedEffect
+        if (viewModel.currentChapterId.value != target) {
+            viewModel.openChapterAt(target, 0)
+        }
+    }
+
     val novel by viewModel.novel.collectAsStateWithLifecycle()
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
     val currentChapter by viewModel.currentChapter.collectAsStateWithLifecycle()
@@ -257,7 +271,7 @@ fun ReadingScreen(
     // 翻页规则与阅读位置统一交给共用会话：分页带章节标识、换章冻结页码、回翻停末页；
     // 页码落在 ReaderPositionStore，与轻小说阅读共用同一套位置存储。
     val context = LocalContext.current
-    val session = remember(novelId) {
+    val session = remember(novelId, startChapterId) {
         ReadingSession(
             workId = novelId.toString(),
             contentId = "",
