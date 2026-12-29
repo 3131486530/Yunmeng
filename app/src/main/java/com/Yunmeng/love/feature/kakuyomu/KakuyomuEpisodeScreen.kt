@@ -470,14 +470,6 @@ private fun EpisodeReaderBody(
     // initialPage 是异步算出来的：ViewModel 建好时还是 0，等读完进度才变成 LAST_PAGE。
     // 若只在组合时算一次，就会一直钉在第一页，所以这里要跟着 initialPage 更新。
     var pinnedToLastPage by remember(text) { mutableStateOf(false) }
-    // 用户在话内翻页后清掉回翻标记（不能在非组合回调里直接调用 viewModel）
-    var clearEntryMark by remember(text) { mutableStateOf(false) }
-    LaunchedEffect(clearEntryMark) {
-        if (clearEntryMark) {
-            runCatching { viewModel.clearEntryFromNextMark() }
-            clearEntryMark = false
-        }
-    }
     LaunchedEffect(initialPage, text) {
         if (initialPage == KakuyomuEpisodeViewModel.LAST_PAGE) {
             pinnedToLastPage = true
@@ -519,8 +511,6 @@ private fun EpisodeReaderBody(
         onRequestPage = { delta ->
             if (paging.turn(delta)) {
                 pinnedToLastPage = false
-                // 自己翻了页，就不再坚持「进来停末页」；真实清除交给下面的 LaunchedEffect
-                clearEntryMark = true
             } else {
                 val next = content.next
                 val previous = content.previous
