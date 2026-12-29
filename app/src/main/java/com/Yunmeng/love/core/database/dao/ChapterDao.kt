@@ -21,6 +21,8 @@ interface ChapterDao {
 
     @Query("SELECT * FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
     fun observeAll(): Flow<List<ChapterEntity>>
+    @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
+    fun observeAllMeta(): Flow<List<ChapterEntity>>
 
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE novel_id = :novelId AND deleted_at = 0 ORDER BY position ASC")
     fun observeByNovel(novelId: Long): Flow<List<ChapterEntity>>

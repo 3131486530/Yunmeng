@@ -55,7 +55,9 @@ class StatsViewModel(
 
     val stats: StateFlow<StatsSnapshot> = combine(
         novelDao.observeAll(),
-        chapterDao.observeAll(),
+        // 统计只用到字数与更新时间，查投影版：以前 SELECT * 会把整库章节正文读进内存，
+        // 作品多了以后每次章节保存都会整库正文重读一遍。
+        chapterDao.observeAllMeta(),
         writingStatDao.observeRecent(TREND_DAYS),
     ) { novels, chapters, dailyStats ->
         buildSnapshot(novels = novels, chapters = chapters, dailyStats = dailyStats)

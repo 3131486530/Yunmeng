@@ -45,9 +45,6 @@ private const val SEPARATOR = "|"
 /** 每话页码表里条目之间的分隔符，条目内部仍是「话ID|页码」。 */
 private const val ENTRY_SEPARATOR = ";"
 
-/** 每话页码最多记住的话数：新的在前，超出丢弃最旧的，避免长期积累。 */
-private const val EPISODE_PAGE_KEEP = 60
-
 /**
  * 首页的搜索与筛选条件：关掉页面再回来还是上次那一批。
  *
@@ -73,15 +70,6 @@ data class KakuyomuSearchPrefs(
 class KakuyomuLocalStore(context: Context) {
 
     private val data = context.applicationContext.kakuyomuDataStore
-
-    /**
-     * 页码单独用 SharedPreferences 存。
-     *
-     * DataStore 只能异步写，页面在写盘途中被销毁就会连写入一起取消；
-     * 页码要求「翻完立刻退出也不能丢」，所以走同步提交这条路。
-     */
-    private val pagePrefs = context.applicationContext
-        .getSharedPreferences("kakuyomu_episode_page", Context.MODE_PRIVATE)
 
     /** 从后一话往回翻的目标话：作品 ID 到话 ID，内存态，翻过去读完就清掉。 */
     private val entryFromNext = mutableMapOf<String, Pair<String, Long>>()
@@ -122,34 +110,7 @@ class KakuyomuLocalStore(context: Context) {
         data.edit { prefs -> prefs.remove(key) }
     }
 
-    /**
-     * 某一话上次读到的页码。
-     *
-     * 原来的进度每条作品只存「当前这一话 + 页码」，翻到别的话就把上一话的页码覆盖掉了，
-     * 从下一话往回翻时读不到上一话的页码，只能退回第一页。这里按话各记一条，翻回来还是原来那页。
-     */
-    fun readEpisodePage(workId: String, episodeId: String): Int? {
-        if (workId.isEmpty() || episodeId.isEmpty()) return null
-        val value = pagePrefs.getInt(pageKey(workId, episodeId), -1)
-        return if (value >= 0) value else null
-    }
-
-    /** 临时诊断：直接读盘上原始值，-1 表示这一话没有记录，-2 表示键为空。 */
-    fun readEpisodePageRaw(workId: String, episodeId: String): Int {
-        if (workId.isEmpty() || episodeId.isEmpty()) return -2
-        return pagePrefs.getInt(pageKey(workId, episodeId), -1)
-    }
-
-    /** 记录某一话读到第几页，只保留最近 [EPISODE_PAGE_KEEP] 话。返回是否真的写进去了。 */
-    fun saveEpisodePage(workId: String, episodeId: String, page: Int): Boolean {
-        if (workId.isEmpty() || episodeId.isEmpty()) return false
-        // commit 同步落盘：不依赖协程，页面销毁也不会取消
-        return pagePrefs.edit().putInt(pageKey(workId, episodeId), page.coerceAtLeast(0)).commit()
-    }
-
-    private fun pageKey(workId: String, episodeId: String) = "p_" + workId + "_" + episodeId
-
-    /**
+        /**
      * 标记「接下来这一话是从后一话往回翻进来的」。
      *
      * 只放在内存里：翻页是同步动作，紧接着就要读页码，走盘会让导航与读取抢先后。

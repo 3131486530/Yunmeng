@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import android.view.Choreographer
 import com.Yunmeng.love.core.crash.CrashArchive
+import com.Yunmeng.love.core.reader.ReaderPositionStore
 import com.Yunmeng.love.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +37,9 @@ class YunmengApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // 翻译缓存落库：之后译文不再随进程结束而丢失
-        AutoTranslate.init(container.translationCacheDao)
+        // 翻译缓存落库：注入的是 DAO 的取法，数据库实例仍由第一次真正要落缓存时懒建，
+        // 首帧之前不 build Room，也就不做 schema 校验与打开辅助器构造。
+        AutoTranslate.init { container.translationCacheDao }
         registerActivityLifecycleCallbacks(FirstFrameSetup())
     }
 
@@ -63,7 +65,10 @@ class YunmengApplication : Application() {
 
         override fun onActivityPaused(activity: Activity) = Unit
 
-        override fun onActivityStopped(activity: Activity) = Unit
+        /** 退到后台这一下把攒着的阅读页码一起写掉，后台线程 commit，不占主线程。 */
+        override fun onActivityStopped(activity: Activity) {
+            ReaderPositionStore.flush(activity)
+        }
 
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 

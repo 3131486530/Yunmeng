@@ -3,6 +3,8 @@ package com.Yunmeng.love.core.reader
 import android.content.Context
 import android.content.SharedPreferences
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 阅读位置的唯一真值来源。
@@ -23,6 +25,23 @@ object ReaderPositionStore {
 
     /** 进程内缓存：键是 pos2_<workId>_<episodeId>，值是页码。 */
     private val memory = ConcurrentHashMap<String, Int>()
+
+    /**
+     * 落盘单独一条线程：翻页发生在渲染线程上，写盘不该跟它抢。
+     *
+     * 以前每翻一页就 apply() 一次，每次都要新开一个 Editor 并把整份 XML 序列化一遍，
+     * 一本书记了几十话之后翻页会周期性地出现一次长帧。现在只把页码塞进待写表，
+     * 由一条线程把攒下的值合并成一次 commit。
+     */
+    private val diskExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "reader-position-io").apply { isDaemon = true }
+    }
+
+    /** 待落盘的页码，和内存缓存同一套键；同一个键反复写只保留最后一次。 */
+    private val pending = ConcurrentHashMap<String, Int>()
+
+    /** 同一时刻只排一个落盘任务，多次写入自动并成一轮。 */
+    private val flushQueued = AtomicBoolean(false)
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -108,11 +127,36 @@ object ReaderPositionStore {
         if (workId.isBlank() || episodeId.isBlank()) return false
         val safe = page.coerceAtLeast(0)
         val key = keyOf(prefix, workId, episodeId)
+        // 内存先落地就是真值：写完这一刻起，本进程任何一次读取都拿到这个页码，
+        // 不等磁盘、也不受落盘任务是否被系统掐掉影响。
         memory[key] = safe
-        return runCatching {
-            prefsOf(context).edit().putInt(key, safe).apply()
-            true
-        }.getOrDefault(false)
+        pending[key] = safe
+        scheduleFlush(context)
+        return true
+    }
+
+    /** 排一轮落盘；已有排队中的任务就并进去，不再多排。 */
+    private fun scheduleFlush(context: Context) {
+        if (!flushQueued.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
+        runCatching {
+            diskExecutor.execute {
+                flushQueued.set(false)
+                drainToDisk(appContext)
+            }
+        }.onFailure { flushQueued.set(false) }
+    }
+
+    /** 把此刻攒下的页码合并成一次写盘。 */
+    private fun drainToDisk(context: Context) {
+        if (pending.isEmpty()) return
+        val editor = runCatching { prefsOf(context).edit() }.getOrNull() ?: return
+        pending.forEach { (key, page) ->
+            editor.putInt(key, page)
+            // 写盘期间又被改过的键：留着下一轮再写最新值，别用这一轮的旧页码盖回去
+            pending.remove(key, page)
+        }
+        runCatching { editor.commit() }
     }
 
     /** 章节编辑器阅读页用整型键（小说 id + 章节 id），与轻小说的字符串键落在同一套存储里。 */
@@ -123,9 +167,11 @@ object ReaderPositionStore {
     fun save(context: Context, workId: Long, chapterId: Long, page: Int): Boolean =
         saveWith(context, CHAPTER_KEY_PREFIX, workId.toString(), chapterId.toString(), page)
 
-    /** 把内存里攒下的页码立即刷到盘上；进程退到后台时调用一次即可。 */
+    /** 把攒下的页码立即刷到盘上；退到后台时调用一次即可。写盘在后台线程，不阻塞调用方。 */
     fun flush(context: Context) {
-        runCatching { prefsOf(context).edit().commit() }
+        if (pending.isEmpty()) return
+        val appContext = context.applicationContext
+        runCatching { diskExecutor.execute { drainToDisk(appContext) } }
     }
 
     /** 只给诊断与测试用：清掉某一话的内存记录，下次读取重新走盘。 */

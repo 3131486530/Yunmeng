@@ -99,12 +99,26 @@ object AutoTranslate {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** DAO 的提供方：由 Application 注入容器的取法，注入本身不碰数据库。 */
     @Volatile
-    private var cacheDao: TranslationCacheDao? = null
+    private var cacheDaoProvider: (() -> TranslationCacheDao?)? = null
 
-    /** 由 Application 在启动时注入，之后所有译文都会落库。 */
-    fun init(dao: TranslationCacheDao) {
-        cacheDao = dao
+    @Volatile
+    private var resolvedCacheDao: TranslationCacheDao? = null
+
+    /**
+     * 取缓存表 DAO：第一次真正要读写译文时才向容器要，容器再懒建 Room 实例。
+     *
+     * 启动时注入的是取法而不是实例——以前在 Application.onCreate 里直接传
+     * container.translationCacheDao，会在首帧之前把数据库构建（schema 校验、
+     * 打开辅助器）串到主线程上；而首屏根本不用翻译缓存。
+     */
+    private val cacheDao: TranslationCacheDao?
+        get() = resolvedCacheDao ?: cacheDaoProvider?.invoke()?.also { resolvedCacheDao = it }
+
+    /** 由 Application 在启动时注入 DAO 的取法，之后所有译文都会落库。 */
+    fun init(provider: () -> TranslationCacheDao?) {
+        cacheDaoProvider = provider
     }
 
     private fun episodeOrigin(episodeId: String) = "episode:$episodeId"
