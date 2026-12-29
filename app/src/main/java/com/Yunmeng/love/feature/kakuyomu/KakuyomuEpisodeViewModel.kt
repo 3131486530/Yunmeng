@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 sealed interface KakuyomuEpisodeUiState {
     data object Loading : KakuyomuEpisodeUiState
@@ -23,6 +26,8 @@ sealed interface KakuyomuEpisodeUiState {
 /**
  * 一话正文的状态与阅读页码：读进度时取回上次读到第几页，翻页时把页码写回本地进度。
  */
+private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
 class KakuyomuEpisodeViewModel(
     private val store: KakuyomuLocalStore,
     private val workId: String,
@@ -87,7 +92,9 @@ class KakuyomuEpisodeViewModel(
         if (safe == savedPage) return
         savedPage = safe
         val current = _state.value as? KakuyomuEpisodeUiState.Success
-        viewModelScope.launch {
+        // 必须用不随 ViewModel 取消的作用域：翻完页马上退出页面时，viewModelScope 会被取消，
+        // 写盘协程中途死掉，页码等于从未保存过——这正是「退出再进又回第一页」的原因。
+        appScope.launch {
             // 页码先单独落盘：进度写入即便失败或序号还没就绪，也不能把页码一起丢掉
             runCatching { store.saveEpisodePage(workId, episodeId, safe) }
             if (current != null && current.content.index >= 0) {
