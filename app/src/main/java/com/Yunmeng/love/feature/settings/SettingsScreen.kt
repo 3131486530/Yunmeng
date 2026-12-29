@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,7 +71,6 @@ import com.Yunmeng.love.core.update.UpdateInstaller
 import com.Yunmeng.love.feature.editor.EditorColorPanel
 import com.Yunmeng.love.feature.editor.EditorFontSelector
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
-import com.Yunmeng.love.ui.ExpressiveAlertDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveStepperRow
@@ -169,103 +166,19 @@ fun SettingsScreen(
 
     var crashRecords by remember { mutableStateOf<List<CrashArchive.Record>>(emptyList()) }
     var showCrashDialog by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         crashRecords = CrashArchive.records(context)
     }
 
     if (showCrashDialog) {
-        ExpressiveAlertDialog(
-            onDismissRequest = {
-                showCrashDialog = false
-                confirmClear = false
+        CrashLogDialog(
+            records = crashRecords,
+            onClear = {
+                CrashArchive.clear(context)
+                crashRecords = CrashArchive.records(context)
             },
-            title = { Text(text = stringResource(R.string.settings_crash_log_title)) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (crashRecords.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.settings_crash_log_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    crashRecords.forEachIndexed { index, record ->
-                        if (index > 0) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
-                        Text(
-                            text = record.timeLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = record.content,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        onClick = {
-                            val dump = crashRecords.joinToString("\n\n") {
-                                it.timeLabel + "\n" + it.content
-                            }
-                            val clipboard = context.getSystemService(
-                                android.content.Context.CLIPBOARD_SERVICE,
-                            ) as? android.content.ClipboardManager
-                            clipboard?.setPrimaryClip(
-                                android.content.ClipData.newPlainText("crash", dump),
-                            )
-                        },
-                        enabled = crashRecords.isNotEmpty(),
-                    ) {
-                        Text(text = stringResource(R.string.settings_crash_log_copy))
-                    }
-                    TextButton(
-                        onClick = {
-                            showCrashDialog = false
-                            confirmClear = false
-                        },
-                    ) {
-                        Text(text = stringResource(R.string.settings_crash_log_close))
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        if (crashRecords.isNotEmpty()) {
-                            if (confirmClear) {
-                                CrashArchive.clear(context)
-                                crashRecords = CrashArchive.records(context)
-                                confirmClear = false
-                            } else {
-                                confirmClear = true
-                            }
-                        }
-                    },
-                    enabled = crashRecords.isNotEmpty(),
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (confirmClear) {
-                                R.string.settings_crash_log_clear_confirm
-                            } else {
-                                R.string.settings_crash_log_clear
-                            },
-                        ),
-                    )
-                }
-            },
+            onDismiss = { showCrashDialog = false },
         )
     }
 
@@ -287,74 +200,11 @@ fun SettingsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_section_appearance),
-                        style = MaterialTheme.typography.titleMedium,
+                    AppearanceSection(
+                        appearance = appearance,
+                        onThemeClick = { showThemeSheet = true },
+                        onFontClick = { showFontSheet = true },
                     )
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showThemeSheet = true }
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = stringResource(modeLabelRes(appearance.mode)) +
-                                            " · " +
-                                            stringResource(paletteLabelRes(appearance.palette)),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showFontSheet = true }
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.settings_interface_font),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = globalFontName(context, appearance.fontId) +
-                                            " · " +
-                                            interfaceFontScaleLabel(appearance.interfaceFontScale) +
-                                            " · " +
-                                            interfaceColorName(appearance.interfaceTextColorArgb),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                     Text(
                         text = stringResource(R.string.settings_section_about),
                         style = MaterialTheme.typography.titleMedium,
@@ -695,48 +545,10 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Text(
-                        text = stringResource(R.string.settings_section_diagnostics),
-                        style = MaterialTheme.typography.titleMedium,
+                    CrashSection(
+                        records = crashRecords,
+                        onOpen = { showCrashDialog = true },
                     )
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_crash_log),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (crashRecords.isEmpty()) {
-                                        stringResource(R.string.settings_crash_log_empty)
-                                    } else {
-                                        stringResource(
-                                            R.string.settings_crash_log_count,
-                                            crashRecords.size,
-                                            crashRecords.first().timeLabel,
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(
-                                onClick = { showCrashDialog = true },
-                                enabled = crashRecords.isNotEmpty(),
-                            ) {
-                                Text(text = stringResource(R.string.settings_crash_log_view))
-                            }
-                        }
-                    }
                 }
             }
             ExpressiveMenuSheet(
