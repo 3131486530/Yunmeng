@@ -74,6 +74,15 @@ class KakuyomuLocalStore(context: Context) {
 
     private val data = context.applicationContext.kakuyomuDataStore
 
+    /**
+     * 页码单独用 SharedPreferences 存。
+     *
+     * DataStore 只能异步写，页面在写盘途中被销毁就会连写入一起取消；
+     * 页码要求「翻完立刻退出也不能丢」，所以走同步提交这条路。
+     */
+    private val pagePrefs = context.applicationContext
+        .getSharedPreferences("kakuyomu_episode_page", Context.MODE_PRIVATE)
+
     /** 从后一话往回翻的目标话：作品 ID 到话 ID，内存态，翻过去读完就清掉。 */
     private val entryFromNext = mutableMapOf<String, Pair<String, Long>>()
 
@@ -119,36 +128,20 @@ class KakuyomuLocalStore(context: Context) {
      * 原来的进度每条作品只存「当前这一话 + 页码」，翻到别的话就把上一话的页码覆盖掉了，
      * 从下一话往回翻时读不到上一话的页码，只能退回第一页。这里按话各记一条，翻回来还是原来那页。
      */
-    suspend fun readEpisodePage(workId: String, episodeId: String): Int? {
+    fun readEpisodePage(workId: String, episodeId: String): Int? {
         if (workId.isEmpty() || episodeId.isEmpty()) return null
-        val raw = data.data.first()[episodePageKey(workId)]
-        if (raw.isNullOrEmpty()) return null
-        for (entry in raw.split(ENTRY_SEPARATOR)) {
-            val cut = entry.lastIndexOf(SEPARATOR)
-            if (cut <= 0) continue
-            if (entry.substring(0, cut) != episodeId) continue
-            return entry.substring(cut + 1).toIntOrNull()?.coerceAtLeast(0)
-        }
-        return null
+        val value = pagePrefs.getInt(pageKey(workId, episodeId), -1)
+        return if (value >= 0) value else null
     }
 
     /** 记录某一话读到第几页，只保留最近 [EPISODE_PAGE_KEEP] 话。 */
-    suspend fun saveEpisodePage(workId: String, episodeId: String, page: Int) {
+    fun saveEpisodePage(workId: String, episodeId: String, page: Int) {
         if (workId.isEmpty() || episodeId.isEmpty()) return
-        val key = episodePageKey(workId)
-        val safe = page.coerceAtLeast(0)
-        val entry = episodeId + SEPARATOR + safe
-        data.edit { prefs ->
-            val kept = prefs[key].orEmpty()
-                .split(ENTRY_SEPARATOR)
-                .filter { it.isNotEmpty() }
-                .filterNot { it.substringBeforeLast(SEPARATOR) == episodeId }
-                .toMutableList()
-            kept.add(0, entry)
-            while (kept.size > EPISODE_PAGE_KEEP) kept.removeAt(kept.lastIndex)
-            prefs[key] = kept.joinToString(ENTRY_SEPARATOR)
-        }
+        // commit 同步落盘：不依赖协程，页面销毁也不会取消
+        pagePrefs.edit().putInt(pageKey(workId, episodeId), page.coerceAtLeast(0)).commit()
     }
+
+    private fun pageKey(workId: String, episodeId: String) = "p_" + workId + "_" + episodeId
 
     /**
      * 标记「接下来这一话是从后一话往回翻进来的」。
