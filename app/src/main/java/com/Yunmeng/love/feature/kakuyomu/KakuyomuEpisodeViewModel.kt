@@ -43,6 +43,10 @@ class KakuyomuEpisodeViewModel(
     /** 已经落盘的页码，避免同一页反复写盘。 */
     private var savedPage = -1
 
+    /** 临时：最近一次写入的页码，用于在阅读页显示保存是否真的发生。 */
+    private val _debugSavedPage = MutableStateFlow(-1)
+    val debugSavedPage: StateFlow<Int> = _debugSavedPage.asStateFlow()
+
     init {
         load()
     }
@@ -91,6 +95,7 @@ class KakuyomuEpisodeViewModel(
         val safe = page.coerceAtLeast(0)
         if (safe == savedPage) return
         savedPage = safe
+        _debugSavedPage.value = safe
         val current = _state.value as? KakuyomuEpisodeUiState.Success
         // 必须用不随 ViewModel 取消的作用域：翻完页马上退出页面时，viewModelScope 会被取消，
         // 写盘协程中途死掉，页码等于从未保存过——这正是「退出再进又回第一页」的原因。

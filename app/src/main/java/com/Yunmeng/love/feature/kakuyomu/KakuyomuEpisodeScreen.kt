@@ -95,6 +95,7 @@ fun KakuyomuEpisodeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val initialPage by viewModel.initialPage.collectAsStateWithLifecycle()
+    val debugSaved by viewModel.debugSavedPage.collectAsStateWithLifecycle()
     val content = (state as? KakuyomuEpisodeUiState.Success)?.content
     // 标题与整章正文在同一个请求里翻好，顶栏标题也用译文。
     val display = rememberEpisodeDisplay(
@@ -170,6 +171,7 @@ fun KakuyomuEpisodeScreen(
 
                         is KakuyomuEpisodeUiState.Success -> {
                             EpisodeReaderBody(
+                                debugSaved = debugSaved,
                                 content = current.content,
                                 workId = workId,
                                 text = display.text,
@@ -451,6 +453,7 @@ private fun EpisodeReaderBody(
     workId: String,
     text: String,
     initialPage: Int,
+    debugSaved: Int,
     onPageChanged: (Int) -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onMarkEntryFromNext: (episodeId: String) -> Unit,
@@ -542,6 +545,12 @@ private fun EpisodeReaderBody(
         footerHeight = 26.dp,
         bottomPadding = 0.dp,
         footer = { index, count ->
+            Text(
+                text = "存:$debugSaved",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(end = 8.dp),
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().height(26.dp),
                 verticalAlignment = Alignment.CenterVertically,
