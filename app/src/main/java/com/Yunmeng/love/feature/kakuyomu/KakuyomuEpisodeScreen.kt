@@ -502,7 +502,6 @@ private fun EpisodeReaderBody(
     LaunchedEffect(pageIndex) {
         onPageChanged(pageIndex)
     }
-    }
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
         bodyStyle = readerStyles.bodyStyle,
