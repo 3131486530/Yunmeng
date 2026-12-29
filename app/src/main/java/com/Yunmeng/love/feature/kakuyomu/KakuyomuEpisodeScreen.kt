@@ -468,39 +468,36 @@ private fun EpisodeReaderBody(
     val paging = remember(text) { ReaderPagingController() }
     val pages = paging.pages
     val pageIndex = paging.pageIndex
-    var restored by remember(text) { mutableStateOf(false) }
+    var userScrolled by remember(text) { mutableStateOf(false) }
     // 从下一话往回翻进来的话要停在上一话真正的末页。LAST_PAGE 只是占位，真实页数要等分页完
     // 才知道，而分页会随译文替换、字体与可用高度再算一次，页数可能先少一页再补齐；
     // 所以只要用户还没自己翻页，就持续跟到当前页数算出来的末页，不会停在倒数第二页。
     // initialPage 是异步算出来的：ViewModel 建好时还是 0，等读完进度才变成 LAST_PAGE。
     // 若只在组合时算一次，就会一直钉在第一页，所以这里要跟着 initialPage 更新。
     var pinnedToLastPage by remember(text) { mutableStateOf(false) }
+    // 未翻页前，initialPage 一变就重算末页意图；翻过页就交给用户。
     LaunchedEffect(initialPage, text) {
-        if (initialPage == KakuyomuEpisodeViewModel.LAST_PAGE) {
-            pinnedToLastPage = true
-        } else if (!restored && initialPage >= 0) {
-            pinnedToLastPage = false
+        if (!userScrolled) {
+            pinnedToLastPage = initialPage == KakuyomuEpisodeViewModel.LAST_PAGE
         }
     }
     // 分页完成后回到上次读到的那一页；译文替换原文后重新分页时只做越界收敛，不再跳回。
     LaunchedEffect(pages, paging.pagesKey, initialPage, pinnedToLastPage, text) {
         if (!paging.isReady(text)) return@LaunchedEffect
         if (pages.isEmpty()) return@LaunchedEffect
-        when {
-            pinnedToLastPage -> {
-                paging.jumpTo(pages.lastIndex)
-                restored = true
-            }
-            !restored -> {
-                val target = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
-                paging.jumpTo(target)
-                restored = true
-            }
-            else -> {
-                // 页码越界（译文替换导致页数变化）时收敛
-                if (pageIndex > pages.lastIndex) paging.jumpTo(pages.lastIndex)
-            }
+        if (userScrolled) {
+            // 用户翻过页就以他为谁；这里只做越界收敛
+            if (pageIndex > pages.lastIndex) paging.jumpTo(pages.lastIndex)
+            return@LaunchedEffect
         }
+        // 还没翻过页：每次 initialPage 就绪都重新定位。
+        // 之前用「定位过一次就不再定位」，结果先按 0 定住，真实页数到达时不再跳。
+        if (pinnedToLastPage) {
+            paging.jumpTo(pages.lastIndex)
+                return@LaunchedEffect
+        }
+        val target = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
+        paging.jumpTo(target.coerceIn(0, pages.lastIndex))
     }
     // 每次页码变化都落盘：退出或换设备回来才能回到这一页。
     // 原来看 restored，一旦分页未就绪就永远不保存，页数笔记等于没记。
@@ -514,10 +511,19 @@ private fun EpisodeReaderBody(
         lineRuleColor = readerStyles.lineRuleColor,
         pageIndex = pageIndex,
         emptyText = stringResource(R.string.reader_chapter_empty),
-        onPaginated = { paginated -> paging.onPaginated(text, paginated) },
+        onPaginated = { paginated ->
+            paging.onPaginated(text, paginated)
+            // 分页结果一到就地定位，不等 LaunchedEffect：initialPage 晚到、译文替换后重排都能落回同一页
+            if (!userScrolled && paginated.isNotEmpty()) {
+                val wantLast = initialPage == KakuyomuEpisodeViewModel.LAST_PAGE
+                val start = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
+                paging.jumpTo(if (wantLast) paginated.lastIndex else start.coerceIn(0, paginated.lastIndex))
+            }
+        },
         onRequestPage = { delta ->
             if (paging.turn(delta)) {
                 pinnedToLastPage = false
+                userScrolled = true
                 // 用户自己翻页，立刻记住这一页
                 onPageChanged(paging.pageIndex)
             } else {
@@ -542,7 +548,7 @@ private fun EpisodeReaderBody(
         bottomPadding = 0.dp,
         footer = { index, count ->
             Text(
-                text = "存:$debugSaved",
+                text = "初:$initialPage 存:$debugSaved",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(end = 8.dp),

@@ -63,6 +63,7 @@ class KakuyomuEpisodeViewModel(
             val page = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull() ?: 0
             _initialPage.value = page
             savedPage = page
+            _debugSavedPage.value = page
             val result = runCatching {
                 KakuyomuClient.fetchEpisodeContent(workId = workId, episodeId = episodeId)
             }
