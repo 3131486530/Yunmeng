@@ -26,7 +26,7 @@ data class ReaderPage(
 }
 
 /**
- * 一次整章排版里与「页高」无关的部分：每行的起止字符与上下纵坐标。
+ * 一次整章排版里与「页高」无关的部分：每行的起始字符与上下纵坐标（纵坐标是像素，用 Float）。
  *
  * 页高是唯一会随界面状态变化的量（工具栏显隐、底部页码栏出现、行距调整），
  * 而行断点只由内容、样式、可用宽度与排版方向决定。把行表留下来，
@@ -35,16 +35,16 @@ data class ReaderPage(
 internal class ReaderLineMetrics(
     val lineCount: Int,
     val lineStarts: IntArray,
-    val lineTops: IntArray,
-    val lineBottoms: IntArray,
+    val lineTops: FloatArray,
+    val lineBottoms: FloatArray,
     val paragraphStarts: IntArray,
 ) {
     companion object {
         fun from(layout: TextLayoutResult, paragraphStarts: IntArray): ReaderLineMetrics {
             val count = layout.lineCount
             val starts = IntArray(count)
-            val tops = IntArray(count)
-            val bottoms = IntArray(count)
+            val tops = FloatArray(count)
+            val bottoms = FloatArray(count)
             for (index in 0 until count) {
                 starts[index] = layout.getLineStart(index)
                 tops[index] = layout.getLineTop(index)
