@@ -265,6 +265,10 @@ fun ReadingScreen(
     )
     val bodyStyle = readerStyles.bodyStyle
     val styledChapter = readerStyles.styledChapter
+    // 屏幕上车这一份正文（也就是马上要被排版的这份正文）属于哪一章。
+    // 分页结果的归属只能按它来标，绝不能按 currentChapter 标：换章时 currentChapter 立刻
+    // 变成新章，可排版用的还是上一章正文，标成新章就会把上一章的页数当成新章的合法范围。
+    val paginationChapterId = shownChapterId
     val paragraphStarts = readerStyles.paragraphStarts
     val lineRuleColor = readerStyles.lineRuleColor
 
@@ -460,7 +464,8 @@ fun ReadingScreen(
                     lineRuleColor = lineRuleColor,
                     pageIndex = pageIndex,
                     emptyText = stringResource(R.string.reader_chapter_empty),
-                    onPaginated = { paginated -> session.onPaginated(currentChapter?.id, paginated) },
+                    onPaginated = { paginated -> session.onPaginated(paginationChapterId, paginated) },
+                    paginationContentKey = paginationChapterId,
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,

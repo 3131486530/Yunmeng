@@ -173,6 +173,12 @@ fun EditorReaderPagedBody(
     onPaginated: (List<ReaderPage>) -> Unit,
     onRequestPage: (Int) -> Unit,
     onTapBody: () -> Unit,
+    /**
+     * 这份分页属于哪一段内容（章节 id / 话 id）。只用来决定「分页变化时是否重新回调」：
+     * 两章正文恰好完全相同时分页列表是同一个缓存实例，只按 [paginated] 作键会漏掉换章，
+     * 上层就永远不知道新的一章已经分好页。
+     */
+    paginationContentKey: Any? = null,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = style.horizontalPaddingDp.dp,
     verticalPadding: Dp = 16.dp,
@@ -213,7 +219,8 @@ fun EditorReaderPagedBody(
                 layoutDirection = layoutDirection,
             ).also { pages -> ReaderPageCache.put(cacheKey, pages) }
         }
-        LaunchedEffect(paginated) { onPaginated(paginated) }
+        // 内容键一起进 key：换章即使分页列表命中同一份缓存，也要把「新一章已分页」这件事报给上层。
+        LaunchedEffect(paginated, paginationContentKey) { onPaginated(paginated) }
 
         // 页码越界时落到最后一页：回翻上一章用最大下标表示「末页」意图，
         // 新章分页一出来就直接落在末页，不会先闪第一页再跳过去。

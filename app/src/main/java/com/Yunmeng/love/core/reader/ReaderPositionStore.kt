@@ -48,19 +48,42 @@ object ReaderPositionStore {
         }
     }
 
+    /**
+     * 章节编辑器阅读页的页码键前缀，与轻小说的字符串键分开放。
+     *
+     * 为什么不复用 pos2_：5.12.9 及更早的版本在换章瞬间会用上一章的分页去算这一章的页码，
+     * 盘上早就存着被写坏的值（第一章 27 页被记成第 13 页）。这个值是自我固化的——
+     * 打开这一章 → 按这个错误页写盘 → 下次再读还是它，所以继续读同一个键永远修不回来。
+     * 换一个命名空间等于把章节页码清一次，从这一版起重新记，轻小说的位置不受影响。
+     */
+    private const val CHAPTER_KEY_PREFIX = "ch3_"
+
     private fun keyOf(workId: String, episodeId: String): String =
         KEY_PREFIX + workId + "_" + episodeId
 
+    private fun keyOf(prefix: String, workId: String, episodeId: String): String =
+        prefix + workId + "_" + episodeId
+
     /** 读这一话上次读到第几页；从没读过返回 null。同步返回，进入页面那一刻取到的就是准的。 */
-    fun read(context: Context, workId: String, episodeId: String): Int? {
+    fun read(context: Context, workId: String, episodeId: String): Int? =
+        readWith(context, KEY_PREFIX, workId, episodeId, migrateLegacy = true)
+
+    private fun readWith(
+        context: Context,
+        prefix: String,
+        workId: String,
+        episodeId: String,
+        migrateLegacy: Boolean,
+    ): Int? {
         if (workId.isBlank() || episodeId.isBlank()) return null
-        val key = keyOf(workId, episodeId)
+        val key = keyOf(prefix, workId, episodeId)
         memory[key]?.let { return it }
         val stored = runCatching { prefsOf(context).getInt(key, -1) }.getOrDefault(-1)
         if (stored >= 0) {
             memory[key] = stored
             return stored
         }
+        if (!migrateLegacy) return null
         val legacy = runCatching {
             legacyPrefsOf(context).getInt(LEGACY_KEY_PREFIX + workId + "_" + episodeId, -1)
         }.getOrDefault(-1)
@@ -72,10 +95,19 @@ object ReaderPositionStore {
     }
 
     /** 记下这一话读到第几页。先改内存再 apply()，不阻塞渲染线程。 */
-    fun save(context: Context, workId: String, episodeId: String, page: Int): Boolean {
+    fun save(context: Context, workId: String, episodeId: String, page: Int): Boolean =
+        saveWith(context, KEY_PREFIX, workId, episodeId, page)
+
+    private fun saveWith(
+        context: Context,
+        prefix: String,
+        workId: String,
+        episodeId: String,
+        page: Int,
+    ): Boolean {
         if (workId.isBlank() || episodeId.isBlank()) return false
         val safe = page.coerceAtLeast(0)
-        val key = keyOf(workId, episodeId)
+        val key = keyOf(prefix, workId, episodeId)
         memory[key] = safe
         return runCatching {
             prefsOf(context).edit().putInt(key, safe).apply()
@@ -85,11 +117,11 @@ object ReaderPositionStore {
 
     /** 章节编辑器阅读页用整型键（小说 id + 章节 id），与轻小说的字符串键落在同一套存储里。 */
     fun read(context: Context, workId: Long, chapterId: Long): Int? =
-        read(context, workId.toString(), chapterId.toString())
+        readWith(context, CHAPTER_KEY_PREFIX, workId.toString(), chapterId.toString(), migrateLegacy = false)
 
     /** 记下这一章读到第几页。 */
     fun save(context: Context, workId: Long, chapterId: Long, page: Int): Boolean =
-        save(context, workId.toString(), chapterId.toString(), page)
+        saveWith(context, CHAPTER_KEY_PREFIX, workId.toString(), chapterId.toString(), page)
 
     /** 把内存里攒下的页码立即刷到盘上；进程退到后台时调用一次即可。 */
     fun flush(context: Context) {
