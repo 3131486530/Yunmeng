@@ -64,6 +64,8 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import com.Yunmeng.love.feature.reader.ReaderPagingController
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 
 /**
  * 正文页：一话正文，与章节编辑器的阅读模式完全同源（样式、分页、翻页交互、页码位置一致）。
@@ -501,6 +503,12 @@ private fun EpisodeReaderBody(
     // 原来看 restored，一旦分页未就绪就永远不保存，页数笔记等于没记。
     LaunchedEffect(pageIndex) {
         onPageChanged(pageIndex)
+    }
+    // 退出这一话时再同步保存一次当前页码：翻页后立刻返回的场景下，
+    // 上面那个副作用可能还没轮到执行，页面就已经没了。
+    val latestPageIndex by rememberUpdatedState(pageIndex)
+    DisposableEffect(Unit) {
+        onDispose { onPageChanged(latestPageIndex) }
     }
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
