@@ -108,7 +108,8 @@ fun KakuyomuEpisodeScreen(
     val context = LocalContext.current
     LaunchedEffect(workId, episodeId, content != null) {
         if (content != null) {
-            viewModel.onPageTurned(ReaderPositionStore.read(context, workId, episodeId))
+            // 这一话还没有阅读位置时从第一页起算。
+            viewModel.onPageTurned(ReaderPositionStore.read(context, workId, episodeId) ?: 0)
         }
     }
     // 与章节编辑器的阅读模式一致：进入默认显示顶栏，点正文中部切换。
