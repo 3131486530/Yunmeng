@@ -86,7 +86,7 @@ import androidx.compose.material3.LoadingIndicator
 
 
 /** 赛事海报是横图，按 16:9 裁切，列表里不占太多高度。 */
-private const val POSTER_ASPECT = 1.78f
+internal const val POSTER_ASPECT = 1.78f
 private const val WORK_LIST_POSTER_DP = 66
 
 /**
