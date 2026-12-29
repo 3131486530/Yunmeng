@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.kakuyomu
 
+import com.Yunmeng.love.core.kakuyomu.KakuyomuContestCategory
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestOrder
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.kakuyomuContestCountText
