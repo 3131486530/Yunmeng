@@ -54,6 +54,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeContent
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderPositionStore
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.feature.reader.EditorReaderPagedBody
@@ -63,7 +64,6 @@ import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
-import com.Yunmeng.love.feature.reader.ReaderPagingController
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 
@@ -94,17 +94,6 @@ fun KakuyomuEpisodeScreen(
     ),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val initialPage by viewModel.initialPage.collectAsStateWithLifecycle()
-    val debugSaved by viewModel.debugSavedPage.collectAsStateWithLifecycle()
-    val debugRead by viewModel.debugReadPage.collectAsStateWithLifecycle()
-    val debugWrite by viewModel.debugWriteOk.collectAsStateWithLifecycle()
-    val debugKey by viewModel.debugKey.collectAsStateWithLifecycle()
-    val debugEnter by viewModel.debugEnterCount.collectAsStateWithLifecycle()
-    // 每次进入阅读页都重读一次盘上页码：ViewModel 不随页面退出而销毁时，init 里的一次性读取不会重跑，
-    // initialPage 会永远停在第一次进入时的 0，表现就是「页码存住了，再进来还是第一页」。
-    LaunchedEffect(workId, episodeId) {
-        viewModel.refreshSavedPageOnEnter()
-    }
     val content = (state as? KakuyomuEpisodeUiState.Success)?.content
     // 标题与整章正文在同一个请求里翻好，顶栏标题也用译文。
     val display = rememberEpisodeDisplay(
@@ -180,18 +169,12 @@ fun KakuyomuEpisodeScreen(
 
                         is KakuyomuEpisodeUiState.Success -> {
                             EpisodeReaderBody(
-                                debugSaved = debugSaved,
-                                debugRead = debugRead,
-                                debugWrite = debugWrite,
-                                debugKey = debugKey,
-                                debugEnter = debugEnter,
                                 content = current.content,
                                 workId = workId,
+                                episodeId = episodeId,
                                 text = display.text,
-                                initialPage = initialPage,
-                                onPageChanged = viewModel::savePage,
+                                onPageTurned = viewModel::onPageTurned,
                                 onOpenEpisode = onOpenEpisode,
-                                onMarkEntryFromNext = viewModel::markEntryFromNextEpisode,
                                 onTapBody = { chromeVisible = !chromeVisible },
                             )
                         }
@@ -457,101 +440,57 @@ private fun CommentRow(
 }
 
 /**
- * 轻小说正文阅读：与章节编辑器的阅读模式完全同源，正文样式、分页、翻页交互、页码位置取同一套，
- * 非简体正文自动翻译后直接替换原文，不弹任何面板；页码变化写回进度，下次进来接着看。
+ * 轻小说正文阅读：与章节编辑器的阅读模式完全同源，正文样式、分页、翻页交互、页码位置都取同一套，
+ * 非简体正文自动翻译后直接替换原文，不弹任何面板。
+ *
+ * 阅读位置只有一条链路：
+ * 1. 进入这一话时同步从 [ReaderPositionStore] 读到上次页码，不依赖任何异步初值；
+ * 2. 分页结果一到，[KakuyomuReadingSession] 结算一次，直接定位到上次页码；
+ * 3. 用户真的翻页时才写回，先写内存立即生效，apply() 不阻塞渲染线程。
+ *
+ * 因此不存在「先定位到 0 再被覆盖」的时序，也没有末页占位推断与 ViewModel 复用带来的过期初值。
  */
 @Composable
 private fun EpisodeReaderBody(
     content: KakuyomuEpisodeContent,
     workId: String,
+    episodeId: String,
     text: String,
-    initialPage: Int,
-    debugSaved: Int,
-    debugRead: Int,
-    debugWrite: Int,
-    debugKey: String,
-    debugEnter: Int,
-    onPageChanged: (Int) -> Unit,
+    onPageTurned: (Int) -> Unit,
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
-    onMarkEntryFromNext: (episodeId: String) -> Unit,
     onTapBody: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
+    val context = LocalContext.current
     // 正文排版完全取写作台章节编辑器的偏好，轻小说阅读不再有自己的排版口径。
     val editorStyle by application.container.editorPreferences.style
         .collectAsStateWithLifecycle(initialValue = EditorStyle())
     val readerStyles = rememberEditorReaderTextStyles(chapterText = text, style = editorStyle)
-    // 与章节编辑器阅读共用同一套翻页规则：分页带内容标识、换话冻结页码、回翻停末页
-    val paging = remember(text) { ReaderPagingController() }
-    val pages = paging.pages
-    val pageIndex = paging.pageIndex
-    var userScrolled by remember(text) { mutableStateOf(false) }
-    // 从下一话往回翻进来的话要停在上一话真正的末页。LAST_PAGE 只是占位，真实页数要等分页完
-    // 才知道，而分页会随译文替换、字体与可用高度再算一次，页数可能先少一页再补齐；
-    // 所以只要用户还没自己翻页，就持续跟到当前页数算出来的末页，不会停在倒数第二页。
-    // initialPage 是异步算出来的：ViewModel 建好时还是 0，等读完进度才变成 LAST_PAGE。
-    // 若只在组合时算一次，就会一直钉在第一页，所以这里要跟着 initialPage 更新。
-    var pinnedToLastPage by remember(text) { mutableStateOf(false) }
-    // 未翻页前，initialPage 一变就重算末页意图；翻过页就交给用户。
-    LaunchedEffect(initialPage, text) {
-        if (!userScrolled) {
-            pinnedToLastPage = initialPage == KakuyomuEpisodeViewModel.LAST_PAGE
-        }
+    // 会话按话创建、不按正文创建：原文换成译文只是重排，不能连阅读位置一起换掉。
+    val session = remember(workId, episodeId) {
+        KakuyomuReadingSession(restoredPage = ReaderPositionStore.read(context, workId, episodeId))
     }
-    // 分页完成后回到上次读到的那一页；译文替换原文后重新分页时只做越界收敛，不再跳回。
-    LaunchedEffect(pages, paging.pagesKey, initialPage, pinnedToLastPage, text) {
-        if (!paging.isReady(text)) return@LaunchedEffect
-        if (pages.isEmpty()) return@LaunchedEffect
-        if (userScrolled) {
-            // 用户翻过页就以他为谁；这里只做越界收敛
-            if (pageIndex > pages.lastIndex) paging.jumpTo(pages.lastIndex)
-            return@LaunchedEffect
-        }
-        // 还没翻过页：每次 initialPage 就绪都重新定位。
-        // 之前用「定位过一次就不再定位」，结果先按 0 定住，真实页数到达时不再跳。
-        if (pinnedToLastPage) {
-            paging.jumpTo(pages.lastIndex)
-                return@LaunchedEffect
-        }
-        val target = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
-        paging.jumpTo(target.coerceIn(0, pages.lastIndex))
-    }
-    // 每次页码变化都落盘：退出或换设备回来才能回到这一页。
-    // 原来看 restored，一旦分页未就绪就永远不保存，页数笔记等于没记。
-    // 只在「用户真的翻页」时保存。
-    // 原来监听 pageIndex 变化就保存，但刚进页面时 pageIndex 还是 0，
-    // 会立刻把记住的页数覆盖成 0——这就是退出再进总是第一页的原因。
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
         bodyStyle = readerStyles.bodyStyle,
         style = editorStyle,
         lineRuleColor = readerStyles.lineRuleColor,
-        pageIndex = pageIndex,
+        pageIndex = session.pageIndex,
         emptyText = stringResource(R.string.reader_chapter_empty),
-        onPaginated = { paginated ->
-            paging.onPaginated(text, paginated)
-            // 分页结果一到就地定位，不等 LaunchedEffect：initialPage 晚到、译文替换后重排都能落回同一页
-            if (!userScrolled && paginated.isNotEmpty()) {
-                val wantLast = initialPage == KakuyomuEpisodeViewModel.LAST_PAGE
-                val start = initialPage.takeIf { it != KakuyomuEpisodeViewModel.LAST_PAGE } ?: 0
-                paging.jumpTo(if (wantLast) paginated.lastIndex else start.coerceIn(0, paginated.lastIndex))
-            }
-        },
+        onPaginated = { paginated -> session.onPages(paginated) },
         onRequestPage = { delta ->
-            if (paging.turn(delta)) {
-                pinnedToLastPage = false
-                userScrolled = true
-                // 用户自己翻页，立刻记住这一页
-                onPageChanged(paging.pageIndex)
-            } else {
-                val next = content.next
-                val previous = content.previous
-                when {
-                    delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
-                    delta < 0 && previous != null -> {
-                        // 从下一话往回翻：上一话要停在它最后一页，不是它自己上次读到的第一页。
-                        onMarkEntryFromNext(previous.id)
-                        onOpenEpisode(workId, previous.id, previous.title)
+            // 分页没就绪时不能当成翻到边界，否则一进页面就被带去下一话。
+            if (session.pages.isNotEmpty()) {
+                val target = session.turn(delta)
+                if (target != null) {
+                    ReaderPositionStore.save(context, workId, episodeId, target)
+                    onPageTurned(target)
+                } else {
+                    val next = content.next
+                    val previous = content.previous
+                    when {
+                        delta > 0 && next != null -> onOpenEpisode(workId, next.id, next.title)
+                        delta < 0 && previous != null -> onOpenEpisode(workId, previous.id, previous.title)
                     }
                 }
             }
@@ -564,23 +503,11 @@ private fun EpisodeReaderBody(
         footerHeight = 26.dp,
         bottomPadding = 0.dp,
         footer = { index, count ->
-            Text(
-                text = "进$debugEnter 初$initialPage 存$debugSaved 读$debugRead 写$debugWrite",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(end = 8.dp),
-            )
             Row(
                 modifier = Modifier.fillMaxWidth().height(26.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
-                Text(
-                    text = "键$debugKey",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
                 Text(
                     text = stringResource(
                         R.string.reader_page_position,
