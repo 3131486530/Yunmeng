@@ -49,9 +49,12 @@ class KakuyomuEpisodeViewModel(
             // 从后一话往回翻进来时停在上一话的最后一页：页数要等分页完才知道，先用标记值占位。
             val fromNext = store.consumeEntryFromNextEpisode(workId, episodeId)
             val episodePage = runCatching { store.readEpisodePage(workId, episodeId) }.getOrNull()
+            // 顺序很关键：这一话有记住的页数就用它，包括「往回翻」的情况
+            // （往回翻时上次正好从末页离开，记住的就是末页）；
+            // 只有这一话从没读过（没有页数记录）才退回「从下一话翻进来就停末页」。
             val page = when {
-                fromNext -> LAST_PAGE
                 episodePage != null -> episodePage
+                fromNext -> LAST_PAGE
                 saved?.episodeId == episodeId -> saved.page
                 else -> 0
             }
