@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.Yunmeng.love.feature.kakuyomu
 
@@ -22,6 +22,7 @@ import com.Yunmeng.love.ui.ExpressiveFilterSheet
 import com.Yunmeng.love.ui.ExpressiveSheetActionRow
 import com.Yunmeng.love.ui.ExpressiveSheetChoiceRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 
 /**
