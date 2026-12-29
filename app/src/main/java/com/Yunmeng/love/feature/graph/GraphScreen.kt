@@ -30,9 +30,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -51,17 +54,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
-import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
-import com.Yunmeng.love.ui.ExpressiveMenuSheet
-import com.Yunmeng.love.ui.ExpressiveMenuGroup
-import com.Yunmeng.love.ui.ExpressiveMenuItem
-import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorStyle
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 import com.Yunmeng.love.feature.editor.EditorIconButton
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.ExpressiveMenuGroup
+import com.Yunmeng.love.ui.ExpressiveMenuItem
+import com.Yunmeng.love.ui.ExpressiveMenuItemShape
+import com.Yunmeng.love.ui.ExpressiveMenuSheet
+import com.Yunmeng.love.ui.ExpressiveModalBottomSheet
 
 /**
  * 白板/图谱：把人物、设定、地点铺在无限画布上，用有向连线表达关系。
