@@ -73,6 +73,8 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderPositionStore
+import com.Yunmeng.love.core.reader.ReadingSession
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.tts.ReaderSpeechController
 import com.Yunmeng.love.feature.bookshelf.BookshelfViewModel
@@ -252,24 +254,41 @@ fun ReadingScreen(
     val paragraphStarts = readerStyles.paragraphStarts
     val lineRuleColor = readerStyles.lineRuleColor
 
-    // 翻页规则统一由共用控制器负责：分页带章节标识、换章冻结页码、回翻停末页
-    val paging = remember { ReaderPagingController() }
-    val pages = paging.pages
-    val pageIndex = paging.pageIndex
+    // 翻页规则与阅读位置统一交给共用会话：分页带章节标识、换章冻结页码、回翻停末页；
+    // 页码落在 ReaderPositionStore，与轻小说阅读共用同一套位置存储。
+    val context = LocalContext.current
+    val session = remember(novelId) {
+        ReadingSession(
+            workId = novelId.toString(),
+            contentId = "",
+            restoredPage = null,
+        )
+    }
+    val pages = session.pages
+    val pageIndex = session.pageIndex
     var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
 
+    // 换章时把会话跟到这一章，并同步读出这一章上次读到的页码：位置以页为准，先读盘再定位。
+    LaunchedEffect(currentChapter?.id) {
+        val chapterId = currentChapter?.id ?: return@LaunchedEffect
+        session.followContent(
+            contentId = chapterId.toString(),
+            restoredPage = ReaderPositionStore.read(context, novelId, chapterId),
+        )
+    }
+
     // 换章时等正文就绪再整体替换，并把页码一次放到位：
-    // 回翻用最大下标表示末页，其余从首页开始，避免出现「先闪第一页再跳末页」。
+    // 这一章记着页码就落回那一页，没记过（或旧数据）才从首页开始，避免出现「先闪第一页再跳」。
     LaunchedEffect(loadedChapterText, currentChapter?.id) {
         val (textChapterId, text) = loadedChapterText
         if (textChapterId == null || textChapterId != currentChapter?.id) return@LaunchedEffect
         val isNewChapter = textChapterId != shownChapterId
         shownChapterId = textChapterId
         shownChapterText = text
-        if (isNewChapter && paging.isReady(textChapterId)) {
+        if (isNewChapter && session.isReady(textChapterId)) {
             // 分页已跟上才定位，否则交给下面的收敛逻辑，避免用旧分页算页码
-            paging.settle(0)
+            session.settle(session.restoredPage ?: 0)
         }
     }
 
@@ -277,7 +296,6 @@ fun ReadingScreen(
     val canGoPrevious = currentIndex > 0
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
-    val context = LocalContext.current
     // 当前页直接取整章带样式文本的切片，span 随切片一起带过来，页内不再重复判定。
     val pageSlice: AnnotatedString = remember(pages, pageIndex, styledChapter) {
         val page = pages.getOrNull(pageIndex)
@@ -321,19 +339,22 @@ fun ReadingScreen(
 
     fun saveCurrentPage() {
         val page = pages.getOrNull(pageIndex) ?: return
+        val chapterId = currentChapter?.id ?: return
+        // 页码就是这一章的阅读位置，落在与轻小说共用的位置存储里；段落索引仍写进 Room。
+        ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
         viewModel.saveProgressNow(page.paragraphIndex)
     }
 
     fun goPage(delta: Int) {
-        if (paging.turn(delta)) return
+        if (session.turn(delta) != null) return
         if (delta > 0) {
             if (!canGoNext) return
-            paging.dropLastPageFlag()
+            session.dropLastPageFlag()
             viewModel.nextChapter()
         } else {
             if (!canGoPrevious) return
             // 回翻上一章要停在它的末页
-            paging.requestLastPage()
+            session.requestLastPage()
             viewModel.previousChapter()
         }
     }
@@ -352,32 +373,43 @@ fun ReadingScreen(
         anchorOffset = page.startOffset
     }
 
-    LaunchedEffect(pageIndex, pages) {
+    LaunchedEffect(pageIndex, pages, currentChapter?.id) {
         val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+        val chapterId = currentChapter?.id ?: return@LaunchedEffect
+        // 页码先落位置存储（内存即刻生效，进程被杀也不丢），段落索引随后防抖写进 Room，
+        // 供作品页「继续阅读」与同步使用。
+        ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
         delay(READER_PROGRESS_DEBOUNCE_MILLIS)
         viewModel.saveProgress(page.paragraphIndex)
     }
 
     // 分页结果由阅读模式正文组件回传；页码定位、跨章续读与「上一章回退到末页」仍由阅读页负责。
-    LaunchedEffect(pages, currentChapter?.id, paging.pagesKey) {
+    LaunchedEffect(pages, currentChapter?.id, session.pagesKey) {
         // 换章途中旧章的分页结果不能用来算页码：那会把「回翻到末页」的意图提前消费掉，
         // 表现为从第二章左翻，落到第一章的开头。
         val chapterId = currentChapter?.id ?: return@LaunchedEffect
-        if (!paging.isReady(chapterId)) return@LaunchedEffect
+        if (!session.isReady(chapterId)) return@LaunchedEffect
         if (pages.isEmpty() || paragraphStarts.isEmpty()) {
-            paging.jumpTo(0)
+            session.jumpTo(0)
             return@LaunchedEffect
         }
         val chapterChanged = lastChapterId != chapterId
         lastChapterId = chapterId
-        val targetOffset = if (chapterChanged) {
-            val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
-            paragraphStarts[paragraphIndex]
+        // 换章落点优先取这一章上次读到的页码；没记过页码（老进度）才回退到段落索引换算，
+        // 保证旧数据照样能定位上去。
+        val restored = if (chapterChanged) session.restoredPage else null
+        val targetIndex = if (restored != null) {
+            restored.coerceIn(0, pages.lastIndex)
         } else {
-            anchorOffset
+            val targetOffset = if (chapterChanged) {
+                val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
+                paragraphStarts[paragraphIndex]
+            } else {
+                anchorOffset
+            }
+            pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
         }
-        val targetIndex = pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
-        paging.settle(targetIndex)
+        session.settle(targetIndex)
     }
 
     val headerNovelTitle = novel?.title.orEmpty()
@@ -409,7 +441,7 @@ fun ReadingScreen(
                     lineRuleColor = lineRuleColor,
                     pageIndex = pageIndex,
                     emptyText = stringResource(R.string.reader_chapter_empty),
-                    onPaginated = { paginated -> paging.onPaginated(currentChapter?.id, paginated) },
+                    onPaginated = { paginated -> session.onPaginated(currentChapter?.id, paginated) },
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,
@@ -450,7 +482,7 @@ fun ReadingScreen(
                                         onClose = { showToc = false },
                                         onPick = { chapterId ->
                                             showToc = false
-                                            paging.dropLastPageFlag()
+                                            session.dropLastPageFlag()
                                             viewModel.openChapter(chapterId)
                                         },
                                     )

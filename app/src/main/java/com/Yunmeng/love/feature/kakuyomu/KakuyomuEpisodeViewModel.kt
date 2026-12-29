@@ -33,7 +33,7 @@ private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 /**
  * 一话正文的加载状态，只负责「把正文取回来」和「把阅读进度记下来」。
  *
- * 页码不在这里：读取、结算、落盘全部由 [KakuyomuReadingSession] 与
+ * 页码不在这里：读取、结算、落盘全部由 [com.Yunmeng.love.core.reader.ReadingSession] 与
  * [com.Yunmeng.love.core.reader.ReaderPositionStore] 负责。旧实现把初始页码放在 ViewModel 的
  * StateFlow 里异步加载，Navigation 3 复用 ViewModel 时不重跑 init，阅读页就永远拿到第一次进入时的 0，
  * 这是连续多个版本都回第一页的结构性原因，这里直接把这层真值去掉。

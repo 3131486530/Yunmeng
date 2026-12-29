@@ -1,0 +1,133 @@
+package com.Yunmeng.love.core.reader
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * 通用的分页阅读会话：已分页结果、当前页、待恢复页只有这一份真值。
+ *
+ * 章节编辑器阅读页与轻小说阅读页共用这一个状态机，不再各写一套：
+ * - 一段内容一个会话，[workId] + [contentId] 就是 [ReaderPositionStore] 里位置存储的键；
+ * - 内容是「一章」或「一话」，页是「读到第几页」，两边的位置语义因此完全一致；
+ * - 会话按内容创建、不按正文创建：原文换成译文只是重排，不能连阅读位置一起换掉；
+ * - 结算只发生一次、且只发生在分页结果到达那一刻，之后译文替换、字号变化、可用高度变化
+ *   导致的重排只做越界收敛，不会把用户已经翻到的位置拉回旧值；
+ * - 翻页越界返回 null，由调用方决定是切上一章/下一话还是什么都不做。
+ */
+@Stable
+class ReadingSession(
+    /** 位置存储的作品键：小说 id 或作品 id。 */
+    val workId: String,
+    /** 位置存储的内容键：章节 id 或话 id。 */
+    contentId: String,
+    /** 这段内容上次读到第几页，决定首次结算落点；没读过传 null 从首页开始。 */
+    restoredPage: Int?,
+) {
+
+    /** 当前内容键。换内容时由 [followContent] 更新。 */
+    var contentId: String by mutableStateOf(contentId)
+        private set
+
+    /** 这段内容上次读到第几页。 */
+    var restoredPage: Int? by mutableStateOf(restoredPage)
+        private set
+
+    var pages: List<ReaderPage> by mutableStateOf(emptyList())
+        private set
+
+    var pageIndex: Int by mutableIntStateOf(0)
+        private set
+
+    /** 当前分页结果对应的内容标识（章节 id 或话 id），用于换内容途中冻结页码。 */
+    var pagesKey: Any? by mutableStateOf<Any?>(null)
+        private set
+
+    private var settled = false
+    private var wantLastPage = false
+
+    /** 分页是否已经属于给定内容。 */
+    fun isReady(key: Any?): Boolean = pagesKey != null && pagesKey == key
+
+    /**
+     * 分页结果到达。
+     *
+     * 首次到达且这一章记着页码时按页码结算一次；其余情况只把当前页收敛到合法范围，
+     * 不重新跳回旧值。
+     */
+    fun onPaginated(key: Any?, result: List<ReaderPage>) {
+        pages = result
+        pagesKey = key
+        if (result.isEmpty()) {
+            pageIndex = 0
+            return
+        }
+        val restore = restoredPage
+        if (!settled && restore != null) {
+            settled = true
+            pageIndex = restore.coerceIn(0, result.lastIndex)
+            return
+        }
+        pageIndex = pageIndex.coerceIn(0, result.lastIndex)
+    }
+
+    /** 登记：接下来的内容要停在末页（回翻上一章时用）。 */
+    fun requestLastPage() {
+        wantLastPage = true
+    }
+
+    /** 丢弃末页意图（用户自己选章节或翻页时调用）。 */
+    fun dropLastPageFlag() {
+        wantLastPage = false
+    }
+
+    /**
+     * 内容就绪后一次性定位页码。
+     *
+     * @param targetPage 未要求末页时的目标页，通常是段落索引换算出的一页
+     */
+    fun settle(targetPage: Int) {
+        if (pages.isEmpty()) {
+            pageIndex = 0
+            wantLastPage = false
+            return
+        }
+        pageIndex = if (wantLastPage) pages.lastIndex else targetPage.coerceIn(0, pages.lastIndex)
+        wantLastPage = false
+        settled = true
+    }
+
+    /** 翻页成功返回新页码，越界返回 null（由调用方决定是否切上一章/下一话）。 */
+    fun turn(delta: Int): Int? {
+        if (pages.isEmpty()) return null
+        val target = pageIndex + delta
+        if (target !in pages.indices) return null
+        pageIndex = target
+        wantLastPage = false
+        return target
+    }
+
+    /** 直接跳到指定页，越界自动收敛。 */
+    fun jumpTo(index: Int) {
+        if (pages.isEmpty()) {
+            pageIndex = 0
+            return
+        }
+        pageIndex = index.coerceIn(0, pages.lastIndex)
+    }
+
+    /**
+     * 换到另一段内容。
+     *
+     * 已分页结果保留到新内容的分页到达再替换，换内容途中页码冻结，
+     * 不会拿上一章的分页去算页码。
+     */
+    fun followContent(contentId: String, restoredPage: Int?) {
+        this.contentId = contentId
+        this.restoredPage = restoredPage
+        settled = false
+        wantLastPage = false
+    }
+}

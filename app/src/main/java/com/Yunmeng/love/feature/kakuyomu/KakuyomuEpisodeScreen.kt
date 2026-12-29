@@ -56,6 +56,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeContent
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPositionStore
+import com.Yunmeng.love.core.reader.ReadingSession
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.feature.reader.EditorReaderPagedBody
@@ -455,7 +456,7 @@ private fun CommentRow(
  *
  * 阅读位置只有一条链路：
  * 1. 进入这一话时同步从 [ReaderPositionStore] 读到上次页码，不依赖任何异步初值；
- * 2. 分页结果一到，[KakuyomuReadingSession] 结算一次，直接定位到上次页码；
+ * 2. 分页结果一到，[ReadingSession] 结算一次，直接定位到上次页码；
  * 3. 用户真的翻页时才写回，先写内存立即生效，apply() 不阻塞渲染线程。
  *
  * 因此不存在「先定位到 0 再被覆盖」的时序，也没有末页占位推断与 ViewModel 复用带来的过期初值。
@@ -478,7 +479,11 @@ private fun EpisodeReaderBody(
     val readerStyles = rememberEditorReaderTextStyles(chapterText = text, style = editorStyle)
     // 会话按话创建、不按正文创建：原文换成译文只是重排，不能连阅读位置一起换掉。
     val session = remember(workId, episodeId) {
-        KakuyomuReadingSession(restoredPage = ReaderPositionStore.read(context, workId, episodeId))
+        ReadingSession(
+            workId = workId,
+            contentId = episodeId,
+            restoredPage = ReaderPositionStore.read(context, workId, episodeId),
+        )
     }
     EditorReaderPagedBody(
         styledChapter = readerStyles.styledChapter,
@@ -488,7 +493,7 @@ private fun EpisodeReaderBody(
         pageIndex = session.pageIndex,
         emptyText = stringResource(R.string.reader_chapter_empty),
         onPaginated = { paginated ->
-            session.onPages(paginated)
+            session.onPaginated(episodeId, paginated)
             if (session.pages.isNotEmpty()) {
                 // 结算出来的这一页就是屏幕上正在显示的那一页，直接记下来。
                 // 以前只有「用户翻页成功」才写盘，跨话翻到上一话后停在末页而不翻，这一话就被当成没读过，

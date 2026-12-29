@@ -83,6 +83,14 @@ object ReaderPositionStore {
         }.getOrDefault(false)
     }
 
+    /** 章节编辑器阅读页用整型键（小说 id + 章节 id），与轻小说的字符串键落在同一套存储里。 */
+    fun read(context: Context, workId: Long, chapterId: Long): Int? =
+        read(context, workId.toString(), chapterId.toString())
+
+    /** 记下这一章读到第几页。 */
+    fun save(context: Context, workId: Long, chapterId: Long, page: Int): Boolean =
+        save(context, workId.toString(), chapterId.toString(), page)
+
     /** 把内存里攒下的页码立即刷到盘上；进程退到后台时调用一次即可。 */
     fun flush(context: Context) {
         runCatching { prefsOf(context).edit().commit() }
