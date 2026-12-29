@@ -71,6 +71,10 @@ class KakuyomuEpisodeViewModel(
             episodeIndex = content.index
             _state.value = KakuyomuEpisodeUiState.Success(content)
             if (content.index >= 0) {
+                // 记录「读到这一话」，但不能把已经记住的页码顺手抹成 0：同一话沿用原页码，换话才是新起点。
+                val previous = runCatching { store.readProgress(workId) }.getOrNull()
+                val keepPage = if (previous?.episodeId == episodeId) previous.page else 0
+                writtenPage = keepPage
                 runCatching {
                     store.saveProgress(
                         workId = workId,
@@ -78,6 +82,7 @@ class KakuyomuEpisodeViewModel(
                             episodeId = episodeId,
                             index = content.index,
                             readAt = System.currentTimeMillis(),
+                            page = keepPage,
                         ),
                     )
                 }
