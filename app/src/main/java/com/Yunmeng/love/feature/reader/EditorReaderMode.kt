@@ -199,11 +199,13 @@ fun EditorReaderPagedBody(
         val textHeightPx = with(density) {
             (maxHeight - verticalPadding * 2 - footerHeight - bottomPadding).roundToPx().coerceAtLeast(0)
         }
+        // 正文的 hashCode 是 O(文本长度) 的，重组时每帧重算一遍没有意义，按内容记住一次。
+        val contentHash = remember(styledChapter) { styledChapter.hashCode() }
         val paginated = remember(styledChapter, bodyStyle, textWidthPx, textHeightPx, layoutDirection) {
             // 整章排版是进页的主要成本：同样式同尺寸下命中缓存就直接复用偏移区间，
             // 目录来回跳、从相邻章翻回都不再重新排版整章。
             val cacheKey = ReaderPageCache.keyOf(
-                contentHash = styledChapter.hashCode(),
+                contentHash = contentHash,
                 textLength = styledChapter.length,
                 style = bodyStyle,
                 widthPx = textWidthPx,

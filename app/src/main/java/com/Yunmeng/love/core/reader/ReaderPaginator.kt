@@ -26,6 +26,79 @@ data class ReaderPage(
 }
 
 /**
+ * 一次整章排版里与「页高」无关的部分：每行的起止字符与上下纵坐标。
+ *
+ * 页高是唯一会随界面状态变化的量（工具栏显隐、底部页码栏出现、行距调整），
+ * 而行断点只由内容、样式、可用宽度与排版方向决定。把行表留下来，
+ * 页高变了只需要重切页，不必再让 TextMeasurer 把整章重新排一遍。
+ */
+internal class ReaderLineMetrics(
+    val lineCount: Int,
+    val lineStarts: IntArray,
+    val lineTops: IntArray,
+    val lineBottoms: IntArray,
+    val paragraphStarts: IntArray,
+) {
+    companion object {
+        fun from(layout: TextLayoutResult, paragraphStarts: IntArray): ReaderLineMetrics {
+            val count = layout.lineCount
+            val starts = IntArray(count)
+            val tops = IntArray(count)
+            val bottoms = IntArray(count)
+            for (index in 0 until count) {
+                starts[index] = layout.getLineStart(index)
+                tops[index] = layout.getLineTop(index)
+                bottoms[index] = layout.getLineBottom(index)
+            }
+            return ReaderLineMetrics(count, starts, tops, bottoms, paragraphStarts)
+        }
+    }
+}
+
+/**
+ * 行级排版缓存：键由内容指纹、字号样式、可用宽度、排版方向共同决定。
+ *
+ * 与 [ReaderPageCache] 的区别在于这一层不含页高，所以「页高变了」不会再击穿整章排版；
+ * 字号、字体、宽度、横竖排版方向变了才需要真正重排一次。
+ */
+internal object ReaderLineCache {
+    private const val MAX_ENTRIES = 4
+
+    private val entries = object : LinkedHashMap<String, ReaderLineMetrics>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, ReaderLineMetrics>,
+        ): Boolean = size > MAX_ENTRIES
+    }
+
+    fun keyOf(
+        contentHash: Int,
+        textLength: Int,
+        style: TextStyle,
+        widthPx: Int,
+        layoutDirection: LayoutDirection,
+    ): String = buildString(48) {
+        append(contentHash).append('#')
+        append(textLength).append('#')
+        append(style.hashCode()).append('#')
+        append(widthPx).append('#')
+        append(layoutDirection)
+    }
+
+    @Synchronized
+    fun get(key: String): ReaderLineMetrics? = entries[key]
+
+    @Synchronized
+    fun put(key: String, metrics: ReaderLineMetrics) {
+        entries[key] = metrics
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+}
+
+/**
  * 基于 TextMeasurer + Paragraph 布局的真实分页器：先按可用宽度对整章文本做一次完整排版，
  * 再依据逐行 top/bottom 坐标按可用高度切页，而不是用固定行数或估算字数凑页。
  */
@@ -80,7 +153,10 @@ object ReaderPaginator {
 
     /**
      * 带显示层样式的分页：句首放大改变了字宽，必须先带样式排版再切行，
-     * 否则切页边界会与阅读页真实排版不一致，出现半行或串行。
+     * 否则切页边界与阅读页真实排版不一致，出现半行或串行。
+     *
+     * 排版结果按「内容 + 样式 + 宽度 + 方向」缓存行表，页高不参与排版键：
+     * 工具栏显隐、页码栏出现这类只改可用高度的情况，拿缓存行表重切页即可。
      */
     fun paginate(
         text: AnnotatedString,
@@ -93,6 +169,33 @@ object ReaderPaginator {
         val raw = text.text
         if (raw.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
 
+        val metrics = metricsOf(
+            text = text,
+            measurer = measurer,
+            style = style,
+            widthPx = widthPx,
+            layoutDirection = layoutDirection,
+        )
+        if (metrics.lineCount <= 0) return emptyList()
+        return cutPages(raw, metrics, heightPx)
+    }
+
+    private fun metricsOf(
+        text: AnnotatedString,
+        measurer: TextMeasurer,
+        style: TextStyle,
+        widthPx: Int,
+        layoutDirection: LayoutDirection,
+    ): ReaderLineMetrics {
+        val key = ReaderLineCache.keyOf(
+            contentHash = text.hashCode(),
+            textLength = text.length,
+            style = style,
+            widthPx = widthPx,
+            layoutDirection = layoutDirection,
+        )
+        ReaderLineCache.get(key)?.let { return it }
+
         val layout: TextLayoutResult = measurer.measure(
             text = text,
             style = style,
@@ -100,41 +203,50 @@ object ReaderPaginator {
             layoutDirection = layoutDirection,
             skipCache = true,
         )
-        if (layout.lineCount <= 0) return emptyList()
+        val metrics = ReaderLineMetrics.from(layout, paragraphStartsOf(text.text))
+        if (metrics.lineCount > 0) ReaderLineCache.put(key, metrics)
+        return metrics
+    }
 
-        val starts = paragraphStartsOf(raw)
+    /** 按页高把行表切成页：行断点来自一次真实排版，切页只是坐标比较，不触发任何排版。 */
+    private fun cutPages(
+        raw: String,
+        metrics: ReaderLineMetrics,
+        heightPx: Int,
+    ): List<ReaderPage> {
         val pages = ArrayList<ReaderPage>(16)
 
         var pageStart = 0
-        var pageTop = layout.getLineTop(0)
+        var pageTop = metrics.lineTops[0]
         var pageFirstLine = 0
 
-        for (line in 0 until layout.lineCount) {
-            val lineBottom = layout.getLineBottom(line)
+        for (line in 0 until metrics.lineCount) {
+            val lineBottom = metrics.lineBottoms[line]
             val overflows = line > pageFirstLine && (lineBottom - pageTop) > heightPx
             if (!overflows) continue
 
-            val nextLineStart = layout.getLineStart(line)
+            val nextLineStart = metrics.lineStarts[line]
             if (nextLineStart > pageStart) {
                 pages.add(
                     ReaderPage(
                         startOffset = pageStart,
                         endOffset = nextLineStart,
-                        paragraphIndex = paragraphIndexFor(starts, pageStart),
+                        paragraphIndex = paragraphIndexFor(metrics.paragraphStarts, pageStart),
                     ),
                 )
             }
             pageStart = nextLineStart
-            pageTop = layout.getLineTop(line)
+            pageTop = metrics.lineTops[line]
             pageFirstLine = line
         }
 
         if (pageStart < raw.length || pages.isEmpty()) {
+            val tail = pageStart.coerceAtMost(raw.length)
             pages.add(
                 ReaderPage(
-                    startOffset = pageStart.coerceAtMost(raw.length),
+                    startOffset = tail,
                     endOffset = raw.length,
-                    paragraphIndex = paragraphIndexFor(starts, pageStart.coerceAtMost(raw.length)),
+                    paragraphIndex = paragraphIndexFor(metrics.paragraphStarts, tail),
                 ),
             )
         }
@@ -150,10 +262,10 @@ object ReaderPaginator {
  *
  * 键只由内容与几何参数决定（不按 chapterId），正文被改过、样式改了、
  * 尺寸或排版方向变了都会自然失效，不会读到过期分页。
- * 容量刻意保持很小：单章分页结果只是若干偏移区间，但长期累积没有意义。
+ * 容量保持很小：单章分页结果只是若干偏移区间，长期累积没有意义。
  */
 object ReaderPageCache {
-    private const val MAX_ENTRIES = 3
+    private const val MAX_ENTRIES = 6
 
     private val entries = object : LinkedHashMap<String, List<ReaderPage>>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(
@@ -187,5 +299,6 @@ object ReaderPageCache {
     @Synchronized
     fun clear() {
         entries.clear()
+        ReaderLineCache.clear()
     }
 }

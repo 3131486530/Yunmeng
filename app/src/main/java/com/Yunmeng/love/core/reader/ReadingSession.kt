@@ -26,25 +26,24 @@ enum class ReadingEntry {
  * 这里按目标内容 id 暂存一次，新阅读页建会话时取走，其它入口拿到的仍然是 [ReadingEntry.Restore]。
  */
 object ReaderEntryIntent {
-    private var pendingContentId: String? = null
-    private var pendingIntent: ReadingEntry = ReadingEntry.Restore
+    /** 同时在途的意图最多留几条：连续翻阅一次只会产生一条，留 8 条足够，超出的旧意图按最久未用淘汰。 */
+    private const val MAX_PENDING = 8
+
+    private val pending = object : LinkedHashMap<String, ReadingEntry>(MAX_PENDING, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, ReadingEntry>,
+        ): Boolean = size > MAX_PENDING
+    }
 
     /** 记下「接下来要进入 [contentId] 这段内容」时的落点意图。 */
+    @Synchronized
     fun request(contentId: String, intent: ReadingEntry) {
-        pendingContentId = contentId
-        pendingIntent = intent
+        pending[contentId] = intent
     }
 
     /** 取走给 [contentId] 准备的意图；没有就按记住页码进入。 */
-    fun consume(contentId: String): ReadingEntry {
-        if (pendingContentId == contentId) {
-            pendingContentId = null
-            val intent = pendingIntent
-            pendingIntent = ReadingEntry.Restore
-            return intent
-        }
-        return ReadingEntry.Restore
-    }
+    @Synchronized
+    fun consume(contentId: String): ReadingEntry = pending.remove(contentId) ?: ReadingEntry.Restore
 }
 
 /**

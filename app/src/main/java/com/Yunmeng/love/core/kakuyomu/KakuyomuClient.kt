@@ -1,5 +1,6 @@
 package com.Yunmeng.love.core.kakuyomu
 
+import com.Yunmeng.love.core.net.YunmengHttp
 import java.util.LinkedHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,7 @@ object KakuyomuClient {
             "Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        YunmengHttp.clientBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)

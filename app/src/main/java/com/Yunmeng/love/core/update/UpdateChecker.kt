@@ -1,5 +1,6 @@
 package com.Yunmeng.love.core.update
 
+import com.Yunmeng.love.core.net.YunmengHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -12,7 +13,7 @@ import okhttp3.Request
  * 应用内更新检测。与旧版保持一致：走 GitHub Releases 的固定 tag 查询最新自测包。
  */
 class UpdateChecker(
-    private val client: OkHttpClient = OkHttpClient(),
+    private val client: OkHttpClient = YunmengHttp.clientBuilder().build(),
 ) {
 
     private val json = Json {

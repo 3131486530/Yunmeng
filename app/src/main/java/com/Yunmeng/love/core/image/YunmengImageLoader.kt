@@ -6,6 +6,7 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.gif.AnimatedImageDecoder
 import coil3.network.CacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.Yunmeng.love.core.net.YunmengHttp
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -17,7 +18,7 @@ object YunmengImageLoader {
 
     @Volatile
     private var instance: ImageLoader? = null
-    private val httpClient: OkHttpClient by lazy { OkHttpClient.Builder().connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).retryOnConnectionFailure(true).build() }
+    private val httpClient: OkHttpClient by lazy { YunmengHttp.clientBuilder().connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).retryOnConnectionFailure(true).build() }
 
     fun get(context: Context): ImageLoader = instance ?: synchronized(this) { instance ?: create(context.applicationContext).also { instance = it } }
 

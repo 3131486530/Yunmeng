@@ -1,6 +1,7 @@
 package com.Yunmeng.love.core.translate
 
 import android.os.SystemClock
+import com.Yunmeng.love.core.net.YunmengHttp
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -226,7 +227,7 @@ class TranslateClient(
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
         const val WINDOW_MILLIS = 61_000L
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(): OkHttpClient = YunmengHttp.clientBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
