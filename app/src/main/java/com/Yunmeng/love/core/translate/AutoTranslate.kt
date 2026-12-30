@@ -121,9 +121,6 @@ object AutoTranslate {
      */
     private class KeyStatus(private val onChange: () -> Unit) {
 
-        /** 失败后多久之内不再重试。 */
-        private val cooldownMillis = 5 * 60 * 1000L
-
         private val pending = mutableSetOf<String>()
 
         private val failedAt = mutableMapOf<String, Long>()
@@ -157,8 +154,12 @@ object AutoTranslate {
             synchronized(failedAt) { keys.forEach { failedAt.remove(it) } }
         }
 
-        /** 这条键是否还在失败冷却期内。 */
-        fun coolingDown(key: String): Boolean {
+        /** 这条键是否还在失败冷却期内；[cooldownMillis] 为 0 表示不冷却，失败后立刻可重试。 */
+        fun coolingDown(key: String, cooldownMillis: Long): Boolean {
+            if (cooldownMillis <= 0L) {
+                synchronized(failedAt) { failedAt.remove(key) }
+                return false
+            }
             val now = SystemClock.elapsedRealtime()
             return synchronized(failedAt) {
                 val at = failedAt[key] ?: return@synchronized false
@@ -172,7 +173,11 @@ object AutoTranslate {
         }
 
         /** 是否有仍在冷却期内的失败：界面据此提示「翻译暂时不可用」。 */
-        fun hasRecentFailure(): Boolean {
+        fun hasRecentFailure(cooldownMillis: Long): Boolean {
+            if (cooldownMillis <= 0L) {
+                synchronized(failedAt) { failedAt.clear() }
+                return false
+            }
             val now = SystemClock.elapsedRealtime()
             return synchronized(failedAt) {
                 failedAt.entries.removeAll { now - it.value >= cooldownMillis }
@@ -211,8 +216,10 @@ object AutoTranslate {
     /** 当前一共还有多少条在翻。 */
     fun pendingCount(): Int = shortStatus.pendingCount() + bodyStatus.pendingCount()
 
-    /** 是否有刚发生、仍在冷却期内的翻译失败。 */
-    fun hasRecentFailure(): Boolean = shortStatus.hasRecentFailure() || bodyStatus.hasRecentFailure()
+    /** 是否有刚发生、仍在冷却期内的翻译失败；冷却时长取自设置，0 表示不冷却。 */
+    fun hasRecentFailure(
+        cooldownMillis: Long = TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS * 1000L,
+    ): Boolean = shortStatus.hasRecentFailure(cooldownMillis) || bodyStatus.hasRecentFailure(cooldownMillis)
 
     // ---------- 持久化 ----------
 
@@ -338,7 +345,7 @@ object AutoTranslate {
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
             .filter { (key, _) -> cachedShortText(key) == null }
-            .filter { (key, _) -> !shortStatus.coolingDown(key) }
+            .filter { (key, _) -> !shortStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsShortTranslation(source) || needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
@@ -421,7 +428,7 @@ object AutoTranslate {
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
             .filter { (key, _) -> cachedBodyText(key) == null }
-            .filter { (key, _) -> !bodyStatus.coolingDown(key) }
+            .filter { (key, _) -> !bodyStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
@@ -522,18 +529,16 @@ object AutoTranslate {
     fun needsShortTranslation(source: String): Boolean {
         if (source.isBlank()) return false
         var han = 0
-        var marks = 0
         for (ch in source) {
             when {
                 ch in '\u3040'..'\u30FF' -> return true
                 ch in '\uAC00'..'\uD7AF' -> return true
-                ch in '\u4E00'..'\u9FFF' -> {
-                    han++
-                    if (ch in TRADITIONAL_MARKS) marks++
-                }
+                ch in '\u4E00'..'\u9FFF' -> han++
             }
         }
-        return han > 0 && marks >= 2 && marks * 100 >= han
+        // 纯汉字标题（企划名、赛事名、部门名、卷名）一个假名都没有，按比例判断一律当简体，
+        // 结果这些标题永远停在原文。短文本一屏只发一次请求、翻完就进缓存，宁可多送一次。
+        return han > 0
     }
 
     /**
@@ -650,8 +655,14 @@ object AutoTranslate {
         return Result.success(
             TranslatedHeader(
                 title = parts[0].trim().ifEmpty { title },
-                catchphrase = if (catchphrase.isBlank()) catchphrase else parts[1].trim(),
-                introduction = if (introduction.isBlank()) introduction else parts[2].trim(),
+                // 模型偶尔把简介并进宣传语、或第三段直接给空：这时宁可留着原文，
+                // 也不能用空串盖掉作品介绍，否则作品页的详细介绍整块消失。
+                catchphrase = if (catchphrase.isBlank()) catchphrase else parts[1].trim().ifEmpty { catchphrase },
+                introduction = if (introduction.isBlank()) {
+                    introduction
+                } else {
+                    parts[2].trim().ifEmpty { introduction }
+                },
             ),
         )
     }

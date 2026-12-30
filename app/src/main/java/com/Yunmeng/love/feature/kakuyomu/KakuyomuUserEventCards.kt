@@ -95,7 +95,7 @@ internal fun UserEventCard(event: KakuyomuUserEvent, onClick: () -> Unit) {
         ) {
             val title = rememberCardText(userEventTitleKey(event.id), event.title)
             val deadlineNote = rememberCardText(userEventDeadlineKey(event.id), event.deadlineNote)
-            val briefDescription = rememberCardText(userEventBriefKey(event.id), event.briefDescription)
+            val briefDescription = rememberUserEventBrief(event)
             Row(verticalAlignment = Alignment.Top) {
                 Text(
                     text = title,

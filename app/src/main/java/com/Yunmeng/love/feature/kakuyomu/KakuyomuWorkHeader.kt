@@ -28,8 +28,8 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 
-private const val INTRO_FOLD_THRESHOLD = 240
-private const val INTRO_FOLDED_LINES = 8
+private const val INTRO_FOLD_THRESHOLD = 600
+private const val INTRO_FOLDED_LINES = 20
 private const val INTRO_LINE_HEIGHT = 1.7f
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -51,7 +51,8 @@ internal fun WorkHeader(
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
     onOpenTag: (tag: String) -> Unit,
 ) {
-    var introExpanded by remember(detail.id) { mutableStateOf(false) }
+    // 默认展开：介绍是挑作品的主要依据，一进来就折起来等于没有
+    var introExpanded by remember(detail.id) { mutableStateOf(true) }
     val total = detail.episodes.size
     val readUntil = computeReadUntil(detail = detail, progress = progress)
     val hasProgress = progress != null

@@ -64,6 +64,7 @@ fun KakuyomuContestDetailScreen(
         ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val detail = state.detail
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -74,8 +75,8 @@ fun KakuyomuContestDetailScreen(
                 title = stringResource(R.string.kakuyomu_contest_detail_title),
                 onBack = onBack,
             )
+            CardTextTranslator(contestDetailCardTexts(detail))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                val detail = state.detail
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(bottom = 32.dp),
@@ -96,7 +97,10 @@ fun KakuyomuContestDetailScreen(
                                         Spacer(Modifier.height(12.dp))
                                     }
                                     Text(
-                                        text = detail.title.ifEmpty { initialTitle },
+                                        text = rememberCardText(
+                                            contestDetailTitleKey(detail.slug),
+                                            detail.title,
+                                        ).ifEmpty { initialTitle },
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -117,20 +121,35 @@ fun KakuyomuContestDetailScreen(
                                     if (detail.hasDeadline) {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = stringResource(R.string.kakuyomu_contest_detail_deadline, detail.deadlineLabel),
+                                            text = stringResource(
+                                                R.string.kakuyomu_contest_detail_deadline,
+                                                rememberCardText(
+                                                    contestDetailDeadlineKey(detail.slug),
+                                                    detail.deadlineLabel,
+                                                ),
+                                            ),
                                             style = MaterialTheme.typography.bodyMedium,
                                         )
                                     }
                                     if (detail.hasHeadline) {
                                         Spacer(Modifier.height(10.dp))
                                         Text(
-                                            text = detail.headline,
+                                            text = rememberCardText(
+                                                contestDetailHeadlineKey(detail.slug),
+                                                detail.headline,
+                                            ),
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                     }
-                                    detail.intro.forEach { line ->
+                                    detail.intro.forEachIndexed { index, line ->
                                         Spacer(Modifier.height(6.dp))
-                                        Text(text = line, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = rememberCardText(
+                                                contestDetailIntroKey(detail.slug, index),
+                                                line,
+                                            ),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
                                     }
                                 }
                             }
@@ -166,14 +185,23 @@ fun KakuyomuContestDetailScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = department.name,
+                                                    text = rememberCardText(
+                                                        contestDepartmentNameKey(detail.slug, department.number),
+                                                        department.name,
+                                                    ),
                                                     style = MaterialTheme.typography.bodyLarge,
                                                     fontWeight = FontWeight.Medium,
                                                 )
                                                 if (department.description.isNotEmpty()) {
                                                     Spacer(Modifier.height(4.dp))
                                                     Text(
-                                                        text = department.description,
+                                                        text = rememberCardText(
+                                                            contestDepartmentDescKey(
+                                                                detail.slug,
+                                                                department.number,
+                                                            ),
+                                                            department.description,
+                                                        ),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 3,

@@ -278,7 +278,7 @@ internal fun KakuyomuWorkDetail.withHeader(header: WorkHeaderDisplay?): Kakuyomu
     if (header == null) return this
     return copy(
         title = header.title.ifBlank { title },
-        catchphrase = header.catchphrase,
-        introduction = header.introduction,
+        catchphrase = header.catchphrase.ifBlank { catchphrase },
+        introduction = header.introduction.ifBlank { introduction },
     )
 }

@@ -749,6 +749,21 @@ internal fun TranslateSection(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = translateDraft.failureCooldownSeconds.toString(),
+                onValueChange = translateViewModel::setFailureCooldownSeconds,
+                label = { Text(text = stringResource(R.string.settings_translate_cooldown)) },
+                supportingText = {
+                    Text(text = stringResource(R.string.settings_translate_cooldown_hint))
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
             val translateBusy = translateStatus is TranslateStatus.Running ||
                 translateStatus is TranslateStatus.Queued
             Spacer(modifier = Modifier.height(8.dp))
@@ -757,9 +772,15 @@ internal fun TranslateSection(
                 value = translateDraft.stylePrompt,
                 onValueChange = translateViewModel::setStylePrompt,
                 label = { Text(text = stringResource(R.string.settings_translate_style)) },
-                placeholder = { Text(text = TranslateSettings.DEFAULT_STYLE_PROMPT) },
+                // 提示常显，不靠 placeholder：输入框里一有字就看得到默认要求是什么
                 supportingText = {
-                    Text(text = stringResource(R.string.settings_translate_style_hint))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_translate_style_default,
+                            TranslateSettings.DEFAULT_STYLE_PROMPT,
+                        ) + "\n" +
+                            stringResource(R.string.settings_translate_style_hint),
+                    )
                 },
                 minLines = 3,
                 maxLines = 8,

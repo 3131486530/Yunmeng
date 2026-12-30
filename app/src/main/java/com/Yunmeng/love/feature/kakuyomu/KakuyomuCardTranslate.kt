@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
+import com.Yunmeng.love.core.kakuyomu.KakuyomuContestDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
@@ -35,6 +36,9 @@ private const val CONTEST_WORK_KEY_PREFIX = "contestwork:"
 private const val PUBLICATION_KEY_PREFIX = "publication:"
 private const val FAVORITE_KEY_PREFIX = "favorite:"
 
+/** 单次短文本请求最多带几条，与 AutoTranslate 里的批量上限对齐。 */
+private const val SHORT_BATCH_SIZE = 16
+
 /** 赛事卡片标题的缓存键。 */
 internal fun contestTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "title:" + slug
 
@@ -49,6 +53,27 @@ internal fun contestWorkAwardKey(workId: String): String = CONTEST_WORK_KEY_PREF
 
 /** 参赛作品宣传语的缓存键。 */
 internal fun contestWorkCatchphraseKey(workId: String): String = CONTEST_WORK_KEY_PREFIX + "catch:" + workId
+
+/** 赛事要项页标题的缓存键。 */
+internal fun contestDetailTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:title:" + slug
+
+/** 赛事要项页截止文案的缓存键。 */
+internal fun contestDetailDeadlineKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:deadline:" + slug
+
+/** 赛事要项页宣传语的缓存键。 */
+internal fun contestDetailHeadlineKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:headline:" + slug
+
+/** 赛事要项页导语逐行的缓存键，按站点顺序取序号。 */
+internal fun contestDetailIntroKey(slug: String, index: Int): String =
+    CONTEST_KEY_PREFIX + "detail:intro:" + slug + ":" + index
+
+/** 募集部门名称的缓存键，部门号在赛事内唯一。 */
+internal fun contestDepartmentNameKey(slug: String, number: Int): String =
+    CONTEST_KEY_PREFIX + "detail:dept:" + slug + ":" + number + ":name"
+
+/** 募集部门说明的缓存键。 */
+internal fun contestDepartmentDescKey(slug: String, number: Int): String =
+    CONTEST_KEY_PREFIX + "detail:dept:" + slug + ":" + number + ":desc"
 
 /** 出版物卡片标题的缓存键。 */
 internal fun publicationTitleKey(id: String): String = PUBLICATION_KEY_PREFIX + "title:" + id
@@ -86,6 +111,23 @@ internal fun bodyTextOf(key: String, source: String): String = AutoTranslate.bod
 /** 收藏行标题的缓存键。 */
 internal fun favoriteTitleKey(workId: String): String = FAVORITE_KEY_PREFIX + "title:" + workId
 
+/**
+ * 征集卡片上的企划内容（简介摘要）。
+ *
+ * 摘要就是详情页那段说明压成的一行，两边是同一段站点文本。详情页翻完返回列表时，
+ * 这里优先读整段说明的译文，列表才会跟着变；没有再退回卡片自己的短文本译文。
+ */
+@Composable
+internal fun rememberUserEventBrief(event: KakuyomuUserEvent): String {
+    val brief = event.briefDescription
+    if (brief.isBlank()) return brief
+    val revision = AutoTranslate.revision.intValue
+    return remember(event.id, brief, revision) {
+        AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc"))
+            ?: AutoTranslate.shortText(userEventBriefKey(event.id), brief)
+    }
+}
+
 /** 卡片上一条短文本：缓存里有就用译文，没有就是站点原文。 */
 @Composable
 internal fun rememberCardText(key: String, source: String): String {
@@ -117,11 +159,15 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
     LaunchedEffect(signature, ready.configured) {
         if (!ready.configured) return@LaunchedEffect
         AutoTranslate.preloadShortTexts(items.map { it.first })
-        AutoTranslate.translateShortTexts(
-            client = application.container.translateClient,
-            settings = ready,
-            items = items,
-        )
+        // 一屏条目可能超过单次批量上限（目录、要项页都容易超）：按批顺序发，
+        // 多出来的批次照样排队在同一个每分钟限额里，不新开通道。
+        items.chunked(SHORT_BATCH_SIZE).forEach { chunk ->
+            AutoTranslate.translateShortTexts(
+                client = application.container.translateClient,
+                settings = ready,
+                items = chunk,
+            )
+        }
     }
 }
 
@@ -133,12 +179,18 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
 @Composable
 private fun TranslationStatusNotice(settings: TranslateSettings?) {
     val statusRevision = AutoTranslate.statusRevision.intValue
-    val running = remember(statusRevision) { AutoTranslate.pendingCount() > 0 }
-    val failed = remember(statusRevision) { AutoTranslate.hasRecentFailure() }
+    val cooldownSeconds = settings?.failureCooldownSeconds ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS
+    val cooldownMillis = cooldownSeconds.coerceAtLeast(0) * 1000L
+    val running = remember(statusRevision, cooldownMillis) { AutoTranslate.pendingCount() > 0 }
+    val failed = remember(statusRevision, cooldownMillis) {
+        AutoTranslate.hasRecentFailure(cooldownMillis)
+    }
     val text = when {
         settings == null -> null
         !settings.configured -> stringResource(R.string.translate_status_unconfigured)
         running -> stringResource(R.string.translate_status_running)
+        failed && cooldownSeconds > 0 ->
+            stringResource(R.string.translate_status_failed_cooldown, cooldownSeconds)
         failed -> stringResource(R.string.translate_status_failed)
         else -> null
     }
@@ -149,6 +201,39 @@ private fun TranslationStatusNotice(settings: TranslateSettings?) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
+}
+
+/**
+ * 赛事要项页要翻的文本：标题、截止、宣传语、导语逐行、募集部门名与部门说明。
+ *
+ * 顺序按页面阅读顺序排，一屏翻不完时先翻用户第一眼看的那几条；页面本身不铺站点正文，
+ * 所以这里也不收站点分节，免得白花额度。
+ */
+internal fun contestDetailCardTexts(detail: KakuyomuContestDetail?): List<Pair<String, String>> {
+    if (detail == null) return emptyList()
+    val items = mutableListOf<Pair<String, String>>()
+    if (detail.title.isNotBlank()) {
+        items += contestDetailTitleKey(detail.slug) to detail.title.trim()
+    }
+    if (detail.deadlineLabel.isNotBlank()) {
+        items += contestDetailDeadlineKey(detail.slug) to detail.deadlineLabel.trim()
+    }
+    if (detail.hasHeadline) {
+        items += contestDetailHeadlineKey(detail.slug) to detail.headline.trim()
+    }
+    detail.intro.forEachIndexed { index, line ->
+        if (line.isNotBlank()) items += contestDetailIntroKey(detail.slug, index) to line.trim()
+    }
+    detail.departments.forEach { department ->
+        if (department.name.isNotBlank()) {
+            items += contestDepartmentNameKey(detail.slug, department.number) to department.name.trim()
+        }
+        if (department.description.isNotBlank()) {
+            items += contestDepartmentDescKey(detail.slug, department.number) to
+                department.description.trim()
+        }
+    }
+    return items
 }
 
 /** 赛事总览页的卡片文本：进行中的一栏加结果公布的各年份分组，最多取一屏。 */
@@ -209,7 +294,10 @@ internal fun userEventCardTexts(state: KakuyomuUserEventsState): List<Pair<Strin
     val events = state.visibleOpened + state.visibleClosed
     events.forEach { event ->
         add(userEventTitleKey(event.id) to event.title.trim())
-        if (event.hasDescription) add(userEventBriefKey(event.id) to event.briefDescription)
+        // 详情页已经整段翻过说明的，摘要直接复用那段译文，列表不再为同一段文本花额度
+        if (event.hasDescription && AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc")) == null) {
+            add(userEventBriefKey(event.id) to event.briefDescription)
+        }
         if (event.hasDeadline) add(userEventDeadlineKey(event.id) to event.deadlineNote.trim())
     }
 }
