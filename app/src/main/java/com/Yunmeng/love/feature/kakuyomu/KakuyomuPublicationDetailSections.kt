@@ -116,7 +116,10 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                             }
                         }
                         Text(
-                            text = author.name,
+                            text = rememberCardText(
+                                publicationAuthorNameKey(detail.id, index),
+                                author.name,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

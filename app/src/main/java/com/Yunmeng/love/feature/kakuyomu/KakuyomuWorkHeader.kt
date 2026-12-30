@@ -79,10 +79,18 @@ internal fun WorkHeader(
         )
         if (detail.introduction.isNotBlank()) {
             Spacer(modifier = Modifier.height(12.dp))
-            val foldable = detail.introduction.length > INTRO_FOLD_THRESHOLD
+            val headerDisplay = rememberWorkHeaderDisplay(
+                detail.id,
+                detail.title,
+                detail.catchphrase,
+                detail.introduction,
+            )
+            val introText = headerDisplay?.introduction?.ifBlank { detail.introduction }
+                ?: detail.introduction
+            val foldable = introText.length > INTRO_FOLD_THRESHOLD
             val folded = foldable && !introExpanded
             Text(
-                text = detail.introduction,
+                text = introText,
                 style = MaterialTheme.typography.bodyMedium,
                 lineHeight = MaterialTheme.typography.bodyMedium.fontSize * INTRO_LINE_HEIGHT,
                 maxLines = if (folded) INTRO_FOLDED_LINES else Int.MAX_VALUE,

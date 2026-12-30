@@ -32,8 +32,8 @@ class TranslateClient(
 
     /** 限流闸门：所有翻译请求共用一份计数，保证跨页面也守住每分钟上限。 */
     private val gate = Mutex()
-    private var windowStartMillis = 0L
-    private var windowCount = 0
+    // 滑动窗口：记录最近一分钟内每次请求的时刻，配额一腾出就放行
+    private val slots = ArrayDeque<Long>()
 
     /**
      * 翻译一段文字。
@@ -57,22 +57,43 @@ class TranslateClient(
         val gateError = awaitSlot(settings, onQueued)
         if (gateError != null) return Result.failure(gateError)
         return withContext(Dispatchers.IO) {
-            runCatching {
-                val request = Request.Builder()
-                    .url(chatCompletionsUrl(settings.endpoint))
-                    .header("Authorization", "Bearer ${settings.apiKey.trim()}")
-                    .header("Content-Type", "application/json")
-                    .post(payload(settings, source, instruction).toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    val body = response.body.string()
-                    if (!response.isSuccessful) {
-                        throw TranslateException(describe(response.code, body))
-                    }
-                    extractContent(body)
-                }
+            // 网络抖动、超时与服务端临时异常隔一秒重试一次就能救回来，不再让整批退回原文
+            var outcome = executeOnce(settings, source, instruction)
+            if (outcome.isFailure && shouldRetry(outcome.exceptionOrNull())) {
+                delay(RETRY_DELAY_MILLIS)
+                outcome = executeOnce(settings, source, instruction)
             }
+            outcome
         }
+    }
+
+    /** 发出一次翻译请求，不重试；结果交给 translate 决定是否再来一次。 */
+    private fun executeOnce(
+        settings: TranslateSettings,
+        source: String,
+        instruction: String?,
+    ): Result<String> = runCatching {
+        val request = Request.Builder()
+            .url(chatCompletionsUrl(settings.endpoint))
+            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
+            .header("Content-Type", "application/json")
+            .post(payload(settings, source, instruction).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw TranslateException(describe(response.code, body))
+            }
+            extractContent(body)
+        }
+    }
+
+    /** 只有临时性错误才值得再试：配置错、内容太长、认证失败重试多少次都一样。 */
+    private fun shouldRetry(error: Throwable?): Boolean {
+        if (error == null) return false
+        if (error !is TranslateException) return true
+        val message = error.message.orEmpty()
+        return message.contains("服务端异常") || message.contains("请求过于频繁")
     }
 
     /**
@@ -91,15 +112,14 @@ class TranslateClient(
         while (true) {
             val waitMillis = gate.withLock {
                 val now = SystemClock.elapsedRealtime()
-                if (windowStartMillis == 0L || now - windowStartMillis >= WINDOW_MILLIS) {
-                    windowStartMillis = now
-                    windowCount = 0
+                while (slots.isNotEmpty() && now - slots.first() >= WINDOW_MILLIS) {
+                    slots.removeFirst()
                 }
-                if (windowCount < limit) {
-                    windowCount += 1
+                if (slots.size < limit) {
+                    slots.addLast(now)
                     0L
                 } else {
-                    (WINDOW_MILLIS - (now - windowStartMillis)).coerceAtLeast(0L)
+                    (slots.first() + WINDOW_MILLIS - now).coerceAtLeast(0L)
                 }
             }
             if (waitMillis <= 0L) return null
@@ -110,6 +130,8 @@ class TranslateClient(
             delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + 60L)
         }
     }
+
+
 
     private fun payload(settings: TranslateSettings, source: String, instruction: String? = null): String {
         val systemPrompt = buildString {
@@ -230,6 +252,7 @@ class TranslateClient(
 
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
         const val WINDOW_MILLIS = 61_000L
+        private const val RETRY_DELAY_MILLIS = 1_500L
 
         /**
          * 结构约束：批量翻译靠分隔行切段，这段必须固定不可改，否则用户改提示词会把解析搞坏。

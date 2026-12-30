@@ -72,7 +72,11 @@ fun KakuyomuContestDetailScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize()) {
             KakuyomuCompactTopBar(
-                title = stringResource(R.string.kakuyomu_contest_detail_title),
+                // 顶栏显示赛事本身的标题，不再挂固定的「赛事详情」
+                title = rememberCardText(
+                    contestDetailTitleKey(detail?.slug ?: slug),
+                    detail?.title?.takeIf { it.isNotBlank() } ?: initialTitle,
+                ),
                 onBack = onBack,
             )
             CardTextTranslator(contestDetailCardTexts(detail))

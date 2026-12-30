@@ -21,7 +21,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,16 +58,17 @@ internal fun ChapterHeader(title: String) {
 
 @Composable
 internal fun EpisodeRow(
+    workId: String,
     episode: KakuyomuEpisode,
     read: Boolean,
     resume: Boolean,
     onClick: () -> Unit,
 ) {
-    // 阅读模式里翻好的标题直接拿到目录用，回到目录不再看到原文。
-    val revision = AutoTranslate.revision.intValue
-    val title = remember(episode.id, episode.title, revision) {
-        AutoTranslate.episodeTitle(episode.id, episode.title)
-    }
+    // 目录自己这批翻好的标题直接用；点开读过的话也复用阅读页译文，回到目录不再看到原文。
+    val title = rememberCardText(
+        episodeRowTitleKey(workId, episode.id),
+        AutoTranslate.episodeTitle(episode.id, episode.title),
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()

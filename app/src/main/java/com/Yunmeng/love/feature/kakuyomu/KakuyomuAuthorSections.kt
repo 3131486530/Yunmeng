@@ -157,7 +157,7 @@ private fun AuthorHeader(
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text(
-            text = author.displayName,
+            text = rememberCardText(authorDisplayNameKey(author.screenName), author.displayName),
             style = MaterialTheme.typography.titleLarge,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

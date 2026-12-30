@@ -216,6 +216,22 @@ object AutoTranslate {
     /** 当前一共还有多少条在翻。 */
     fun pendingCount(): Int = shortStatus.pendingCount() + bodyStatus.pendingCount()
 
+    /**
+     * 这批短文本里是否还有「该翻、没翻过、也没在冷却」的条目。
+     *
+     * 状态提示只看它，页面本身没有日文或者已经翻完时就该立刻闭嘴，
+     * 不再用全局 pending 计数判断，免得别的页面在排队这里一直显示正在翻译。
+     */
+    fun hasUntranslatedShort(items: List<Pair<String, String>>, cooldownMillis: Long): Boolean =
+        items.any { (key, source) ->
+            val k = key.trim()
+            val s = source.trim()
+            k.isNotEmpty() && s.isNotEmpty() &&
+                needsShortTranslation(s) &&
+                cachedShortText(k) == null &&
+                !shortStatus.coolingDown(k, cooldownMillis)
+        }
+
     /** 是否有刚发生、仍在冷却期内的翻译失败；冷却时长取自设置，0 表示不冷却。 */
     fun hasRecentFailure(
         cooldownMillis: Long = TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS * 1000L,
@@ -352,7 +368,25 @@ object AutoTranslate {
         val pendingKeys = pending.map { it.first }
         shortStatus.begin(pendingKeys)
         try {
-            return runShortBatch(client, settings, pending, pendingKeys)
+            val whole = runShortBatch(client, settings, pending, pendingKeys)
+            if (whole.isSuccess || pending.size <= 1) return whole
+            // 整批失败通常是模型少给或并了分隔行：拆成两半各发一次，别让一条坏文本废掉一整屏
+            val half = pending.size / 2
+            val merged = LinkedHashMap<String, String>()
+            var lastError: Throwable? = whole.exceptionOrNull()
+            listOf(pending.subList(0, half), pending.subList(half, pending.size)).forEach { part ->
+                val keys = part.map { it.first }
+                shortStatus.begin(keys)
+                try {
+                    runShortBatch(client, settings, part, keys)
+                        .onSuccess { merged.putAll(it) }
+                        .onFailure { lastError = it }
+                } finally {
+                    shortStatus.end(keys)
+                }
+            }
+            if (merged.isEmpty()) Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
+            else Result.success(merged)
         } finally {
             shortStatus.end(pendingKeys)
         }
@@ -391,7 +425,7 @@ object AutoTranslate {
         val result = LinkedHashMap<String, String>()
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
-            if (text.isEmpty() || text == source) return@forEachIndexed
+            if (text.isEmpty()) return@forEachIndexed
             keyedBySource[source]?.forEach { key ->
                 synchronized(shortTextCache) { shortTextCache[key] = text }
                 persistShort(key, text)
@@ -435,7 +469,25 @@ object AutoTranslate {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         try {
-            return runBodyBatch(client, settings, pending, pendingKeys)
+            val whole = runBodyBatch(client, settings, pending, pendingKeys)
+            if (whole.isSuccess || pending.size <= 1) return whole
+            // 正文同样是分段没对齐就拆半重发，两段一起失败才算这一页失败
+            val half = pending.size / 2
+            val merged = LinkedHashMap<String, String>()
+            var lastError: Throwable? = whole.exceptionOrNull()
+            listOf(pending.subList(0, half), pending.subList(half, pending.size)).forEach { part ->
+                val keys = part.map { it.first }
+                bodyStatus.begin(keys)
+                try {
+                    runBodyBatch(client, settings, part, keys)
+                        .onSuccess { merged.putAll(it) }
+                        .onFailure { lastError = it }
+                } finally {
+                    bodyStatus.end(keys)
+                }
+            }
+            if (merged.isEmpty()) Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
+            else Result.success(merged)
         } finally {
             bodyStatus.end(pendingKeys)
         }
@@ -474,7 +526,7 @@ object AutoTranslate {
         val result = LinkedHashMap<String, String>()
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
-            if (text.isEmpty() || text == source) return@forEachIndexed
+            if (text.isEmpty()) return@forEachIndexed
             keyedBySource[source]?.forEach { key ->
                 synchronized(bodyTextCache) { bodyTextCache[key] = text }
                 persistLong(key, text)

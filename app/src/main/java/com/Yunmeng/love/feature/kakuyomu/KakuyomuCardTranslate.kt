@@ -17,6 +17,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
+import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEvent
@@ -82,6 +83,23 @@ internal fun publicationTitleKey(id: String): String = PUBLICATION_KEY_PREFIX + 
 internal fun chapterTitleKey(workId: String, title: String): String =
     "chapter:" + workId + ":" + title.trim()
 
+/** 目录里每一话标题的缓存键，按话 id 建，标题改了也不会串键。 */
+internal fun episodeRowTitleKey(workId: String, episodeId: String): String =
+    "chapter:ep:" + workId + ":" + episodeId
+
+/** 人名译名的通用键：scope 区分作者/读者等场景，seed 用稳定标识避免同名串键。 */
+internal fun personNameKey(scope: String, seed: String): String =
+    "person:" + scope + ":" + seed.trim()
+
+/** 作品页头部作者名的缓存键。 */
+internal fun workAuthorNameKey(workId: String): String = personNameKey("workauthor", workId)
+
+/** 作者主页显示名的缓存键。 */
+internal fun authorDisplayNameKey(screenName: String): String = personNameKey("author", screenName)
+
+/** 评论区读者名的缓存键。 */
+internal fun commentAuthorNameKey(seed: String): String = personNameKey("comment", seed)
+
 /** 出版物发售状态的缓存键。 */
 internal fun publicationStateKey(id: String): String = PUBLICATION_KEY_PREFIX + "state:" + id
 
@@ -92,6 +110,10 @@ internal fun publicationCatchphraseKey(id: String): String =
 /** 出版物作者署名前角色词的缓存键，按站点顺序取序号。 */
 internal fun publicationAuthorRoleKey(id: String, index: Int): String =
     PUBLICATION_KEY_PREFIX + "role:" + id + ":" + index
+
+/** 出版物作者与插画师姓名的缓存键，按站点顺序取序号。 */
+internal fun publicationAuthorNameKey(id: String, index: Int): String =
+    PUBLICATION_KEY_PREFIX + "authorname:" + id + ":" + index
 
 /** 出版物简介整段正文的缓存键。 */
 internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX + "intro:" + slug
@@ -167,7 +189,7 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
         application.container.translatePreferences.settings.map<TranslateSettings, TranslateSettings?> { it }
     }
     val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = null)
-    TranslationStatusNotice(settings)
+    TranslationStatusNotice(settings, items)
     if (items.isEmpty()) return
     val ready = settings ?: return
     val signature = remember(items) {
@@ -194,13 +216,20 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
  * 翻好后自动消失，只占一行小字，不改动卡片本身的排版；没有要说的就什么都不画。
  */
 @Composable
-private fun TranslationStatusNotice(settings: TranslateSettings?) {
+private fun TranslationStatusNotice(
+    settings: TranslateSettings?,
+    items: List<Pair<String, String>>,
+) {
     val statusRevision = AutoTranslate.statusRevision.intValue
     val cooldownSeconds = settings?.failureCooldownSeconds ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS
     val cooldownMillis = cooldownSeconds.coerceAtLeast(0) * 1000L
-    val running = remember(statusRevision, cooldownMillis) { AutoTranslate.pendingCount() > 0 }
     val failed = remember(statusRevision, cooldownMillis) {
         AutoTranslate.hasRecentFailure(cooldownMillis)
+    }
+    // 只看这一页还有没有该翻没翻的条目：别的页面排队、或者这页本来就全是中文，
+    // 都不该在顶上挂着「正在翻译」。
+    val running = remember(statusRevision, cooldownMillis, items, failed) {
+        !failed && AutoTranslate.hasUntranslatedShort(items, cooldownMillis)
     }
     val text = when {
         settings == null -> null
@@ -296,6 +325,15 @@ internal fun userEventBriefKey(id: String): String = USER_EVENT_KEY_PREFIX + "br
 /** 企划卡片受付截止文案的缓存键。 */
 internal fun userEventDeadlineKey(id: String): String = USER_EVENT_KEY_PREFIX + "deadline:" + id
 
+/** 企划主办方名称的缓存键。 */
+internal fun userEventOrganizerKey(id: String): String = USER_EVENT_KEY_PREFIX + "organizer:" + id
+
+/** 企划头部状态标签（受付中、已结束等）的缓存键。 */
+internal fun userEventStatusKey(id: String): String = USER_EVENT_KEY_PREFIX + "status:" + id
+
+/** 企划头部「作成时间」一行的缓存键。 */
+internal fun userEventCreatedKey(id: String): String = USER_EVENT_KEY_PREFIX + "created:" + id
+
 /** 企划里参加作品标题的缓存键。 */
 internal fun userEventWorkTitleKey(workId: String): String = USER_EVENT_KEY_PREFIX + "work:" + workId
 
@@ -327,9 +365,26 @@ internal fun userEventDetailCardTexts(
     if (event != null && event.title.isNotBlank()) {
         add(userEventTitleKey(event.id) to event.title.trim())
     }
+    if (event != null && event.statusLabel.isNotBlank()) {
+        add(userEventStatusKey(event.id) to event.statusLabel.trim())
+    }
     works.forEach { work ->
         add(userEventWorkTitleKey(work.workId) to work.title.trim())
+        if (work.hasAuthor) add(workAuthorNameKey(work.workId) to work.authorName.trim())
         if (work.hasIntroduction) add(userEventWorkIntroKey(work.workId) to work.briefIntroduction)
+    }
+}
+
+/** 企划标题与内容之间的主办方名称，单独一批送到同一通道。 */
+internal fun userEventHeadTexts(detail: KakuyomuUserEventDetail?): List<Pair<String, String>> = buildList {
+    val value = detail ?: return@buildList
+    if (value.organizerName.isNotBlank()) {
+        add(userEventOrganizerKey(value.id) to value.organizerName.trim())
+    }
+    val status = value.event?.statusLabel.orEmpty()
+    if (status.isNotBlank()) add(userEventStatusKey(value.event?.id ?: value.id) to status.trim())
+    if (value.createdNote.isNotBlank()) {
+        add(userEventCreatedKey(value.id) to value.createdNote.trim())
     }
 }
 
@@ -374,10 +429,45 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
 
 
 /** 目录里所有卷名/章分组标题，一屏合成一次短文本请求。 */
-internal fun chapterTexts(workId: String, rows: List<CatalogRow>): List<Pair<String, String>> =
-    rows.filterIsInstance<CatalogRow.Chapter>()
-        .map { row -> chapterTitleKey(workId, row.title) to row.title.trim() }
-        .filter { it.second.isNotEmpty() }
+internal fun chapterTexts(workId: String, rows: List<CatalogRow>): List<Pair<String, String>> = buildList {
+    rows.filterIsInstance<CatalogRow.Chapter>().forEach { row ->
+        val title = row.title.trim()
+        if (title.isNotEmpty()) add(chapterTitleKey(workId, title) to title)
+    }
+    // 目录里的话标题一起翻：先送前 60 条，长作品的后续条目边下拉边补，不一次打爆限额
+    rows.filterIsInstance<CatalogRow.Episode>().take(EPISODE_TITLE_LIMIT).forEach { row ->
+        val title = row.episode.title.trim()
+        if (title.isNotEmpty()) add(episodeRowTitleKey(workId, row.episode.id) to title)
+    }
+}
+
+/** 首屏目录一次送翻的话标题条数上限。 */
+private const val EPISODE_TITLE_LIMIT = 60
+
+/** 作品页头部作者名：作者名要翻，@账号保留原文。 */
+internal fun workAuthorTexts(detail: KakuyomuWorkDetail?): List<Pair<String, String>> = buildList {
+    val value = detail ?: return@buildList
+    if (value.authorName.isNotBlank()) {
+        add(workAuthorNameKey(value.id) to value.authorName.trim())
+    }
+}
+
+/** 评论区读者名：读者名要翻，@账号保留原文。 */
+internal fun commentAuthorTexts(comments: List<KakuyomuEpisodeComment>): List<Pair<String, String>> =
+    buildList {
+        comments.take(COMMENT_AUTHOR_LIMIT).forEach { comment ->
+            if (comment.authorName.isNotBlank()) {
+                add(commentAuthorNameKey(comment.id) to comment.authorName.trim())
+            }
+            val reply = comment.reply
+            if (reply != null && reply.authorName.isNotBlank()) {
+                add(commentAuthorNameKey(comment.id + "-reply") to reply.authorName.trim())
+            }
+        }
+    }
+
+/** 一屏评论里一次送翻的读者名条数上限。 */
+private const val COMMENT_AUTHOR_LIMIT = 40
 
 /** 出版物详情页头部的书名、宣传语与作者角色词。 */
 internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pair<String, String>> {
@@ -388,6 +478,9 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
         items += publicationCatchphraseKey(detail.id) to detail.catchphrase.trim()
     }
     detail.authors.forEachIndexed { index, author ->
+        if (author.name.isNotBlank()) {
+            items += publicationAuthorNameKey(detail.id, index) to author.name.trim()
+        }
         if (author.role.isNotBlank()) {
             items += publicationAuthorRoleKey(detail.id, index) to author.role.trim()
         }
@@ -417,6 +510,9 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
 
 /** 作者主页作品列表的文本：作品标题与宣传语。 */
 internal fun authorCardTexts(author: KakuyomuAuthor): List<Pair<String, String>> = buildList {
+    if (author.displayName.isNotBlank()) {
+        add(authorDisplayNameKey(author.screenName) to author.displayName.trim())
+    }
     author.works.forEach { work ->
         if (work.title.isNotBlank()) {
             add(authorWorkTitleKey(work.id) to work.title.trim())

@@ -50,6 +50,8 @@ internal fun CommentsContent(
         }
 
         is KakuyomuCommentsState.Success -> {
+            // 读者名也要翻：先送首屏这一批，和正文译文共用一个限流通道
+            CardTextTranslator(commentAuthorTexts(state.comments))
             if (state.comments.isEmpty()) {
                 Text(
                     text = stringResource(R.string.kakuyomu_comments_empty),
@@ -86,7 +88,7 @@ private fun CommentRow(
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = comment.authorName,
+                text = rememberCardText(commentAuthorNameKey(comment.id), comment.authorName),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
@@ -120,7 +122,10 @@ private fun CommentRow(
             Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = reply.authorName,
+                        text = rememberCardText(
+                            commentAuthorNameKey(comment.id + "-reply"),
+                            reply.authorName,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,

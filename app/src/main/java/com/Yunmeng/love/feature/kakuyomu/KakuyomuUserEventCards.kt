@@ -107,7 +107,10 @@ internal fun UserEventCard(event: KakuyomuUserEvent, onClick: () -> Unit) {
                 )
                 if (event.hasStatusLabel) {
                     Spacer(Modifier.width(8.dp))
-                    UserEventStatusBadge(label = event.statusLabel, ended = event.ended)
+                    UserEventStatusBadge(
+                        label = rememberCardText(userEventStatusKey(event.id), event.statusLabel),
+                        ended = event.ended,
+                    )
                 }
             }
             Row(
@@ -177,7 +180,10 @@ internal fun UserEventHeadCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (event != null && event.hasStatusLabel) {
-                    UserEventStatusBadge(label = event.statusLabel, ended = event.ended)
+                    UserEventStatusBadge(
+                        label = rememberCardText(userEventStatusKey(event.id), event.statusLabel),
+                        ended = event.ended,
+                    )
                 }
                 if (event != null && event.hasWorkCount) {
                     Text(
@@ -192,7 +198,10 @@ internal fun UserEventHeadCard(
             }
             if (organizerName.isNotEmpty()) {
                 Text(
-                    text = stringResource(R.string.kakuyomu_user_event_detail_organizer, organizerName),
+                    text = stringResource(
+                        R.string.kakuyomu_user_event_detail_organizer,
+                        rememberCardText(userEventOrganizerKey(event?.id.orEmpty()), organizerName),
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -206,7 +215,10 @@ internal fun UserEventHeadCard(
             }
             if (createdNote.isNotEmpty()) {
                 Text(
-                    text = createdNote,
+                    text = rememberCardText(
+                        userEventCreatedKey(event?.id.orEmpty()),
+                        createdNote,
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -233,7 +245,9 @@ internal fun UserEventWorkCard(work: KakuyomuUserEventWork, onClick: () -> Unit)
                 overflow = TextOverflow.Ellipsis,
             )
             val meta = buildList {
-                if (work.hasAuthor) add(work.authorName)
+                if (work.hasAuthor) {
+                    add(rememberCardText(workAuthorNameKey(work.workId), work.authorName))
+                }
                 if (work.genreLabel.isNotEmpty()) add(kakuyomuGenreTextOf(work.genreLabel))
                 if (work.serialStatusLabel.isNotEmpty()) add(kakuyomuSerialStatusTextOf(work.serialStatusLabel))
                 if (work.episodeCount > 0) {

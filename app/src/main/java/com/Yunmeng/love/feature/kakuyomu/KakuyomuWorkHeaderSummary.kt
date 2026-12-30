@@ -40,9 +40,17 @@ internal fun WorkHeaderSummary(
     onOpenEpisode: (workId: String, episodeId: String, title: String) -> Unit,
     onOpenAuthor: (screenName: String, authorName: String) -> Unit,
 ) {
-    if (detail.catchphrase.isNotBlank()) {
+    val headerDisplay = rememberWorkHeaderDisplay(
+        detail.id,
+        detail.title,
+        detail.catchphrase,
+        detail.introduction,
+    )
+    val catchphraseText = headerDisplay?.catchphrase?.ifBlank { detail.catchphrase }
+        ?: detail.catchphrase
+    if (catchphraseText.isNotBlank()) {
         Text(
-            text = detail.catchphrase,
+            text = catchphraseText,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
@@ -53,7 +61,13 @@ internal fun WorkHeaderSummary(
     val authorLinkColor = MaterialTheme.colorScheme.primary
     val meta = buildList {
         if (initialRank > 0) add(stringResource(R.string.kakuyomu_rank, initialRank) to false)
-        if (detail.authorName.isNotBlank()) add(detail.authorName to authorScreenName.isNotEmpty())
+        // 作者名也走翻译：名字是站点日文时按人名翻，@账号保持原文
+        val authorDisplayName = if (detail.authorName.isBlank()) {
+            ""
+        } else {
+            rememberCardText(workAuthorNameKey(detail.id), detail.authorName)
+        }
+        if (authorDisplayName.isNotBlank()) add(authorDisplayName to authorScreenName.isNotEmpty())
         if (detail.episodeCount > 0) add(stringResource(R.string.kakuyomu_episode_count, detail.episodeCount) to false)
         if (detail.characterCount > 0) add(stringResource(R.string.kakuyomu_char_count, detail.characterCount) to false)
     }

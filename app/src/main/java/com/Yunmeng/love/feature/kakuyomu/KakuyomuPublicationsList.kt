@@ -83,7 +83,7 @@ internal fun WallTile(publication: KakuyomuPublication, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = publication.title,
+            text = rememberCardText(publicationTitleKey(publication.id), publication.title),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
@@ -141,7 +141,7 @@ internal fun CompactRow(publication: KakuyomuPublication, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = publication.title,
+                text = rememberCardText(publicationTitleKey(publication.id), publication.title),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
