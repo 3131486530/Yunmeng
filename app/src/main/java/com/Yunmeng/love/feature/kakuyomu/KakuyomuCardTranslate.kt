@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEvent
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
@@ -42,6 +43,27 @@ internal fun contestWorkCatchphraseKey(workId: String): String = CONTEST_WORK_KE
 
 /** 出版物卡片标题的缓存键。 */
 internal fun publicationTitleKey(id: String): String = PUBLICATION_KEY_PREFIX + "title:" + id
+
+/** 作品目录里卷名/章分组标题的缓存键。 */
+internal fun chapterTitleKey(workId: String, title: String): String =
+    "chapter:" + workId + ":" + title.trim()
+
+/** 出版物发售状态的缓存键。 */
+internal fun publicationStateKey(id: String): String = PUBLICATION_KEY_PREFIX + "state:" + id
+
+/** 出版物宣传语（详情页副标题）的缓存键。 */
+internal fun publicationCatchphraseKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "catch:" + id
+
+/** 出版物作者署名前角色词的缓存键，按站点顺序取序号。 */
+internal fun publicationAuthorRoleKey(id: String, index: Int): String =
+    PUBLICATION_KEY_PREFIX + "role:" + id + ":" + index
+
+/** 出版物简介整段正文的缓存键。 */
+internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX + "intro:" + slug
+
+/** 通用整段正文读取：缓存里有译文就用译文，否则用站点原文。 */
+internal fun bodyTextOf(key: String, source: String): String = AutoTranslate.bodyText(key, source)
 
 /** 收藏行标题的缓存键。 */
 internal fun favoriteTitleKey(workId: String): String = FAVORITE_KEY_PREFIX + "title:" + workId
@@ -98,9 +120,18 @@ internal fun contestWorkCardTexts(works: List<KakuyomuContestWork>): List<Pair<S
     }
 }
 
-/** 出版物卡片的文本：书名的日文原名，副标题里的状态标签沿用站点原文。 */
+/** 出版物卡片的文本：书名与副标题里的发售状态标签。 */
 internal fun publicationCardTexts(publications: List<KakuyomuPublication>): List<Pair<String, String>> =
-    publications.map { publication -> publicationTitleKey(publication.id) to publication.title.trim() }
+    buildList {
+        publications.forEach { publication ->
+            if (publication.title.isNotBlank()) {
+                add(publicationTitleKey(publication.id) to publication.title.trim())
+            }
+            if (publication.releaseStateLabel.isNotBlank()) {
+                add(publicationStateKey(publication.id) to publication.releaseStateLabel.trim())
+            }
+        }
+    }
 
 /** 自主企划卡片的文本键：标题、简介、受付截止原文各自独立，都按企划 id 拼。 */
 private const val USER_EVENT_KEY_PREFIX = "userevent:"
@@ -187,3 +218,25 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
     }
 }
 
+
+/** 目录里所有卷名/章分组标题，一屏合成一次短文本请求。 */
+internal fun chapterTexts(workId: String, rows: List<CatalogRow>): List<Pair<String, String>> =
+    rows.filterIsInstance<CatalogRow.Chapter>()
+        .map { row -> chapterTitleKey(workId, row.title) to row.title.trim() }
+        .filter { it.second.isNotEmpty() }
+
+/** 出版物详情页头部的书名、宣传语与作者角色词。 */
+internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pair<String, String>> {
+    if (detail == null) return emptyList()
+    val items = mutableListOf<Pair<String, String>>()
+    if (detail.title.isNotBlank()) items += publicationTitleKey(detail.id) to detail.title.trim()
+    if (detail.catchphrase.isNotBlank()) {
+        items += publicationCatchphraseKey(detail.id) to detail.catchphrase.trim()
+    }
+    detail.authors.forEachIndexed { index, author ->
+        if (author.role.isNotBlank()) {
+            items += publicationAuthorRoleKey(detail.id, index) to author.role.trim()
+        }
+    }
+    return items
+}

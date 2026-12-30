@@ -233,7 +233,13 @@ private fun KakuyomuPublicationCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val subtitle = listOf(publication.kind.label, publication.releaseStateLabel)
+            val subtitle = listOf(
+                publication.kind.label,
+                rememberCardText(
+                    publicationStateKey(publication.id),
+                    publication.releaseStateLabel,
+                ),
+            )
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
             if (subtitle.isNotEmpty()) {

@@ -59,6 +59,7 @@ internal fun KakuyomuWorkContent(
         buildCatalog(detail = detail, descending = descending, hits = hits)
     }
     val listState = rememberLazyListState()
+    CardTextTranslator(chapterTexts(detail.id, rows))
     // 进页面后只自动定位一次；筛选状态下不滚动，此时用户找的是标题而不是上次读到哪
     var resumeScrollDone by remember(detail.id) { mutableStateOf(false) }
     val latestRows by rememberUpdatedState(rows)
@@ -107,7 +108,9 @@ internal fun KakuyomuWorkContent(
         }
         items(items = rows, key = { row -> row.key }) { row ->
             when (row) {
-                is CatalogRow.Chapter -> ChapterHeader(title = row.title)
+                is CatalogRow.Chapter -> ChapterHeader(
+                    title = rememberCardText(chapterTitleKey(detail.id, row.title), row.title),
+                )
                 is CatalogRow.Episode -> EpisodeRow(
                     episode = row.episode,
                     read = row.index in 0 until readUntil,

@@ -121,6 +121,7 @@ private fun PublicationBody(
     onOpenWork: (workId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
 ) {
+    CardTextTranslator(publicationDetailTexts(detail))
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 32.dp),

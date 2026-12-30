@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
+import com.Yunmeng.love.core.translate.AutoTranslate
 
 /** 简介超过这个字数才折叠，短文不占按钮。 */
 private const val INTRO_FOLD_THRESHOLD = 240
@@ -77,21 +78,24 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = detail.title,
+                text = rememberCardText(publicationTitleKey(detail.id), detail.title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
             if (detail.catchphrase.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = detail.catchphrase,
+                    text = rememberCardText(
+                        publicationCatchphraseKey(detail.id),
+                        detail.catchphrase,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (detail.authors.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                detail.authors.forEach { author ->
+                detail.authors.forEachIndexed { index, author ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -102,7 +106,10 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                             ) {
                                 Text(
-                                    text = author.role,
+                                    text = rememberCardText(
+                                        publicationAuthorRoleKey(detail.id, index),
+                                        author.role,
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
@@ -122,13 +129,18 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
 @Composable
 internal fun PublicationIntro(introduction: String, slug: String) {
     var expanded by remember(slug) { mutableStateOf(false) }
-    val foldable = introduction.length > INTRO_FOLD_THRESHOLD
+    BodyTextTranslator(listOf(publicationIntroKey(slug) to introduction))
+    val revision = AutoTranslate.revision.intValue
+    val shown = remember(slug, introduction, revision) {
+        bodyTextOf(publicationIntroKey(slug), introduction)
+    }
+    val foldable = shown.length > INTRO_FOLD_THRESHOLD
     val folded = foldable && !expanded
     Column(modifier = Modifier.fillMaxWidth()) {
         SectionTitle(text = stringResource(R.string.kakuyomu_publication_intro))
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = introduction,
+            text = shown,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = if (folded) INTRO_FOLDED_LINES else Int.MAX_VALUE,
             overflow = if (folded) TextOverflow.Ellipsis else TextOverflow.Clip,
