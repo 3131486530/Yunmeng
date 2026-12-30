@@ -153,6 +153,37 @@ object AutoTranslate {
     /** 一批正文合计字数上限：条数不是关键，一屏几百字的简介和一屏几千字的说明，耗时差一个量级。 */
     private const val BODY_BATCH_CHARS = 8000
 
+    /**
+     * 短文本通道与正文通道的汇合窗口。
+     *
+     * 一屏的标题、作者名走短文本，简介、说明走正文，两路几乎同时提交；
+     * 以前各发一次请求，一屏固定两个名额。等这么一小会儿把两路装进同一次请求，
+     * 一屏就只花一个名额；窗口只有 200ms，比一个来回（一两秒）短得多，首屏不会被拖慢。
+     */
+    private const val MERGE_WINDOW_MILLIS = 200L
+
+    /** 汇合窗口的检查节拍：两边都到齐就立刻发出去，不等满窗口。 */
+    private const val MERGE_TICK_MILLIS = 40L
+
+    /**
+     * 一次合批最多几块内容。
+     *
+     * 短文本一条几十字、正文一条上千字，块数太多模型容易数错分隔行；
+     * 数错一个分隔行整批就退回来重发，在九个名额的一窗里等于白扔一个。
+     */
+    private const val MAX_MERGED_SECTIONS = 96
+
+    /** 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。 */
+    private const val MERGED_BATCH_CHARS = 9_000
+
+    /**
+     * 合批失败过的原文记多少条。
+     *
+     * 记下来是为了让这些内容下次单独走自己的通道：一条内容把整批带歪过一次，
+     * 就别再让它把同一屏的标题、作者名一起拖回原文；条目有限，滚出去以后又可以再试。
+     */
+    private const val MERGE_QUARANTINE_LIMIT = 128
+
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
         "這個們來時說為對麼樣國學實現發覺開關會過還進讓從見聽問題語讀書頁東車門長應與點種動當後經頭給帶話詞無變親錢麗兩"
@@ -198,6 +229,26 @@ object AutoTranslate {
     private val queuedShortKeys = mutableSetOf<String>()
 
     private val queuedBodyKeys = mutableSetOf<String>()
+
+    /**
+     * 跨通道合批的汇合队列：短文本与正文各自一段，等对方跟上就合成一次请求。
+     *
+     * 键做键位，同一屏反复提交不会在队列里叠出重复条目；
+     * [mergeRunning] 保证同一时刻只有一个合批泵在跑，不会两次请求装同一批内容。
+     */
+    private val mergeLock = Any()
+
+    private val mergeShorts = LinkedHashMap<String, Pair<String, String>>()
+
+    private val mergeBodies = LinkedHashMap<String, Pair<String, String>>()
+
+    /** 汇合队列里有没有首屏内容：有就整批标高优先级去抢名额。 */
+    private var mergePriority = false
+
+    private var mergeRunning = false
+
+    /** 上次合批把整批带歪过的原文指纹：这些内容下次只走自己的通道，不合批。 */
+    private val mergeQuarantine = LinkedHashSet<String>()
 
     /**
      * 译文版本号：有译文落缓存就自增。
@@ -843,24 +894,21 @@ object AutoTranslate {
                 val fresh = synchronized(queuedShortKeys) { tail.filter { queuedShortKeys.add(it.first) } }
                 queued += freshHead
                 queued += fresh
-                // 名额比速度更稀缺：head 与 tail 不再各发一次请求。
+                // 名额比速度更稀缺：短文本与正文不再各发一次请求。
+                // 一屏的标题、作者名与简介几乎是同时提交的，两路合一次请求，
+                // 一屏就从两次额度压到一次；汇合窗口只有 200ms，比一个来回短得多。
                 // 以前 head（首屏那 1~4 条）单独一批、tail 再一批，一屏固定烧两次额度；
-                // 而 head 单独发只让那几条早回几百毫秒，整屏却要多等一整个来回。
-                // 现在按顺序切块：第一块天然含首屏条目并标成高优先级去抢名额，
-                // 一屏装得进一块就只花一次请求。
-                (freshHead + fresh).chunked(MAX_SHORT_BATCH).forEachIndexed { index, chunk ->
-                    translateShortTexts(
-                        client = client,
-                        settings = settings,
-                        items = chunk,
-                        priority = index == 0 && freshHead.isNotEmpty(),
-                    )
-                }
+                // 现在按顺序整块进汇合队列，第一块天然含首屏条目并标成高优先级去抢名额。
+                stageMergedBatch(
+                    client = client,
+                    settings = settings,
+                    shorts = freshHead + fresh,
+                    priority = freshHead.isNotEmpty(),
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 // 失败已经由 Status 记账，界面据此提示冷却，不在这里再抛
-            } finally {
                 synchronized(queuedShortKeys) { queued.forEach { queuedShortKeys.remove(it.first) } }
             }
         }
@@ -871,7 +919,7 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         items: List<Pair<String, String>>,
-        /** 头部这几条单独先翻一批：整批一起等模型回，第一屏正文会跟着最后一条一起上桌。 */
+        /** 头部这几条排在批首并整批标高优先级：整屏一起等模型回时，首屏正文不会跟着最后一条上桌。 */
         priorityCount: Int = 0,
     ) {
         if (items.isEmpty()) return
@@ -895,24 +943,342 @@ object AutoTranslate {
                         needsTranslation(source)
                 }
                 queued += synchronized(queuedBodyKeys) { fresh.filter { queuedBodyKeys.add(it.first) } }
-                // 名额比速度更稀缺：首屏那几条不再单独发一批。
-                // 以前 head（常常只有 1 条简介）先发一次、tail 再发一次，一屏正文固定烧两次额度，
-                // 而 head 单独发只让它早回一点，剩下的仍要再等一个来回。
-                // 现在整屏一次交给 translateLongTexts：它内部按条数与字数切块，
-                // 第一块天然含首屏条目并由 priority 标成高优先级，一屏装得下就只花一次请求。
-                translateLongTexts(
+                // 名额比速度更稀缺：正文不再单独发一次请求，先和同一屏的短文本汇合。
+                // 以前短文本一次、正文一次，一屏正文固定烧两次额度；而分开只让首屏正文早回一点，
+                // 剩下的仍要再等一个来回。现在两路合一次请求，一屏装得下就只花一个名额；
+                // 条数与字数超限时由合批自己切块，第一块算首屏、标高优先级，后面的块不再抢名额。
+                stageMergedBatch(
                     client = client,
                     settings = settings,
-                    items = queued,
+                    bodies = queued,
                     priority = priorityCount > 0,
                 )
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 // 同上：失败由 Status 记账
-            } finally {
                 synchronized(queuedBodyKeys) { queued.forEach { queuedBodyKeys.remove(it.first) } }
             }
+        }
+    }
+
+    // ---------- 跨通道合批：一屏只花一个名额 ----------
+
+    /** 一批合批内容：短文本一段、正文一段，各自按自己的口径回写缓存。 */
+    private class MergedPart(
+        val shorts: List<Pair<String, String>>,
+        val bodies: List<Pair<String, String>>,
+    ) {
+        val size: Int get() = shorts.size + bodies.size
+    }
+
+    /**
+     * 把一屏的短文本与正文放进同一个汇合队列，等两路到齐后合成一次请求发出去。
+     *
+     * 额度是每分钟九个，一屏内容却分两路提交：卡片标题走短文本，简介与说明走正文。
+     * 以前两路各发一次请求，一屏固定两个名额；两路几乎同时提交，合成一次就只花一个。
+     * 汇合只在很短的时间里做（[MERGE_WINDOW_MILLIS]），两路都到齐就立刻发，不等满窗口。
+     */
+    private fun stageMergedBatch(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        shorts: List<Pair<String, String>> = emptyList(),
+        bodies: List<Pair<String, String>> = emptyList(),
+        priority: Boolean = false,
+    ) {
+        if (shorts.isEmpty() && bodies.isEmpty()) return
+        val start = synchronized(mergeLock) {
+            shorts.forEach { (key, source) -> mergeShorts[key] = key to source }
+            bodies.forEach { (key, source) -> mergeBodies[key] = key to source }
+            if (priority) mergePriority = true
+            if (mergeRunning) {
+                false
+            } else {
+                mergeRunning = true
+                true
+            }
+        }
+        if (start) ioScope.launch { pumpMergedBatch(client, settings) }
+    }
+
+    /** 两路都有人在等：可以立刻合批发出去，不必等满汇合窗口。 */
+    private fun bothChannelsWaiting(): Boolean = synchronized(mergeLock) {
+        mergeShorts.isNotEmpty() && mergeBodies.isNotEmpty()
+    }
+
+    /** 这段原文上次合批时把整批带歪过：不再跟别的内容挤一个请求。 */
+    private fun mergeBlocked(source: String): Boolean = synchronized(mergeQuarantine) {
+        mergeQuarantine.contains(sourceFingerprint(source))
+    }
+
+    /** 记下把整批带歪过的原文，超出上限就让最早的滚出去，过一阵再给它们一次机会。 */
+    private fun blockFromMerge(sources: Collection<String>) {
+        synchronized(mergeQuarantine) {
+            sources.forEach { source ->
+                val fingerprint = sourceFingerprint(source)
+                mergeQuarantine.remove(fingerprint)
+                mergeQuarantine.add(fingerprint)
+            }
+            while (mergeQuarantine.size > MERGE_QUARANTINE_LIMIT) {
+                val oldest = mergeQuarantine.firstOrNull() ?: break
+                mergeQuarantine.remove(oldest)
+            }
+        }
+    }
+
+    /**
+     * 合批泵：取出汇合队列里的一批，发出去，队列空了再收工。
+     *
+     * 单次失败不终止这个泵——失败已经由各自通道的 Status 记账，
+     * 同一屏幕随后又提交的条目还要接着发，不能因为一次失败就把后面的堵在队列里。
+     */
+    private suspend fun pumpMergedBatch(client: TranslateClient, settings: TranslateSettings) {
+        try {
+            while (true) {
+                var waited = 0L
+                while (waited < MERGE_WINDOW_MILLIS && !bothChannelsWaiting()) {
+                    delay(MERGE_TICK_MILLIS)
+                    waited += MERGE_TICK_MILLIS
+                }
+                val (shorts, bodies, priority) = synchronized(mergeLock) {
+                    val drainedShorts = mergeShorts.values.toList()
+                    val drainedBodies = mergeBodies.values.toList()
+                    val drainedPriority = mergePriority
+                    mergeShorts.clear()
+                    mergeBodies.clear()
+                    mergePriority = false
+                    Triple(drainedShorts, drainedBodies, drainedPriority)
+                }
+                if (shorts.isEmpty() && bodies.isEmpty()) {
+                    synchronized(mergeLock) { mergeRunning = false }
+                    return
+                }
+                try {
+                    sendMergedBatch(client, settings, shorts, bodies, priority)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // 兜底：正常路径的失败在 sendMergedPart 里已经记过账
+                } finally {
+                    // 这几条已经发完了：从「排队中」摘掉，界面再滚回来可以重新排队
+                    synchronized(queuedShortKeys) { shorts.forEach { queuedShortKeys.remove(it.first) } }
+                    synchronized(queuedBodyKeys) { bodies.forEach { queuedBodyKeys.remove(it.first) } }
+                }
+                val more = synchronized(mergeLock) {
+                    if (mergeShorts.isEmpty() && mergeBodies.isEmpty()) {
+                        mergeRunning = false
+                        false
+                    } else {
+                        true
+                    }
+                }
+                if (!more) return
+            }
+        } catch (error: CancellationException) {
+            synchronized(mergeLock) { mergeRunning = false }
+            throw error
+        }
+    }
+
+    /** 把汇合到的一批内容再按「条数 + 字数」切块，每块各自对齐、各自回写。 */
+    private suspend fun sendMergedBatch(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        shorts: List<Pair<String, String>>,
+        bodies: List<Pair<String, String>>,
+        priority: Boolean,
+    ) {
+        // 汇合窗口里这一屏可能已经被别的请求翻好了：命中缓存的不占段数，也不白花名额
+        val freshShorts = shorts.filter { (key, source) ->
+            cachedShortText(key) == null &&
+                cachedShortTextBySource(source) == null &&
+                cachedBodyTextBySource(source) == null &&
+                !shortStatus.coolingDown(key, settings.failureCooldownMillis) &&
+                (needsShortTranslation(source) || needsTranslation(source))
+        }
+        val freshBodies = bodies.filter { (key, source) ->
+            cachedBodyText(key) == null &&
+                cachedBodyTextBySource(source) == null &&
+                cachedShortTextBySource(source) == null &&
+                !bodyStatus.coolingDown(key, settings.failureCooldownMillis) &&
+                needsTranslation(source)
+        }
+        // 这条内容上次已经把整批带歪过一次：让它单独走自己的通道，别再把同屏标题一起拖回原文
+        val (blockedShorts, mergyShorts) = freshShorts.partition { mergeBlocked(it.second) }
+        val (blockedBodies, mergyBodies) = freshBodies.partition { mergeBlocked(it.second) }
+        val parts = chunkMergedParts(mergyShorts, mergyBodies) +
+            chunkMergedParts(blockedShorts, emptyList()) +
+            chunkMergedParts(emptyList(), blockedBodies)
+        parts.forEachIndexed { index, part ->
+            // 只有第一块算「用户正盯着的那一屏」，后面的块不再抢首屏名额
+            sendMergedPart(client, settings, part, priority && index == 0)
+        }
+    }
+
+    /**
+     * 按「条数 + 字数」双口径切合批内容：短文本与正文各守自己的段数上限，同种内容连在一起。
+     *
+     * 短文本在前、正文在后：同种内容挤在一起，模型数分隔行时不容易串行；
+     * 字数超限宁可多花一次请求，也不要让模型把一长段输出截断——截一处整批都对不齐。
+     */
+    private fun chunkMergedParts(
+        shorts: List<Pair<String, String>>,
+        bodies: List<Pair<String, String>>,
+    ): List<MergedPart> {
+        if (shorts.isEmpty() && bodies.isEmpty()) return emptyList()
+        val parts = mutableListOf<MergedPart>()
+        var currentShorts = mutableListOf<Pair<String, String>>()
+        var currentBodies = mutableListOf<Pair<String, String>>()
+        var chars = 0
+        var sections = 0
+        fun flush() {
+            if (currentShorts.isEmpty() && currentBodies.isEmpty()) return
+            parts += MergedPart(currentShorts, currentBodies)
+            currentShorts = mutableListOf()
+            currentBodies = mutableListOf()
+            chars = 0
+            sections = 0
+        }
+        val tagged = shorts.map { it to false } + bodies.map { it to true }
+        tagged.forEach { (item, isBody) ->
+            val full = sections >= MAX_MERGED_SECTIONS ||
+                chars + item.second.length > MERGED_BATCH_CHARS ||
+                (if (isBody) currentBodies.size >= MAX_BODY_BATCH else currentShorts.size >= MAX_SHORT_BATCH)
+            if (full) flush()
+            if (isBody) currentBodies += item else currentShorts += item
+            chars += item.second.length
+            sections++
+        }
+        flush()
+        return parts
+    }
+
+    /**
+     * 合批的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、按通道各自回写。
+     *
+     * 合批只省请求，不改变任何一类内容落在哪一层缓存、进哪个 kind 的库表：
+     * 短文本写短文本缓存与短文本原文索引，正文写正文缓存与正文原文索引。
+     */
+    private suspend fun sendMergedPart(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        part: MergedPart,
+        priority: Boolean,
+    ) {
+        if (part.size == 0) return
+        // 同一段原文可能既当短文本、又当正文提交过：只翻一次，译文回写给两个通道各自的键
+        val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
+        part.shorts.forEach { (key, source) ->
+            targets.getOrPut(source) { mutableListOf() } += key to false
+        }
+        part.bodies.forEach { (key, source) ->
+            targets.getOrPut(source) { mutableListOf() } += key to true
+        }
+        val sources = targets.keys.toList()
+        if (sources.isEmpty()) return
+        val shortKeys = part.shorts.map { it.first }
+        val bodyKeys = part.bodies.map { it.first }
+        shortStatus.begin(shortKeys)
+        bodyStatus.begin(bodyKeys)
+        val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        // 合批只有一份 instruction：短文本与正文两类内容混在一起时，把共同要求一次讲全
+        val instruction = buildString {
+            append("输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 块彼此独立的内容")
+            val hasShort = part.shorts.isNotEmpty()
+            val hasBody = part.bodies.isNotEmpty()
+            when {
+                hasShort && hasBody ->
+                    append("，其中既有标题、宣传语这类只有一句话的短文本，也有作品简介、活动企划的说明、参加方法或注意事项这类成段正文。")
+                hasShort ->
+                    append("，每块都是标题、宣传语这类只有一句话的短文本。")
+                else ->
+                    append("，每块都是作品简介、活动企划的说明、参加方法或注意事项这类成段正文。")
+            }
+            append("请按同样的顺序、同样的分隔行输出 ${sources.size} 块译文：短文本一句话写完，")
+            append("正文保留段内换行与项目符号，只保留 ${sources.size - 1} 个分隔行，")
+            append("不要合并、拆分或改写分隔行，也不要添加序号、引号与解释。")
+        }
+        val translated = client.translate(
+            settings = settings,
+            text = combined,
+            instruction = instruction,
+            priority = priority,
+        )
+        val raw = translated.getOrNull()
+        val parts = raw?.let { splitSections(it) }
+        if (parts == null || parts.size != sources.size) {
+            shortStatus.end(shortKeys)
+            bodyStatus.end(bodyKeys)
+            // 拿到了输出却对不齐，说明这批内容确实挤不进一个请求：记下来，下次它们各走各的。
+            // 网络或接口报错只是这一次不走运，不据此把内容永久踢出合批。
+            if (parts != null && part.shorts.isNotEmpty() && part.bodies.isNotEmpty()) {
+                blockFromMerge(part.shorts.map { it.second } + part.bodies.map { it.second })
+            }
+            retryMergedPart(client, settings, part, priority)
+            return
+        }
+        val shortDone = mutableListOf<String>()
+        val bodyDone = mutableListOf<String>()
+        sources.forEachIndexed { index, source ->
+            val text = parts[index].trim()
+            if (text.isEmpty()) return@forEachIndexed
+            val shortRows = mutableListOf<Pair<String, String>>()
+            val bodyRows = mutableListOf<Pair<String, String>>()
+            targets[source].orEmpty().forEach { (key, isBody) ->
+                if (isBody) {
+                    bodyTextCache.put(key, text)
+                    bodyRows += key to text
+                    bodyDone += key
+                } else {
+                    shortTextCache.put(key, text)
+                    shortRows += key to text
+                    shortDone += key
+                }
+            }
+            // 原文索引跟着提交的通道走：别的页面用别的键读同一段原文时，直接拿到这一份译文
+            if (shortRows.isNotEmpty()) shortSourceCache.put(source, text)
+            if (bodyRows.isNotEmpty()) bodySourceCache.put(source, text)
+            // 键不同但原文相同：一次事务写完整批，几十条译文不逐条打库
+            persistShort(shortRows, source)
+            persistLong(bodyRows, source)
+        }
+        if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
+        // 只把真翻到的键记成功：一条请求里成了一半时，剩下的仍算失败，界面才能把它们重新排进来
+        shortStatus.succeed(shortDone)
+        bodyStatus.succeed(bodyDone)
+        shortStatus.end(shortKeys)
+        bodyStatus.end(bodyKeys)
+        val shortMissed = shortKeys.filter { key -> key !in shortDone }
+        val bodyMissed = bodyKeys.filter { key -> key !in bodyDone }
+        if (shortMissed.isNotEmpty()) shortStatus.fail(shortMissed)
+        if (bodyMissed.isNotEmpty()) bodyStatus.fail(bodyMissed)
+    }
+
+    /**
+     * 合批对不齐时的退路：按通道各发一次，别让一条长正文把同批短文本一起拖回原文。
+     *
+     * 代价最多回到 5.13.64 的两次请求，好处是合批成功时只花一次；
+     * 额度紧张时不做拆半与逐条连环重试，整批认输等冷却，把名额留给首屏——
+     * 九个名额的一窗里，连环重试一次失败就要烧掉三四个，比省下的那一次贵得多。
+     */
+    private suspend fun retryMergedPart(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        part: MergedPart,
+        priority: Boolean,
+    ) {
+        if (tightQuota(settings)) {
+            val shortKeys = part.shorts.map { it.first }
+            val bodyKeys = part.bodies.map { it.first }
+            if (shortKeys.isNotEmpty()) shortStatus.fail(shortKeys)
+            if (bodyKeys.isNotEmpty()) bodyStatus.fail(bodyKeys)
+            return
+        }
+        if (part.shorts.isNotEmpty()) {
+            runCatching { translateShortTexts(client, settings, part.shorts, priority) }
+        }
+        if (part.bodies.isNotEmpty()) {
+            runCatching { translateLongTexts(client, settings, part.bodies, priority) }
         }
     }
 

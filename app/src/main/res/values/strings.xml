@@ -707,7 +707,7 @@
     <string name="settings_translate_key">API Key</string>
     <string name="settings_translate_target">目标语言</string>
     <string name="settings_translate_rpm">每分钟请求上限</string>
-    <string name="settings_translate_rpm_hint">免费额度一般每分钟最多 9 次，超过会被模型限流。按每分钟整窗计：窗口内这几次可以连续发出，用完等下一个窗口（约 61 秒）整窗恢复；一屏内容会尽量合成一次请求，首屏优先用额度。填 0 不限速。</string>
+    <string name="settings_translate_rpm_hint">免费额度一般每分钟最多 9 次，超过会被模型限流。按每分钟整窗计：窗口内这几次可以连续发出，用完等下一个窗口（约 61 秒）整窗恢复；一屏内容会尽量合成一次请求（短文本与正文合批），首屏优先用额度。填 0 不限速。</string>
     <string name="settings_translate_cooldown">翻失败后冷却（秒）</string>
     <string name="settings_translate_cooldown_hint">失败后这么多秒内不再重试同一条，省得白花额度。默认 60 秒；填 0 表示失败后立刻可以重试。只影响失败重试，不解除每分钟请求上限。</string>
     <string name="settings_translate_test">保存并测试</string>

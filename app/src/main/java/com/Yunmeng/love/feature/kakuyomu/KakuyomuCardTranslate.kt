@@ -239,7 +239,7 @@ internal fun rememberBodyCardText(key: String, source: String): String {
 @Composable
 internal fun CardTextPrefetcher(
     items: List<Pair<String, String>>,
-    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名），先单独发一批，不等冷却。 */
+    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名）：排在批首并标成高优先级，额度紧张时先轮到它们。 */
     priorityCount: Int = 0,
 ) {
     if (items.isEmpty()) return
@@ -269,7 +269,7 @@ internal fun CardTextPrefetcher(
 @Composable
 internal fun CardTextTranslator(
     items: List<Pair<String, String>>,
-    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名），先单独发一批，不等冷却。 */
+    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名）：排在批首并标成高优先级，额度紧张时先轮到它们。 */
     priorityCount: Int = 0,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
