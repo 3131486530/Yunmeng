@@ -18,6 +18,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
+import com.Yunmeng.love.core.kakuyomu.KakuyomuWorkDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEvent

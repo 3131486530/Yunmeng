@@ -367,7 +367,7 @@ object AutoTranslate {
         if (pending.isEmpty()) return Result.success(emptyMap())
         val pendingKeys = pending.map { it.first }
         shortStatus.begin(pendingKeys)
-        try {
+        return try {
             val whole = runShortBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 整批失败通常是模型少给或并了分隔行：拆成两半各发一次，别让一条坏文本废掉一整屏
@@ -468,7 +468,7 @@ object AutoTranslate {
         if (pending.isEmpty()) return Result.success(emptyMap())
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
-        try {
+        return try {
             val whole = runBodyBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 正文同样是分段没对齐就拆半重发，两段一起失败才算这一页失败
