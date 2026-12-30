@@ -35,6 +35,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 internal fun ProductInfoCard(
     detail: KakuyomuPublicationDetail,
     onOpenGenre: ((KakuyomuPublicationGenre) -> Unit)? = null,
+    /** 点「书系」行：跳到同书系的书籍化列表，和站点 レーベル 链接同一个口径。 */
+    onOpenLabel: ((id: String, name: String) -> Unit)? = null,
 ) {
     val days = kakuyomuDaysUntilRelease(detail.releasedDate)
     val releaseValue = when {
@@ -72,9 +74,15 @@ internal fun ProductInfoCard(
                     value = rememberCardText(publicationPublisherKey(detail.slug), detail.publisher)
                         .ifBlank { detail.publisherLabel },
                 )
+                // 书系（レーベル）在站点上是分类链接，本地也做成可点：跳到同书系的书籍列表
+                val labelName = rememberCardText(publicationLabelNameKey(detail.slug), detail.labelName)
+                    .ifBlank { detail.labelName }
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_label),
-                    value = rememberCardText(publicationLabelNameKey(detail.slug), detail.labelName),
+                    value = labelName,
+                    onClick = onOpenLabel
+                        ?.takeIf { detail.labelId.isNotBlank() && labelName.isNotBlank() }
+                        ?.let { open -> { open(detail.labelId, labelName) } },
                 )
                 // 站点这一行写的是「ジャンル ラブコメ」：以前整行没解析，出版信息里缺一块。
                 // 题材取站点枚举，本地就有中文，不必再等翻译

@@ -21,6 +21,9 @@ import kotlinx.coroutines.launch
  */
 class KakuyomuPublicationsViewModel(
     private val store: KakuyomuLocalStore,
+    /** 从书籍详情的书系行进来时带着：列表改按书系筛，不再看题材。 */
+    private val initialLabelId: String = "",
+    private val initialLabelName: String = "",
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(KakuyomuPublicationsState())
@@ -46,13 +49,24 @@ class KakuyomuPublicationsViewModel(
                     )
                 }
             }
+            // 书系进来时以书系为准：题材栏回到「全部」，顶栏换成书系名
+            if (initialLabelId.isNotBlank()) {
+                _state.update {
+                    it.copy(
+                        genre = KakuyomuPublicationGenre.All,
+                        labelId = initialLabelId.trim(),
+                        labelName = initialLabelName.trim(),
+                    )
+                }
+            }
             loadFirstPage()
         }
     }
 
     fun setGenre(genre: KakuyomuPublicationGenre) {
-        if (_state.value.genre == genre) return
-        _state.update { it.copy(genre = genre, month = "") }
+        if (_state.value.genre == genre && _state.value.labelId.isEmpty()) return
+        // 手动换题材就是离开书系筛选，回到全站题材口径
+        _state.update { it.copy(genre = genre, month = "", labelId = "", labelName = "") }
         persist()
         loadFirstPage()
     }
@@ -129,10 +143,13 @@ class KakuyomuPublicationsViewModel(
                     genre = current.genre,
                     kind = current.kind,
                     page = current.page + 1,
+                    providerId = current.labelId,
                 )
             }.onSuccess { feed ->
                 _state.update { state ->
-                    if (state.genre != current.genre || state.kind != current.kind) {
+                    if (state.genre != current.genre || state.kind != current.kind ||
+                        state.labelId != current.labelId
+                    ) {
                         // 翻页途中换了分类，这一页是旧分类的，丢掉
                         state.copy(loadingMore = false)
                     } else {
@@ -169,7 +186,12 @@ class KakuyomuPublicationsViewModel(
         viewModelScope.launch {
             _state.update { it.copy(refreshing = true, moreError = "") }
             runCatching {
-                KakuyomuClient.fetchPublications(genre = snapshot.genre, kind = snapshot.kind, page = 1)
+                KakuyomuClient.fetchPublications(
+                    genre = snapshot.genre,
+                    kind = snapshot.kind,
+                    page = 1,
+                    providerId = snapshot.labelId,
+                )
             }.onSuccess { feed ->
                 _state.update { state ->
                     // 筛选条不变时保留原有筛选，刷新只换数据
@@ -213,7 +235,12 @@ class KakuyomuPublicationsViewModel(
                 )
             }
             runCatching {
-                KakuyomuClient.fetchPublications(genre = snapshot.genre, kind = snapshot.kind, page = 1)
+                KakuyomuClient.fetchPublications(
+                    genre = snapshot.genre,
+                    kind = snapshot.kind,
+                    page = 1,
+                    providerId = snapshot.labelId,
+                )
             }.onSuccess { feed ->
                 _state.update {
                     it.copy(

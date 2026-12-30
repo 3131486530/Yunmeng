@@ -64,6 +64,17 @@ fun KakuyomuUserEventsScreen(
         visibleIds = rememberListVisibleKeys(listState),
     )
     CardTextTranslator(items = cardTexts, priorityCount = LIST_PRIORITY_TEXTS)
+    // 卡片上的企划内容就是详情页那段说明：列表先按正文通道翻一次，
+    // 点进详情直接命中同一份译文，不会再「进去换一份新的、返回列表又变」
+    BodyTextTranslator(
+        items = userEventCardBodyTexts(
+            state = state,
+            firstVisible = rememberListFirstVisibleIndex(listState),
+            visibleIds = rememberListVisibleKeys(listState),
+        ),
+        // 当前这栏最上面几张卡的企划内容先翻：用户正要点的就是它们
+        priorityCount = 4,
+    )
 
     Scaffold(
         modifier = modifier.fillMaxSize(),

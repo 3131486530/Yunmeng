@@ -62,11 +62,20 @@ fun KakuyomuPublicationsScreen(
     onOpenPublication: (slug: String, title: String) -> Unit,
     /** 从书籍详情点题材行进来时带着题材，落页就切到这一栏，不用再手动选。 */
     initialGenre: KakuyomuPublicationGenre = KakuyomuPublicationGenre.All,
+    /** 从书籍详情点「书系」行进来时带着书系分类 id 与名字，落页按书系筛。 */
+    initialLabelId: String = "",
+    initialLabelName: String = "",
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
+    // 书系与题材是两种不同实例，key 要带上书系，别让两个页签共用一个 ViewModel
     val viewModel: KakuyomuPublicationsViewModel = viewModel(
-        factory = kakuyomuPublicationsViewModelFactory(store = application.container.kakuyomuLocal),
+        key = "kakuyomu-publications-" + initialGenre.value + "-" + initialLabelId,
+        factory = kakuyomuPublicationsViewModelFactory(
+            store = application.container.kakuyomuLocal,
+            labelId = initialLabelId,
+            labelName = initialLabelName,
+        ),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
@@ -105,7 +114,7 @@ fun KakuyomuPublicationsScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             KakuyomuCompactTopBar(
-                title = state.genre.label,
+                title = state.labelName.ifEmpty { state.genre.label },
                 onBack = onBack,
                 actions = {
                                         EditorIconButton(

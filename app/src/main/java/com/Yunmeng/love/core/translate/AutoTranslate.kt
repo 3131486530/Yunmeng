@@ -591,6 +591,8 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         items: List<Pair<String, String>>,
+        /** 头部这几条单独先翻一批：整批一起等模型回，第一屏正文会跟着最后一条一起上桌。 */
+        priorityCount: Int = 0,
     ) {
         if (items.isEmpty()) return
         val wanted = items
@@ -611,7 +613,16 @@ object AutoTranslate {
                         needsTranslation(source)
                 }
                 queued += synchronized(queuedBodyKeys) { fresh.filter { queuedBodyKeys.add(it.first) } }
-                translateLongTexts(client = client, settings = settings, items = queued)
+                // 首屏那几条先走一批，剩下的再排：别让用户第一眼盯着的正文跟队尾一起等
+                val headSize = priorityCount.coerceIn(0, queued.size)
+                val head = queued.take(headSize)
+                val tail = queued.drop(headSize)
+                if (head.isNotEmpty()) {
+                    translateLongTexts(client = client, settings = settings, items = head)
+                }
+                if (tail.isNotEmpty()) {
+                    translateLongTexts(client = client, settings = settings, items = tail)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

@@ -208,6 +208,8 @@ object KakuyomuClient {
         genre: KakuyomuPublicationGenre = KakuyomuPublicationGenre.All,
         kind: KakuyomuPublicationKind? = null,
         page: Int = 1,
+        /** 书系（レーベル）分类 id：站点分类页上的书系链接就是按它筛的。 */
+        providerId: String = "",
     ): KakuyomuPublicationFeed = withContext(Dispatchers.IO) {
         val safePage = if (page < 1) 1 else page
         val cursor = ((safePage - 1) * PUBLICATION_PAGE_SIZE).toString()
@@ -216,6 +218,8 @@ object KakuyomuClient {
         args.add("first: $PUBLICATION_PAGE_SIZE")
         args.add("after: \"$after\"")
         genre.graphqlValue?.let { args.add("genre: $it") }
+        // 书系按 providerId 筛，站点分类页 /publication/category/{id} 用的就是它
+        providerId.trim().takeIf { it.isNotEmpty() }?.let { args.add("providerId: \"$it\"") }
         // 介质筛也给服务端做，本地筛会把 totalCount 说成全部介质的件数
         kind?.let { args.add("kind: ${it.value}") }
         val query = "query { mediaFranchisedWorks(" + args.joinToString(", ") + ") {" +

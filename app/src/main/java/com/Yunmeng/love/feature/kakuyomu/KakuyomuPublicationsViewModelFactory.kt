@@ -6,15 +6,25 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 
 class KakuyomuPublicationsViewModelFactory(
     private val store: KakuyomuLocalStore,
+    private val labelId: String = "",
+    private val labelName: String = "",
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(KakuyomuPublicationsViewModel::class.java)) {
             "未知的 ViewModel：${modelClass.name}"
         }
-        return KakuyomuPublicationsViewModel(store = store) as T
+        return KakuyomuPublicationsViewModel(
+            store = store,
+            initialLabelId = labelId,
+            initialLabelName = labelName,
+        ) as T
     }
 }
 
-fun kakuyomuPublicationsViewModelFactory(store: KakuyomuLocalStore): ViewModelProvider.Factory =
-    KakuyomuPublicationsViewModelFactory(store = store)
+fun kakuyomuPublicationsViewModelFactory(
+    store: KakuyomuLocalStore,
+    labelId: String = "",
+    labelName: String = "",
+): ViewModelProvider.Factory =
+    KakuyomuPublicationsViewModelFactory(store = store, labelId = labelId, labelName = labelName)

@@ -188,10 +188,11 @@ internal fun bodyTextOf(key: String, source: String): String = AutoTranslate.bod
 internal fun favoriteTitleKey(workId: String): String = FAVORITE_KEY_PREFIX + "title:" + workId
 
 /**
- * 征集卡片上的企划内容（简介摘要）。
+ * 征集卡片上的企划内容。
  *
- * 摘要就是详情页那段说明压成的一行，两边是同一段站点文本。详情页翻完返回列表时，
- * 这里优先读整段说明的译文，列表才会跟着变；没有再退回卡片自己的短文本译文。
+ * 卡片这段和详情页那段是同一份站点说明，所以只认一份译文：两边都读整段正文通道的同一个键。
+ * 以前卡片走短文本通道、详情走正文通道，同一段说明被翻了两遍，点进去会当场换一份新的译法，
+ * 返回列表也跟着变——现在只翻一次，进出前后都是这一份。
  */
 @Composable
 internal fun rememberUserEventBrief(event: KakuyomuUserEvent): String {
@@ -199,8 +200,7 @@ internal fun rememberUserEventBrief(event: KakuyomuUserEvent): String {
     if (brief.isBlank()) return brief
     val revision = AutoTranslate.revision.intValue
     return remember(event.id, brief, revision) {
-        AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc"))
-            ?: AutoTranslate.shortText(userEventBriefKey(event.id), brief)
+        AutoTranslate.bodyText(userEventBodyKey(event.id, "desc"), brief)
     }
 }
 
@@ -517,11 +517,31 @@ internal fun userEventCardTexts(
     }
     window.distinctBy { it.id }.forEach { event ->
         add(userEventTitleKey(event.id) to event.title.trim())
-        // 详情页已经整段翻过说明的，摘要直接复用那段译文，列表不再为同一段文本花额度
-        if (event.hasDescription && AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc")) == null) {
-            add(userEventBriefKey(event.id) to event.briefDescription)
-        }
+        // 企划内容不在这一批：它和详情页那段是同一份说明，统一走 userEventCardBodyTexts 的正文通道
         if (event.hasDeadline) add(userEventDeadlineKey(event.id) to event.deadlineNote.trim())
+    }
+}
+
+/**
+ * 征集卡片上的企划内容本体，走整段正文通道。
+ *
+ * 卡片显示的「企划内容」就是详情页那段说明压成一行，两边同一段文本、同一个键，
+ * 列表先翻一次，点进详情直接命中，返回列表也还是这一份。
+ */
+internal fun userEventCardBodyTexts(
+    state: KakuyomuUserEventsState,
+    firstVisible: Int = 0,
+    visibleIds: List<String> = emptyList(),
+): List<Pair<String, String>> = buildList {
+    val events = state.visibleOpened + state.visibleClosed
+    val window = if (visibleIds.isEmpty()) {
+        translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6)
+    } else {
+        val picked = visibleIds.mapNotNull { id -> events.firstOrNull { it.id == id } }
+        if (picked.isEmpty()) translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6) else picked
+    }
+    window.distinctBy { it.id }.forEach { event ->
+        if (event.hasDescription) add(userEventBodyKey(event.id, "desc") to event.briefDescription)
     }
 }
 
@@ -563,7 +583,8 @@ internal fun userEventHeadTexts(detail: KakuyomuUserEventDetail?): List<Pair<Str
  */
 internal fun userEventBodyTexts(detail: KakuyomuUserEventDetail?): List<Pair<String, String>> = buildList {
     val value = detail ?: return@buildList
-    if (value.hasDescription) add(userEventBodyKey(value.id, "desc") to value.description.trim())
+    // 用压掉换行的形态送翻：列表卡上那段就是这份文本，两边必须是同一段原文才不会翻出两种译法
+    if (value.hasDescription) add(userEventBodyKey(value.id, "desc") to value.briefDescription)
     if (value.hasHowToApply) add(userEventBodyKey(value.id, "how") to value.howToApply.trim())
     value.notices.forEachIndexed { index, notice ->
         if (notice.isNotBlank()) add(userEventBodyKey(value.id, "notice$index") to notice.trim())
@@ -576,7 +597,7 @@ internal fun userEventBodyText(id: String, section: String, source: String): Str
 
 /** 一屏整段正文合成一次请求：进来先把库里翻好的读回内存，再补齐还没翻过的。 */
 @Composable
-internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
+internal fun BodyTextTranslator(items: List<Pair<String, String>>, priorityCount: Int = 0) {
     if (items.isEmpty()) return
     val application = LocalContext.current.applicationContext as YunmengApplication
     val settings by application.container.translatePreferences.settings
@@ -584,7 +605,7 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
     val signature = remember(items) {
         items.joinToString(separator = "\u0001") { (key, source) -> "$key=${source.length}=$source" }
     }
-    LaunchedEffect(signature, settings.configured) {
+    LaunchedEffect(signature, priorityCount, settings.configured) {
         if (!settings.configured) return@LaunchedEffect
         // 简介、说明这类整段正文同样交后台队列：一屏简介翻得慢，界面一动就取消的话永远只翻一半，
         // 榜单卡于是长期挂着日文原文。入队后不再随界面取消，翻完由 revision 通知卡片换字。
@@ -592,6 +613,7 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
             client = application.container.translateClient,
             settings = settings,
             items = items,
+            priorityCount = priorityCount,
         )
     }
 }

@@ -52,6 +52,8 @@ fun KakuyomuPublicationScreen(
     onOpenPublication: (slug: String, title: String) -> Unit,
     /** 点出版信息里的题材行：跳到书籍化列表的同一题材。 */
     onOpenGenre: (KakuyomuPublicationGenre) -> Unit = {},
+    /** 点出版信息里的书系行：跳到书籍化列表的同一书系。 */
+    onOpenLabel: (id: String, name: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuPublicationViewModel =
@@ -123,6 +125,7 @@ fun KakuyomuPublicationScreen(
                             onOpenWork = onOpenWork,
                             onOpenPublication = onOpenPublication,
                             onOpenGenre = onOpenGenre,
+                            onOpenLabel = onOpenLabel,
                         )
                     }
                 }
@@ -137,6 +140,7 @@ private fun PublicationBody(
     onOpenWork: (workId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
     onOpenGenre: (KakuyomuPublicationGenre) -> Unit = {},
+    onOpenLabel: (id: String, name: String) -> Unit = { _, _ -> },
 ) {
     // 书名排在这批第一条：顶栏与正文大标题都用它，先翻这一条
     CardTextTranslator(items = publicationDetailTexts(detail), priorityCount = 1)
@@ -155,7 +159,11 @@ private fun PublicationBody(
         }
         if (detail.hasProductInfo) {
             item(key = "product") {
-                ProductInfoCard(detail = detail, onOpenGenre = onOpenGenre)
+                ProductInfoCard(
+                    detail = detail,
+                    onOpenGenre = onOpenGenre,
+                    onOpenLabel = onOpenLabel,
+                )
             }
         }
         if (detail.hasSourceWork) {

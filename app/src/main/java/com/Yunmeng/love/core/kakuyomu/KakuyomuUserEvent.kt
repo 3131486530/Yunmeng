@@ -102,6 +102,12 @@ data class KakuyomuUserEventDetail(
 
     val hasOrganizer: Boolean get() = organizerName.isNotBlank()
 
+    /**
+     * 与列表卡片上那段企划内容是同一份文本：两边都按这个压掉换行的形态送去翻，
+     * 才不会因为空白不同被当成两段原文、翻出两种译法。
+     */
+    val briefDescription: String get() = description.replace(WHITESPACE, " ").trim()
+
     val hasDescription: Boolean get() = description.isNotBlank()
 
     val hasHowToApply: Boolean get() = howToApply.isNotBlank()
@@ -109,5 +115,9 @@ data class KakuyomuUserEventDetail(
     val workCount: Int get() = works.size
 
     val isEmpty: Boolean get() = title.isEmpty()
+
+    companion object {
+        private val WHITESPACE = Regex("\\s+")
+    }
 }
 

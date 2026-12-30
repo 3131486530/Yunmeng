@@ -39,6 +39,9 @@ enum class KakuyomuPublicationRelease(val key: String) {
  */
 data class KakuyomuPublicationsState(
     val genre: KakuyomuPublicationGenre = KakuyomuPublicationGenre.All,
+    /** 从书籍详情的书系行进来时带着书系 id 与名字，非空时列表按书系筛、顶栏显示书系名。 */
+    val labelId: String = "",
+    val labelName: String = "",
     val kind: KakuyomuPublicationKind? = null,
     val keyword: String = "",
     val history: List<String> = emptyList(),

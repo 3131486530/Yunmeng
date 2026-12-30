@@ -67,16 +67,9 @@ fun KakuyomuUserEventDetailScreen(
     BodyTextTranslator(descriptionTexts)
     BodyTextTranslator(userEventBodyTexts(detail).filterNot { it.first in descriptionTexts.map { item -> item.first } })
 
-    // 列表页已经翻过摘要，正文整段还没到时先用摘要译文顶着，别让用户盯着日文原文等
-    val briefFallback = remember(eventId, revision) {
-        // 短文本通道里存的是列表那次翻的摘要；正文通道还没落库时先拿它占位
-        AutoTranslate.shortText(userEventBriefKey(eventId), "")
-    }
-    val descriptionShown = if (descriptionText == detail?.description.orEmpty() && briefFallback.isNotEmpty()) {
-        briefFallback
-    } else {
-        descriptionText
-    }
+    // 企划内容只有一份译文：列表与详情读的是同一个正文键、同一段原文，
+    // 这里直接用它，不再拿另一份摘要译文来回替换（那样点进来会当场换一次译法）
+    val descriptionShown = descriptionText
 
     // 顶部工具栏的企划标题和卡片标题共用同一个键：进页面时先出原文，译文落库就换字
     val headerEventTitle = rememberCardText(

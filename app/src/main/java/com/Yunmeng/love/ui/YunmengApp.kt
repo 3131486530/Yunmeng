@@ -196,6 +196,8 @@ fun YunmengApp() {
                     KakuyomuPublicationsScreen(
                         onBack = { backStack.removeLastOrNull() },
                         initialGenre = KakuyomuPublicationGenre.of(route.genre),
+                        initialLabelId = route.labelId,
+                        initialLabelName = route.labelName,
                         onOpenPublication = { slug, title ->
                             backStack.add(Route.KakuyomuPublication(slug = slug, title = title))
                         },
@@ -277,6 +279,11 @@ fun YunmengApp() {
                         },
                         onOpenGenre = { genre ->
                             backStack.add(Route.KakuyomuPublications(genre = genre.value))
+                        },
+                        onOpenLabel = { labelId, labelName ->
+                            backStack.add(
+                                Route.KakuyomuPublications(labelId = labelId, labelName = labelName),
+                            )
                         },
                     )
                 }

@@ -121,6 +121,8 @@ data class KakuyomuPublicationDetail(
     val publisher: String = "",
     val releasedAt: String = "",
     val labelName: String = "",
+    /** 书系（レーベル）的站点分类 id，出版信息里的书系行据此跳到同书系的书籍列表。 */
+    val labelId: String = "",
     /** 站点给的题材枚举（ACTION、ROMANCE 之类）；出版信息卡上那行「ジャンル」就是它。 */
     val genreName: String = "",
     val bookFormat: String = "",
