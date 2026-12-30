@@ -158,12 +158,40 @@ object AutoTranslate {
      *
      * 一屏的标题、作者名走短文本，简介、说明走正文，两路几乎同时提交；
      * 以前各发一次请求，一屏固定两个名额。等这么一小会儿把两路装进同一次请求，
-     * 一屏就只花一个名额；窗口只有 200ms，比一个来回（一两秒）短得多，首屏不会被拖慢。
+     * 一屏就只花一个名额；窗口只等「静默」，比一个来回（一两秒）短得多，首屏不会被拖慢。
      */
-    private const val MERGE_WINDOW_MILLIS = 200L
+    private const val MERGE_QUIET_MILLIS = 240L
+
+    /**
+     * 汇合窗口的上限：静默期一直不到也最多等这么久。
+     *
+     * 以前窗口从第一次入队起算、固定 200ms，两路各自先按键、按原文查一遍库，
+     * 库里条目一多，一边查完另一边还没入队，窗口早过了，一屏照样发两次请求。
+     * 现在改成「静默期」：只要有新内容进来就重新计时，两路挨近了才合得上；
+     * 上限保证首屏不被无限等下去。
+     */
+    private const val MERGE_MAX_WINDOW_MILLIS = 520L
 
     /** 汇合窗口的检查节拍：两边都到齐就立刻发出去，不等满窗口。 */
     private const val MERGE_TICK_MILLIS = 40L
+
+    /**
+     * 整页内容不多时，首屏那几条不必单独发：不值得为几段内容多花一个名额。
+     *
+     * 超过这两个口径（段数或字数）才把首屏条目切出来先发一次，
+     * 让顶栏标题不用等最后一段正文生成完。
+     */
+    private const val FAST_HEAD_SECTIONS = 6
+
+    private const val FAST_HEAD_CHARS = 1_200
+
+    /**
+     * 首屏块里最多带多长的正文。
+     *
+     * 作品简介常常上千字，生成要十几秒；把它塞进首屏块，顶栏标题就跟着一起等，
+     * 又会变成「标题比简介晚」。只有短说明才跟着首屏块走，长简介留给第二次请求。
+     */
+    private const val FAST_HEAD_BODY_CHARS = 400
 
     /**
      * 一次合批最多几块内容。
@@ -244,6 +272,19 @@ object AutoTranslate {
 
     /** 汇合队列里有没有首屏内容：有就整批标高优先级去抢名额。 */
     private var mergePriority = false
+
+    /**
+     * 汇合队列里首屏条目的条数：这几条整页内容多的时候要单独先发一次。
+     *
+     * 顶栏标题、作者名就这几条，字数很少，模型几秒就能生成完；
+     * 让它们跟着整页几十条目录一起等最长的那段正文生成完，用户第一眼就只能看日文。
+     */
+    private var mergeHeadShorts = 0
+
+    private var mergeHeadBodies = 0
+
+    /** 上次有新内容进汇合队列的时刻：静默期从这里起算。 */
+    private var mergeTouchedAt = 0L
 
     private var mergeRunning = false
 
@@ -868,8 +909,8 @@ object AutoTranslate {
             try {
                 // 先把库里翻好的读回内存：翻过的条目不再排队，也不为它再花一次额度
                 preloadShortTexts(wanted.map { it.first })
-                // 同一段原文可能在别的页面用别的键翻过，只按键查会漏，这里按原文再查一遍
-                preloadBySource(wanted.map { it.second })
+                // 按原文查库放在合批发出前统一做（见 sendMergedBatch）：
+                // 两路各自在入口查一遍，查完的时间差会把汇合窗口顶掉，一屏又变成两次请求
                 // 排在最前面的几条是用户正盯着的那一段（作品页头部标题、赛事名）：
                 // 以前和目录、卡片一起排在队尾，一屏几十条时最该翻的那一条反而最后才轮到，
                 // 顶栏就一直停在日文。现在它们排在批首，并且所在那一批标成高优先级去抢名额。
@@ -904,6 +945,8 @@ object AutoTranslate {
                     settings = settings,
                     shorts = freshHead + fresh,
                     priority = freshHead.isNotEmpty(),
+                    // 批首这几条是用户第一眼看的标题、作者名：整页内容多时单独先发一次
+                    headShorts = freshHead.size,
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -932,8 +975,7 @@ object AutoTranslate {
             val queued = mutableListOf<Pair<String, String>>()
             try {
                 preloadLongTexts(wanted.map { it.first })
-                // 榜单、详情、书架的简介键不同，按原文查一次才不会重复翻同一段日文
-                preloadBySource(wanted.map { it.second })
+                // 按原文查库同样挪到合批发出前统一做：两路各自先查一遍，时间差会把汇合窗口顶掉
                 val fresh = wanted.filter { (key, source) ->
                     cachedBodyText(key) == null &&
                         cachedBodyTextBySource(source) == null &&
@@ -952,6 +994,8 @@ object AutoTranslate {
                     settings = settings,
                     bodies = queued,
                     priority = priorityCount > 0,
+                    // 首屏那几段正文（作品简介）整页内容多时一起跟着首屏块先发
+                    headBodies = priorityCount,
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -972,12 +1016,21 @@ object AutoTranslate {
         val size: Int get() = shorts.size + bodies.size
     }
 
+    /** 汇合队列取出来的内容：两路条目、首屏条数、要不要抢名额。 */
+    private class MergedDrain(
+        val shorts: List<Pair<String, String>>,
+        val bodies: List<Pair<String, String>>,
+        val headShorts: Int,
+        val headBodies: Int,
+        val priority: Boolean,
+    )
+
     /**
      * 把一屏的短文本与正文放进同一个汇合队列，等两路到齐后合成一次请求发出去。
      *
      * 额度是每分钟九个，一屏内容却分两路提交：卡片标题走短文本，简介与说明走正文。
      * 以前两路各发一次请求，一屏固定两个名额；两路几乎同时提交，合成一次就只花一个。
-     * 汇合只在很短的时间里做（[MERGE_WINDOW_MILLIS]），两路都到齐就立刻发，不等满窗口。
+     * 汇合只在很短的时间里做（等 [MERGE_QUIET_MILLIS] 的静默），两路都到齐就立刻发，不等满窗口。
      */
     private fun stageMergedBatch(
         client: TranslateClient,
@@ -985,12 +1038,18 @@ object AutoTranslate {
         shorts: List<Pair<String, String>> = emptyList(),
         bodies: List<Pair<String, String>> = emptyList(),
         priority: Boolean = false,
+        headShorts: Int = 0,
+        headBodies: Int = 0,
     ) {
         if (shorts.isEmpty() && bodies.isEmpty()) return
         val start = synchronized(mergeLock) {
             shorts.forEach { (key, source) -> mergeShorts[key] = key to source }
             bodies.forEach { (key, source) -> mergeBodies[key] = key to source }
             if (priority) mergePriority = true
+            // 首屏条数按批首位置记：两路各自的首屏条目都在自己那段的最前面
+            if (headShorts > 0) mergeHeadShorts = headShorts.coerceAtMost(mergeShorts.size)
+            if (headBodies > 0) mergeHeadBodies = headBodies.coerceAtMost(mergeBodies.size)
+            mergeTouchedAt = SystemClock.elapsedRealtime()
             if (mergeRunning) {
                 false
             } else {
@@ -1036,25 +1095,48 @@ object AutoTranslate {
         try {
             while (true) {
                 var waited = 0L
-                while (waited < MERGE_WINDOW_MILLIS && !bothChannelsWaiting()) {
+                // 静默期：两路里只要有新内容进来就重新计时，等到不再有内容进来才发；
+                // 万一一直有新内容，最多等 MERGE_MAX_WINDOW_MILLIS，首屏不能被无限拖住
+                while (waited < MERGE_MAX_WINDOW_MILLIS) {
+                    if (bothChannelsWaiting()) break
+                    val quiet = synchronized(mergeLock) {
+                        SystemClock.elapsedRealtime() - mergeTouchedAt
+                    }
+                    if (quiet >= MERGE_QUIET_MILLIS) break
                     delay(MERGE_TICK_MILLIS)
                     waited += MERGE_TICK_MILLIS
                 }
-                val (shorts, bodies, priority) = synchronized(mergeLock) {
-                    val drainedShorts = mergeShorts.values.toList()
-                    val drainedBodies = mergeBodies.values.toList()
-                    val drainedPriority = mergePriority
+                val drained = synchronized(mergeLock) {
+                    val batch = MergedDrain(
+                        shorts = if (mergeShorts.isEmpty()) emptyList() else mergeShorts.values.toList(),
+                        bodies = if (mergeBodies.isEmpty()) emptyList() else mergeBodies.values.toList(),
+                        headShorts = mergeHeadShorts,
+                        headBodies = mergeHeadBodies,
+                        priority = mergePriority,
+                    )
                     mergeShorts.clear()
                     mergeBodies.clear()
+                    mergeHeadShorts = 0
+                    mergeHeadBodies = 0
                     mergePriority = false
-                    Triple(drainedShorts, drainedBodies, drainedPriority)
+                    batch
                 }
+                val shorts = drained.shorts
+                val bodies = drained.bodies
                 if (shorts.isEmpty() && bodies.isEmpty()) {
                     synchronized(mergeLock) { mergeRunning = false }
                     return
                 }
                 try {
-                    sendMergedBatch(client, settings, shorts, bodies, priority)
+                    sendMergedBatch(
+                        client = client,
+                        settings = settings,
+                        shorts = shorts,
+                        bodies = bodies,
+                        priority = drained.priority,
+                        headShorts = drained.headShorts,
+                        headBodies = drained.headBodies,
+                    )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -1087,7 +1169,12 @@ object AutoTranslate {
         shorts: List<Pair<String, String>>,
         bodies: List<Pair<String, String>>,
         priority: Boolean,
+        headShorts: Int,
+        headBodies: Int,
     ) {
+        // 按原文查库放在这里，而不是在两路各自的入口：
+        // 入口先查库的话，一边查完另一边还没入队，汇合窗口白等，一屏照样发两次请求。
+        preloadBySource(shorts.map { it.second } + bodies.map { it.second })
         // 汇合窗口里这一屏可能已经被别的请求翻好了：命中缓存的不占段数，也不白花名额
         val freshShorts = shorts.filter { (key, source) ->
             cachedShortText(key) == null &&
@@ -1106,11 +1193,36 @@ object AutoTranslate {
         // 这条内容上次已经把整批带歪过一次：让它单独走自己的通道，别再把同屏标题一起拖回原文
         val (blockedShorts, mergyShorts) = freshShorts.partition { mergeBlocked(it.second) }
         val (blockedBodies, mergyBodies) = freshBodies.partition { mergeBlocked(it.second) }
-        val parts = chunkMergedParts(mergyShorts, mergyBodies) +
+        // 首屏那几条（顶栏标题、作者名、首屏简介）整页内容多的时候先单独发一次：
+        // 跟几十条目录挤在同一个请求里，就得等最长的一段落生成完才一起回来，
+        // 顶栏标题反而比简介晚一分钟。内容本来就不多时照旧整批发，不为几段内容多花名额。
+        val headCount = headShorts.coerceIn(0, mergyShorts.size) +
+            headBodies.coerceIn(0, mergyBodies.size)
+        val totalSections = mergyShorts.size + mergyBodies.size
+        val totalChars = mergyShorts.sumOf { it.second.length } + mergyBodies.sumOf { it.second.length }
+        val splitHead = headCount > 0 &&
+            (totalSections > FAST_HEAD_SECTIONS || totalChars > FAST_HEAD_CHARS)
+        val quickShorts = if (splitHead) mergyShorts.take(headShorts.coerceIn(0, mergyShorts.size)) else emptyList()
+        // 正文只在很短的时候才跟着首屏块走：长简介要十几秒才能生成完，不能拖住顶栏标题
+        val quickBodyCount = if (!splitHead) {
+            0
+        } else {
+            mergyBodies.take(headBodies.coerceIn(0, mergyBodies.size))
+                .takeWhile { it.second.length <= FAST_HEAD_BODY_CHARS }
+                .size
+        }
+        val quickBodies = if (splitHead) mergyBodies.take(quickBodyCount) else emptyList()
+        val restShorts = if (splitHead) mergyShorts.drop(quickShorts.size) else mergyShorts
+        val restBodies = if (splitHead) mergyBodies.drop(quickBodies.size) else mergyBodies
+        val parts = chunkMergedParts(restShorts, restBodies) +
             chunkMergedParts(blockedShorts, emptyList()) +
             chunkMergedParts(emptyList(), blockedBodies)
+        // 首屏那一块先发、标高优先级去抢名额：它最小，回来最快，顶栏先亮
+        if (quickShorts.isNotEmpty() || quickBodies.isNotEmpty()) {
+            sendMergedPart(client, settings, MergedPart(quickShorts, quickBodies), true)
+        }
         parts.forEachIndexed { index, part ->
-            // 只有第一块算「用户正盯着的那一屏」，后面的块不再抢首屏名额
+            // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
             sendMergedPart(client, settings, part, priority && index == 0)
         }
     }
@@ -1648,6 +1760,8 @@ object AutoTranslate {
         title: String,
         source: String,
         comments: List<String> = emptyList(),
+        /** 用户点进来就是要看这一话：一话几块正文全标高优先级，不然排在目录批次后面一等就是一窗。 */
+        priority: Boolean = true,
     ): Result<TranslatedEpisode> {
         val body = source.trim()
         if (body.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
@@ -1657,9 +1771,9 @@ object AutoTranslate {
         // 等最慢的一块就够了，体感与只翻标题的排行榜拉平。
         val chunks = splitEpisodeChunks(body)
         if (chunks.size <= 1 && commentSources.isEmpty()) {
-            return translateEpisodeSingle(client, settings, title, body, head)
+            return translateEpisodeSingle(client, settings, title, body, head, priority)
         }
-        return translateEpisodePieces(client, settings, title, head, chunks, commentSources)
+        return translateEpisodePieces(client, settings, title, head, chunks, commentSources, priority)
     }
 
     /** 正文不分块时的原始路径：标题与正文一个请求翻完。 */
@@ -1669,6 +1783,7 @@ object AutoTranslate {
         title: String,
         body: String,
         head: String,
+        priority: Boolean = true,
     ): Result<TranslatedEpisode> {
         val combined = buildString {
             if (head.isNotEmpty()) {
@@ -1688,6 +1803,7 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
+            priority = priority,
         ).getOrElse { error -> return Result.failure(error) }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
@@ -1702,6 +1818,7 @@ object AutoTranslate {
         head: String,
         chunks: List<String>,
         commentSources: List<String>,
+        priority: Boolean = true,
     ): Result<TranslatedEpisode> {
         val headInstruction = "输入的第一行是一话的标题，空一行之后才是正文。" +
             "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
@@ -1717,6 +1834,7 @@ object AutoTranslate {
                                 settings = settings,
                                 text = source,
                                 instruction = if (withTitle) headInstruction else null,
+                                priority = priority,
                             ).getOrThrow()
                         }
                     }
@@ -1734,6 +1852,7 @@ object AutoTranslate {
                                     append("请按同样的顺序、同样的分隔行输出 ${commentSources.size} 条译文，")
                                     append("只保留 ${commentSources.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
                                 },
+                                priority = priority,
                             ).getOrThrow()
                         }
                     }
@@ -1823,6 +1942,8 @@ object AutoTranslate {
         title: String,
         catchphrase: String,
         introduction: String,
+        /** 头部三段就是用户打开页面第一眼要看的东西：默认抢名额，不排在目录批次后面干等。 */
+        priority: Boolean = true,
     ): Result<TranslatedHeader> {
         val sections = listOf(title.trim(), catchphrase.trim(), introduction.trim())
         if (sections.all { it.isEmpty() }) {
@@ -1852,6 +1973,7 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
+            priority = priority,
         ).getOrElse { error -> return Result.failure(error) }
         val parts = splitSections(translated)
         if (parts.size != sections.size) {
