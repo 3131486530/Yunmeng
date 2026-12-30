@@ -2,7 +2,9 @@ package com.Yunmeng.love.core.translate
 
 import android.os.SystemClock
 import com.Yunmeng.love.core.net.YunmengHttp
+import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -32,10 +34,29 @@ class TranslateClient(
 
     /** 限流闸门：所有翻译请求共用一份计数，保证跨页面也守住每分钟上限。 */
     private val gate = Mutex()
-    // 滑动窗口：记录最近一分钟内每次请求的时刻，配额一腾出就放行
-    // 限流按「窗口起点」计：从本轮第一次请求的时刻起算，满 61 秒整窗重置，9 次额度一次性恢复
-    private var windowStartMillis = 0L
-    private var windowCount = 0
+
+    /**
+     * 限流改成「令牌桶 + 最近一分钟滚动计数」，取代以前「整窗 61 秒一次性恢复」的做法。
+     *
+     * 以前 9 次/分是这样跑的：一上来把 9 次全放完，之后所有请求一起挂到第 61 秒才动，
+     * 这期间新滚到的一屏内容也只能干等——用户看到的就是「翻两屏突然卡一分钟，然后一下全出来」。
+     * 现在按 60 秒除以额度匀开发牌（9 次/分就是每 6.7 秒一次），总量不变，
+     * 但等待粒度从「最多一分钟」变成「最多一拍」，翻页、进详情都是几秒内就上桌。
+     * 桶里只留 [BURST_TOKENS] 个令牌：首屏要连发标题、短文本、正文几批时不用一个个等，
+     * 又不至于把一分钟的额度一次性打光。滚动计数兜底，任何时候都不会超过每分钟上限。
+     */
+    private var tokens = BURST_TOKENS.toDouble()
+
+    private var refillAtMillis = 0L
+
+    /** 最近一分钟内每次请求的时刻，超出额度就先不发。 */
+    private val slotStamps = ArrayDeque<Long>()
+
+    /** 服务端明确说过「太频繁」时的惩罚时刻：这之前不发新请求，免得越撞越久。 */
+    private var penaltyUntilMillis = 0L
+
+    /** 正在等名额的高优先级请求数：低优先级看到它就让出这一拍，把名额留给首屏。 */
+    private val waitingHigh = AtomicInteger(0)
 
     /**
      * 翻译一段文字。
@@ -48,6 +69,8 @@ class TranslateClient(
         onQueued: (suspend (waitMillis: Long) -> Unit)? = null,
         /** 附加在系统提示词后面的本次请求专用格式要求，例如标题与正文的分行口径。 */
         instruction: String? = null,
+        /** 首屏内容（顶部标题、用户正盯着的正文）标记成高优先级，可以插队抢名额。 */
+        priority: Boolean = false,
     ): Result<String> {
         val source = text.trim()
         if (source.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
@@ -56,16 +79,18 @@ class TranslateClient(
                 TranslateException("翻译未配置：请先在设置里填接口地址、模型名与 API Key"),
             )
         }
-        val gateError = awaitSlot(settings, onQueued)
-        if (gateError != null) return Result.failure(gateError)
-        return withContext(Dispatchers.IO) {
-            // 网络抖动、超时与服务端临时异常隔一秒重试一次就能救回来，不再让整批退回原文
-            var outcome = executeOnce(settings, source, instruction)
-            if (outcome.isFailure && shouldRetry(outcome.exceptionOrNull())) {
-                delay(RETRY_DELAY_MILLIS)
-                outcome = executeOnce(settings, source, instruction)
-            }
-            outcome
+        var attempt = 0
+        while (true) {
+            val gateError = awaitSlot(settings, priority, onQueued)
+            if (gateError != null) return Result.failure(gateError)
+            val outcome = withContext(Dispatchers.IO) { executeOnce(settings, source, instruction) }
+            if (outcome.isSuccess) return outcome
+            val error = outcome.exceptionOrNull()
+            if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) return outcome
+            attempt++
+            // 以前重试是不经闸门直接再发一次：限额 9 次/分的时候，一次重试就把这分钟打穿，
+            // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，按节拍来。
+            if (isRateLimitError(error)) penalize(settings)
         }
     }
 
@@ -106,32 +131,81 @@ class TranslateClient(
      */
     private suspend fun awaitSlot(
         settings: TranslateSettings,
+        priority: Boolean,
         onQueued: (suspend (waitMillis: Long) -> Unit)?,
     ): TranslateException? {
         if (!settings.rateLimited) return null
         val limit = settings.requestsPerMinute
+        val interval = intervalMillis(settings)
+        if (priority) waitingHigh.incrementAndGet()
         var notified = false
-        while (true) {
-            val waitMillis = gate.withLock {
-                val now = SystemClock.elapsedRealtime()
-                if (windowCount <= 0 || now - windowStartMillis >= WINDOW_MILLIS) {
-                    windowStartMillis = now
-                    windowCount = 0
+        try {
+            while (true) {
+                val waitMillis = gate.withLock {
+                    val now = SystemClock.elapsedRealtime()
+                    // 滚动窗口：一分钟前的请求不再占额度
+                    while (slotStamps.isNotEmpty() && now - slotStamps.first() >= WINDOW_MILLIS) {
+                        slotStamps.removeFirst()
+                    }
+                    // 按流逝时间补令牌，余数留在 refillAt 里，不因为一次空闲就把令牌攒满
+                    var elapsed = now - refillAtMillis
+                    if (refillAtMillis == 0L || elapsed < 0L) {
+                        refillAtMillis = now
+                        elapsed = 0L
+                    } else if (elapsed >= interval) {
+                        val gained = (elapsed / interval).toInt()
+                        tokens = (tokens + gained).coerceAtMost(BURST_TOKENS.toDouble())
+                        refillAtMillis = now - (elapsed - gained.toLong() * interval)
+                    }
+                    when {
+                        now < penaltyUntilMillis -> penaltyUntilMillis - now
+                        tokens < 1.0 -> (refillAtMillis + interval - now).coerceAtLeast(MIN_WAIT_MILLIS)
+                        slotStamps.size >= limit ->
+                            (slotStamps.first() + WINDOW_MILLIS - now).coerceAtLeast(MIN_WAIT_MILLIS)
+                        // 有人在等首屏的名额：这一拍让给他，下一拍再来
+                        !priority && waitingHigh.get() > 0 -> HIGH_YIELD_MILLIS
+                        else -> {
+                            tokens -= 1.0
+                            slotStamps.addLast(now)
+                            0L
+                        }
+                    }
                 }
-                if (windowCount < limit) {
-                    windowCount++
-                    0L
-                } else {
-                    (windowStartMillis + WINDOW_MILLIS - now).coerceAtLeast(0L)
+                if (waitMillis <= 0L) return null
+                if (!notified) {
+                    notified = true
+                    onQueued?.invoke(waitMillis)
                 }
+                delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + SLOT_JITTER_MILLIS)
             }
-            if (waitMillis <= 0L) return null
-            if (!notified) {
-                notified = true
-                onQueued?.invoke(waitMillis)
-            }
-            delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + 60L)
+        } finally {
+            if (priority) waitingHigh.decrementAndGet()
         }
+    }
+
+    /** 一拍的时长：60 秒摊到每分钟额度上；额度很大时兜一个下限，不要一秒发几十个。 */
+    private fun intervalMillis(settings: TranslateSettings): Long =
+        (WINDOW_MILLIS_SHORT / settings.requestsPerMinute.coerceAtLeast(1))
+            .coerceAtLeast(MIN_INTERVAL_MILLIS)
+
+    /** 服务端说太频繁时先退两拍、把令牌清零，避免拿仅剩的额度继续撞。 */
+    private suspend fun penalize(settings: TranslateSettings) {
+        gate.withLock {
+            val now = SystemClock.elapsedRealtime()
+            penaltyUntilMillis = maxOf(penaltyUntilMillis, now + intervalMillis(settings) * 2)
+            tokens = 0.0
+            refillAtMillis = now
+        }
+    }
+
+    /** 错误里能看出是频率/额度问题吗。 */
+    private fun isRateLimitError(error: Throwable?): Boolean {
+        val message = error?.message.orEmpty()
+        return message.contains("429") ||
+            message.contains("请求过于频繁") ||
+            message.contains("请求太频繁") ||
+            message.contains("rate_limit") ||
+            message.contains("额度不足")
     }
 
 
@@ -255,7 +329,27 @@ class TranslateClient(
 
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
         const val WINDOW_MILLIS = 61_000L
-        private const val RETRY_DELAY_MILLIS = 1_500L
+
+        /** 发牌间隔按 60 秒摊：留一秒余量给网络抖动，免得压着服务端的整分边界被判超频。 */
+        private const val WINDOW_MILLIS_SHORT = 60_000L
+
+        /** 一次最多攒几个令牌：够首屏连发几批，又不至于把一分钟额度一口气打光。 */
+        private const val BURST_TOKENS = 2
+
+        /** 发牌间隔下限：额度调到很大时也要有个最小间隔。 */
+        private const val MIN_INTERVAL_MILLIS = 200L
+
+        /** 等名额的最小轮询间隔。 */
+        private const val MIN_WAIT_MILLIS = 50L
+
+        /** 让位一次的长度：低优先级把这一拍让给等首屏的高优先级请求。 */
+        private const val HIGH_YIELD_MILLIS = 120L
+
+        /** 压着边界发容易被判成连续请求，加一点点抖动。 */
+        private const val SLOT_JITTER_MILLIS = 20L
+
+        /** 一次翻译最多发几次请求（含首次）：临时故障救一次就够，再多就是白烧额度。 */
+        private const val MAX_ATTEMPTS = 2
 
         /**
          * 结构约束：批量翻译靠分隔行切段，这段必须固定不可改，否则用户改提示词会把解析搞坏。

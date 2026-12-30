@@ -125,6 +125,19 @@ object AutoTranslate {
     private const val MAX_SINGLE_RETRY = 12
 
     /**
+     * 每分钟额度低于这个数就算「额度紧张」。
+     *
+     * 9 次/分时一拍就是 6.7 秒：一次失败如果按「整批 → 拆半 → 逐条」连环重试，
+     * 会一口气烧掉三四个名额，用户这一屏反而更慢，还容易被服务端判超频。
+     * 这种情况下失败就认，等失败冷却过后按界面请求重来，把额度留给首屏。
+     */
+    private const val TIGHT_QUOTA_LIMIT = 12
+
+    /** 这一份配置是不是额度紧张（每分钟次数很少）。 */
+    private fun tightQuota(settings: TranslateSettings): Boolean =
+        settings.rateLimited && settings.requestsPerMinute <= TIGHT_QUOTA_LIMIT
+
+    /**
      * 按原文共享的译文索引容量：跨页面复用同一段原文，不跟键走。
      *
      * 条数放宽到 4096，实际占用由 [HOT_SOURCE_CHARS] 的字符预算封顶，长简介不会撑爆内存。
@@ -711,6 +724,8 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         items: List<Pair<String, String>>,
+        /** 首屏那几条（顶部标题、赛事名）标记成高优先级，额度紧张时能插队先发。 */
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
@@ -729,10 +744,12 @@ object AutoTranslate {
         return try {
             // 一屏条目数超过单批上限时分批继续翻，别把后半屏一直留在原文
             if (pending.size > MAX_SHORT_BATCH) {
-                return runShortBatches(client, settings, pending)
+                return runShortBatches(client, settings, pending, priority)
             }
-            val whole = runShortBatch(client, settings, pending, pendingKeys)
+            val whole = runShortBatch(client, settings, pending, pendingKeys, priority)
             if (whole.isSuccess || pending.size <= 1) return whole
+            // 额度很紧：拆半 + 逐条要再吃两三个名额，还不如这次认输、等冷却后重来
+            if (tightQuota(settings)) return whole
             // 整批失败通常是模型少给或并了分隔行：拆成两半各发一次，别让一条坏文本废掉一整屏
             val half = pending.size / 2
             val merged = LinkedHashMap<String, String>()
@@ -741,7 +758,7 @@ object AutoTranslate {
                 val keys = part.map { it.first }
                 shortStatus.begin(keys)
                 try {
-                    runShortBatch(client, settings, part, keys)
+                    runShortBatch(client, settings, part, keys, priority)
                         .onSuccess { merged.putAll(it) }
                         .onFailure { lastError = it }
                 } finally {
@@ -754,7 +771,7 @@ object AutoTranslate {
                     val keys = listOf(item.first)
                     shortStatus.begin(keys)
                     try {
-                        runShortBatch(client, settings, listOf(item), keys)
+                        runShortBatch(client, settings, listOf(item), keys, priority)
                             .onSuccess { merged.putAll(it) }
                             .onFailure { lastError = it }
                     } finally {
@@ -819,7 +836,12 @@ object AutoTranslate {
                 val freshHead = synchronized(queuedShortKeys) { head.filter { queuedShortKeys.add(it.first) } }
                 if (freshHead.isNotEmpty()) {
                     queued += freshHead
-                    translateShortTexts(client = client, settings = settings, items = freshHead)
+                    translateShortTexts(
+                        client = client,
+                        settings = settings,
+                        items = freshHead,
+                        priority = true,
+                    )
                 }
                 val fresh = synchronized(queuedShortKeys) { tail.filter { queuedShortKeys.add(it.first) } }
                 queued += fresh
@@ -870,7 +892,12 @@ object AutoTranslate {
                 val head = queued.take(headSize)
                 val tail = queued.drop(headSize)
                 if (head.isNotEmpty()) {
-                    translateLongTexts(client = client, settings = settings, items = head)
+                    translateLongTexts(
+                        client = client,
+                        settings = settings,
+                        items = head,
+                        priority = true,
+                    )
                 }
                 if (tail.isNotEmpty()) {
                     translateLongTexts(client = client, settings = settings, items = tail)
@@ -910,6 +937,7 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
@@ -917,7 +945,7 @@ object AutoTranslate {
             val keys = part.map { it.first }
             shortStatus.begin(keys)
             try {
-                runShortBatch(client, settings, part, keys)
+                runShortBatch(client, settings, part, keys, priority)
                     .onSuccess { merged.putAll(it) }
                     .onFailure { lastError = it }
             } finally {
@@ -934,6 +962,7 @@ object AutoTranslate {
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
         pendingKeys: List<String>,
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         // 同一段文本只翻一次：标题为空时用宣传语顶位这类情况，两处共用一个键的译文
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
@@ -949,6 +978,7 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
+            priority = priority,
         ).getOrElse { error ->
             shortStatus.fail(pendingKeys)
             return Result.failure(error)
@@ -1012,6 +1042,8 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         items: List<Pair<String, String>>,
+        /** 首屏正文标记成高优先级，和短文本一起抢名额时排前面。 */
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
@@ -1027,12 +1059,12 @@ object AutoTranslate {
         if (pending.isEmpty()) return Result.success(emptyMap())
         // 条数和字数两个口径一起看：一屏简介是 20 来条小段落，一屏企划说明是几条长文
         val parts = chunkBodyByChars(pending)
-        if (parts.size <= 1) return runBodyWithFallback(client, settings, pending)
+        if (parts.size <= 1) return runBodyWithFallback(client, settings, pending, priority)
         // 分批之后每一批各自兜底：某一批对不齐不会连累其它批，已经翻好的段落照样上屏
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
         parts.forEach { part ->
-            runBodyWithFallback(client, settings, part)
+            runBodyWithFallback(client, settings, part, priority)
                 .onSuccess { merged.putAll(it) }
                 .onFailure { lastError = it }
         }
@@ -1053,12 +1085,15 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         return try {
-            val whole = runBodyBatch(client, settings, pending, pendingKeys)
+            val whole = runBodyBatch(client, settings, pending, pendingKeys, priority)
             if (whole.isSuccess || pending.size <= 1) return whole
+            // 额度很紧：拆半与逐条补翻都要再花名额，先认这次失败，冷却过后由界面重来
+            if (tightQuota(settings)) return whole
             val half = pending.size / 2
             val merged = LinkedHashMap<String, String>()
             var lastError: Throwable? = whole.exceptionOrNull()
@@ -1066,7 +1101,7 @@ object AutoTranslate {
                 val keys = part.map { it.first }
                 bodyStatus.begin(keys)
                 try {
-                    runBodyBatch(client, settings, part, keys)
+                    runBodyBatch(client, settings, part, keys, priority)
                         .onSuccess { merged.putAll(it) }
                         .onFailure { lastError = it }
                 } finally {
@@ -1081,7 +1116,7 @@ object AutoTranslate {
                     val keys = listOf(item.first)
                     bodyStatus.begin(keys)
                     try {
-                        runBodyBatch(client, settings, listOf(item), keys)
+                        runBodyBatch(client, settings, listOf(item), keys, priority)
                             .onSuccess { merged.putAll(it) }
                             .onFailure { lastError = it }
                     } finally {
@@ -1125,6 +1160,7 @@ object AutoTranslate {
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
         pendingKeys: List<String>,
+        priority: Boolean = false,
     ): Result<Map<String, String>> {
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
         pending.forEach { (key, source) ->
@@ -1141,6 +1177,7 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
+            priority = priority,
         ).getOrElse { error ->
             bodyStatus.fail(pendingKeys)
             return Result.failure(error)
@@ -1504,11 +1541,16 @@ object AutoTranslate {
         val shortTexts = if (shortItems.isEmpty()) {
             emptyMap()
         } else {
-            translateShortTexts(client, settings, shortItems).getOrElse { emptyMap() }
+            // 作品头部的标题、宣传语、简介是用户进详情第一眼看的东西，和卡片短文本抢名额时排前面
+            translateShortTexts(client, settings, shortItems, priority = true).getOrElse { emptyMap() }
         }
         val introTexts = if (introduction.isNotBlank() && needsTranslation(introduction)) {
-            translateLongTexts(client, settings, listOf(introKey to introduction.trim()))
-                .getOrElse { emptyMap() }
+            translateLongTexts(
+                client,
+                settings,
+                listOf(introKey to introduction.trim()),
+                priority = true,
+            ).getOrElse { emptyMap() }
         } else {
             emptyMap()
         }
