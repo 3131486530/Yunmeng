@@ -24,6 +24,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEvent
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
+import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.translate.TranslateSettings
 import kotlinx.coroutines.flow.map
