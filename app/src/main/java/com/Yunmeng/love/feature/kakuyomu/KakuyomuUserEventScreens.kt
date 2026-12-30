@@ -56,7 +56,7 @@ fun KakuyomuUserEventsScreen(
     val scope = rememberCoroutineScope()
     val rows = if (state.tab == KakuyomuUserEventTab.Opened) state.visibleOpened else state.visibleClosed
     // 一屏企划卡片的标题、简介、截止说明合成一次请求，和正文翻译共用每分钟限额
-    CardTextTranslator(userEventCardTexts(state))
+    CardTextTranslator(userEventCardTexts(state, rememberListFirstVisibleIndex(listState)))
 
     Scaffold(
         modifier = modifier.fillMaxSize(),

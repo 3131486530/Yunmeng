@@ -51,7 +51,8 @@ internal fun CommentsContent(
 
         is KakuyomuCommentsState.Success -> {
             // 读者名也要翻：先送首屏这一批，和正文译文共用一个限流通道
-            CardTextTranslator(commentAuthorTexts(state.comments))
+            // 评论可以翻很多页，作者名只送最近的一批，不值得为它把额度全用掉
+            CardTextTranslator(commentAuthorTexts(state.comments.take(COMMENT_NAME_LIMIT)))
             if (state.comments.isEmpty()) {
                 Text(
                     text = stringResource(R.string.kakuyomu_comments_empty),
@@ -155,3 +156,6 @@ private fun CommentRow(
         }
     }
 }
+
+/** 评论区一次最多送多少条读者名去翻译。 */
+private const val COMMENT_NAME_LIMIT = 24

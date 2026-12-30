@@ -110,7 +110,7 @@ fun KakuyomuContestsScreen(
                 )
             }
             // 整页赛事卡片的标题与宣传语合成一次请求，翻好的直接换字
-            CardTextTranslator(items = contestCardTexts(state))
+            CardTextTranslator(items = contestCardTexts(state, rememberListFirstVisibleIndex(listState)))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,

@@ -38,6 +38,8 @@ import com.Yunmeng.love.core.kakuyomu.kakuyomuTagTextOf
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
 
 
 
@@ -128,7 +130,17 @@ private fun TagWorksContent(
     onOpenWork: (workId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    // 标签页以前一张卡各发一次标题请求，一屏十几张互相抢每分钟的额度；
+    // 这里按当前一屏合成一批，滚到哪翻哪一屏，和其它列表页一致。
+    val tagFirstVisible = rememberListFirstVisibleIndex(listState)
+    CardTextPrefetcher(
+        items = remember(works, tagFirstVisible) {
+            workFeedCardTexts(translateWindow(works, tagFirstVisible, TRANSLATE_WINDOW + 4))
+        },
+    )
     LazyColumn(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -32,6 +32,8 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
 
 /**
  * 收藏列表主体：下拉刷新包住整列表，行内长按从底部展开「打开作品 / 取消收藏」菜单。
@@ -46,10 +48,14 @@ internal fun FavoriteListSection(
     onOpenWork: (String) -> Unit,
     onRemove: (KakuyomuFavorite) -> Unit,
 ) {
-    // 一进来把这批收藏的标题合成一次请求，翻了就换字，没翻过仍是站点原文
+    val listState = rememberLazyListState()
+    // 只送当前一屏的收藏标题：整本收藏一起排队会把额度花在用户看不到的条目上
+    val favoriteFirstVisible = rememberListFirstVisibleIndex(listState)
     CardTextTranslator(
-        items = entries.map { entry ->
-            favoriteTitleKey(entry.favorite.workId) to entry.favorite.title.trim()
+        items = remember(entries, favoriteFirstVisible) {
+            translateWindow(entries, favoriteFirstVisible, TRANSLATE_WINDOW + 6).map { entry ->
+                favoriteTitleKey(entry.favorite.workId) to entry.favorite.title.trim()
+            }
         },
     )
     PullToRefreshBox(
@@ -58,6 +64,7 @@ internal fun FavoriteListSection(
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 16.dp,

@@ -27,7 +27,9 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.translate.TranslateSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
+import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 
 /**
  * 卡片区（收藏、征集、出版物）的自动翻译：键带前缀，避免和作品、话的缓存撞在一起。
@@ -41,6 +43,9 @@ private const val FAVORITE_KEY_PREFIX = "favorite:"
 
 /** 单次短文本请求最多带几条，与 AutoTranslate 里的批量上限对齐。 */
 private const val SHORT_BATCH_SIZE = 16
+
+/** 滚动中每挪一屏都会换一批待翻内容，停稳这么久再发，免得中途的请求白占额度。 */
+private const val PREFETCH_SETTLE_MILLIS = 300L
 
 /** 赛事卡片标题的缓存键。 */
 internal fun contestTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "title:" + slug
@@ -131,6 +136,16 @@ internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX 
 internal fun publicationSourceWorkKey(id: String): String =
     PUBLICATION_KEY_PREFIX + "source:" + id
 
+/** 原作卡上的原作者名：键按书籍 id 记一份，作品页作者名有译文时优先复用。 */
+internal fun publicationSourceWorkAuthorKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "sourceauthor:" + id
+
+/** 作品页头部宣传语：和标题一样与榜单共用一套键空间，翻一次两处一起换字。 */
+internal fun workCatchphraseTextKey(workId: String): String = "workcard:catch:" + workId
+
+/** 作品简介走整段正文通道，和标题、宣传语分开排队。 */
+internal fun workIntroBodyKey(workId: String): String = "workhead:intro:" + workId
+
 /** 出版物出版社名的缓存键。 */
 internal fun publicationPublisherKey(id: String): String =
     PUBLICATION_KEY_PREFIX + "publisher:" + id
@@ -208,6 +223,8 @@ internal fun CardTextPrefetcher(items: List<Pair<String, String>>) {
     LaunchedEffect(signature, settings?.configured) {
         val ready = settings ?: return@LaunchedEffect
         if (!ready.configured) return@LaunchedEffect
+        // 手指还在滑的时候先等半拍：窗口一屏一屏挪，中途发的请求会白占额度
+        delay(PREFETCH_SETTLE_MILLIS)
         AutoTranslate.preloadShortTexts(items.map { it.first })
         items.chunked(SHORT_BATCH_SIZE).forEach { chunk ->
             AutoTranslate.translateShortTexts(
@@ -235,6 +252,8 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
     }
     LaunchedEffect(signature, ready.configured) {
         if (!ready.configured) return@LaunchedEffect
+        // 同上：滚动停稳半拍再发，一屏一批，不跟着手指抖
+        delay(PREFETCH_SETTLE_MILLIS)
         AutoTranslate.preloadShortTexts(items.map { it.first })
         // 一屏条目可能超过单次批量上限（目录、要项页都容易超）：按批顺序发，
         // 多出来的批次照样排队在同一个每分钟限额里，不新开通道。
@@ -321,17 +340,24 @@ internal fun contestDetailCardTexts(detail: KakuyomuContestDetail?): List<Pair<S
 }
 
 /** 赛事总览页的卡片文本：进行中的一栏加结果公布的各年份分组，最多取一屏。 */
-internal fun contestCardTexts(state: KakuyomuContestsState): List<Pair<String, String>> = buildList {
+internal fun contestCardTexts(
+    state: KakuyomuContestsState,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
     val contests = state.visibleOpen + state.closedGroups.flatMap { it.contests }
-    contests.forEach { contest ->
+    // 只送当前一屏：整页赛事一起排队会把一分钟的额度全花在开头几张卡上
+    translateWindow(contests, firstVisible, TRANSLATE_WINDOW + 6).forEach { contest ->
         add(contestTitleKey(contest.slug) to contest.title.trim())
         if (contest.hasCatchphrase) add(contestCatchphraseKey(contest.slug) to contest.catchphrase.trim())
     }
 }
 
 /** 参赛作品榜的卡片文本：作品名、奖项与宣传语。 */
-internal fun contestWorkCardTexts(works: List<KakuyomuContestWork>): List<Pair<String, String>> = buildList {
-    works.forEach { work ->
+internal fun contestWorkCardTexts(
+    works: List<KakuyomuContestWork>,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
+    translateWindow(works, firstVisible, TRANSLATE_WINDOW + 6).forEach { work ->
         add(contestWorkTitleKey(work.workId) to work.titleLabel.trim())
         if (work.hasAward) add(contestWorkAwardKey(work.workId) to work.awardLabel.trim())
         if (work.hasCatchphrase) add(contestWorkCatchphraseKey(work.workId) to work.catchphrase.trim())
@@ -400,9 +426,12 @@ internal fun userEventBodyKey(id: String, section: String): String =
     USER_EVENT_KEY_PREFIX + "body:" + id + ":" + section
 
 /** 企划列表页的卡片文本：标题、简介与受付截止，一屏一次请求。 */
-internal fun userEventCardTexts(state: KakuyomuUserEventsState): List<Pair<String, String>> = buildList {
+internal fun userEventCardTexts(
+    state: KakuyomuUserEventsState,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
     val events = state.visibleOpened + state.visibleClosed
-    events.forEach { event ->
+    translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6).forEach { event ->
         add(userEventTitleKey(event.id) to event.title.trim())
         // 详情页已经整段翻过说明的，摘要直接复用那段译文，列表不再为同一段文本花额度
         if (event.hasDescription && AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc")) == null) {
@@ -483,27 +512,70 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
 }
 
 
-/** 目录里所有卷名/章分组标题，一屏合成一次短文本请求。 */
-internal fun chapterTexts(workId: String, rows: List<CatalogRow>): List<Pair<String, String>> = buildList {
-    rows.filterIsInstance<CatalogRow.Chapter>().forEach { row ->
+/** 目录里的卷名/章分组标题，加上当前这一屏的话标题，一批合成一次短文本请求。 */
+internal fun chapterTexts(
+    workId: String,
+    rows: List<CatalogRow>,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
+    // 卷名一般不多，但也限一下：长篇分卷几十卷时不能整本一起排队
+    rows.filterIsInstance<CatalogRow.Chapter>().take(CHAPTER_TITLE_LIMIT).forEach { row ->
         val title = row.title.trim()
         if (title.isNotEmpty()) add(chapterTitleKey(workId, title) to title)
     }
-    // 目录里的话标题一起翻：先送前 60 条，长作品的后续条目边下拉边补，不一次打爆限额
-    rows.filterIsInstance<CatalogRow.Episode>().take(EPISODE_TITLE_LIMIT).forEach { row ->
-        val title = row.episode.title.trim()
-        if (title.isNotEmpty()) add(episodeRowTitleKey(workId, row.episode.id) to title)
-    }
+    // 话标题只送当前一屏：整本目录一次全送，额度全花在前面几话上，滑到后面还是原文
+    rows.filterIsInstance<CatalogRow.Episode>()
+        .drop(firstVisible.coerceAtLeast(0))
+        .take(EPISODE_TITLE_LIMIT)
+        .forEach { row ->
+            val title = row.episode.title.trim()
+            if (title.isNotEmpty()) add(episodeRowTitleKey(workId, row.episode.id) to title)
+        }
 }
 
-/** 首屏目录一次送翻的话标题条数上限。 */
-private const val EPISODE_TITLE_LIMIT = 60
+/** 一屏目录一次送翻的话标题条数上限。 */
+private const val EPISODE_TITLE_LIMIT = TRANSLATE_WINDOW
+
+/** 书籍化详情里相关作品一次最多送几本。 */
+private const val RELATED_TITLE_LIMIT = 6
+
+/** 卷名一次最多送几条，和话标题一起凑一批。 */
+private const val CHAPTER_TITLE_LIMIT = 8
 
 /** 作品页头部作者名：作者名要翻，@账号保留原文。 */
 internal fun workAuthorTexts(detail: KakuyomuWorkDetail?): List<Pair<String, String>> = buildList {
     val value = detail ?: return@buildList
     if (value.authorName.isNotBlank()) {
         add(workAuthorNameKey(value.id) to value.authorName.trim())
+    }
+}
+
+/** 作品页头部的短文本：标题、宣传语，和目录话标题、作者名合成同一批发出去。 */
+internal fun workHeadTexts(detail: KakuyomuWorkDetail?): List<Pair<String, String>> = buildList {
+    val value = detail ?: return@buildList
+    if (value.title.isNotBlank()) add(workListTitleKey(value.id) to value.title.trim())
+    if (value.catchphrase.isNotBlank()) add(workCatchphraseTextKey(value.id) to value.catchphrase.trim())
+}
+
+/** 作品页简介：一整段正文，单独占用正文通道的一次请求。 */
+internal fun workIntroTexts(detail: KakuyomuWorkDetail?): List<Pair<String, String>> = buildList {
+    val value = detail ?: return@buildList
+    if (value.introduction.isNotBlank()) add(workIntroBodyKey(value.id) to value.introduction.trim())
+}
+
+/** 阅读页目录面板这一屏的话标题：键与作品详细页目录共用，翻过的不再重复请求。 */
+internal fun episodeCatalogTexts(
+    workId: String,
+    episodes: List<KakuyomuEpisode>,
+    currentIndex: Int,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
+    if (workId.isBlank() || episodes.isEmpty()) return@buildList
+    // 没滚动时从当前话往前两话起算：读者最可能点的就是这一段
+    val start = if (firstVisible > 0) firstVisible else (currentIndex - 2).coerceAtLeast(0)
+    episodes.drop(start.coerceAtLeast(0)).take(TRANSLATE_WINDOW).forEach { episode ->
+        val title = episode.title.trim()
+        if (title.isNotEmpty()) add(episodeRowTitleKey(workId, episode.id) to title)
     }
 }
 
@@ -544,6 +616,17 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
     if (detail.sourceWorkTitle.isNotBlank()) {
         items += publicationSourceWorkKey(detail.id) to detail.sourceWorkTitle.trim()
     }
+    // 原作卡上的原作者名：作品页作者名与这里一起送，翻好后两处译名一致
+    if (detail.sourceWorkAuthorName.isNotBlank()) {
+        items += publicationSourceWorkAuthorKey(detail.id) to detail.sourceWorkAuthorName.trim()
+        if (detail.sourceWorkId.isNotBlank()) {
+            items += workAuthorNameKey(detail.sourceWorkId) to detail.sourceWorkAuthorName.trim()
+        }
+    }
+    // 列表卡片上的整行作者（含插画职责）同键同译，从详情返回列表直接换字
+    if (detail.authorsText.isNotBlank()) {
+        items += publicationAuthorsTextKey(detail.id) to detail.authorsText.trim()
+    }
     if (detail.publisher.isNotBlank()) {
         items += publicationPublisherKey(detail.id) to detail.publisher.trim()
     }
@@ -554,7 +637,8 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
         items += publicationFormatKey(detail.id) to detail.bookFormat.trim()
     }
     // 相关书籍横排里的书名：键按各本书自己的 id，与其他页面看到的译名一致
-    detail.relatedPublications.forEach { publication ->
+    // 相关作品可能有几十本，只送前几本：它挤在详情页最后，条数一多就把插画名、原作作者挤到后面几批去
+    detail.relatedPublications.take(RELATED_TITLE_LIMIT).forEach { publication ->
         if (publication.title.isNotBlank()) {
             items += publicationTitleKey(publication.id) to publication.title.trim()
         }
@@ -564,11 +648,15 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
 
 
 /** 作者主页作品列表的文本：作品标题与宣传语。 */
-internal fun authorCardTexts(author: KakuyomuAuthor): List<Pair<String, String>> = buildList {
+internal fun authorCardTexts(
+    author: KakuyomuAuthor,
+    firstVisible: Int = 0,
+): List<Pair<String, String>> = buildList {
     if (author.displayName.isNotBlank()) {
         add(authorDisplayNameKey(author.screenName) to author.displayName.trim())
     }
-    author.works.forEach { work ->
+    // 作者页作品可能有上百本，只送当前一屏，其余等滚到再翻
+    translateWindow(author.works, (firstVisible - 1).coerceAtLeast(0), TRANSLATE_WINDOW + 6).forEach { work ->
         if (work.title.isNotBlank()) {
             add(authorWorkTitleKey(work.id) to work.title.trim())
         }

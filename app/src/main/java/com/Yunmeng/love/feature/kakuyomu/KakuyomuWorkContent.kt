@@ -60,7 +60,15 @@ internal fun KakuyomuWorkContent(
     }
     val listState = rememberLazyListState()
     // 目录里的卷名与话标题、加上头部作者名，一批送翻，不额外多花额度
-    CardTextTranslator(chapterTexts(detail.id, rows) + workAuthorTexts(detail))
+    val firstVisibleRow = rememberListFirstVisibleIndex(listState)
+    // 头部标题、宣传语、作者名与这一屏的目录话标题合成同一批，一次请求翻完，不再各自发
+    CardTextTranslator(
+        items = remember(detail, rows, firstVisibleRow) {
+            workHeadTexts(detail) + workAuthorTexts(detail) + chapterTexts(detail.id, rows, firstVisibleRow)
+        },
+    )
+    // 简介是一整段正文，跟短文本分开排队，翻好后头部自己换字
+    BodyTextTranslator(items = remember(detail) { workIntroTexts(detail) })
     // 进页面后只自动定位一次；筛选状态下不滚动，此时用户找的是标题而不是上次读到哪
     var resumeScrollDone by remember(detail.id) { mutableStateOf(false) }
     val latestRows by rememberUpdatedState(rows)

@@ -117,7 +117,18 @@ internal fun SourceWorkCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val meta = buildList {
-                    if (detail.sourceWorkAuthorName.isNotBlank()) add(detail.sourceWorkAuthorName)
+                    if (detail.sourceWorkAuthorName.isNotBlank()) {
+                        // 原作者名：作品页作者名有译文就直接复用，其次用本页批次译文，最后才是原文
+                        add(
+                            rememberCardText(
+                                workAuthorNameKey(detail.sourceWorkId),
+                                rememberCardText(
+                                    publicationSourceWorkAuthorKey(detail.id),
+                                    detail.sourceWorkAuthorName,
+                                ),
+                            ),
+                        )
+                    }
                     if (detail.sourceWorkEpisodeCount > 0) {
                         add(
                             stringResource(

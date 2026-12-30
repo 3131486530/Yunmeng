@@ -27,10 +27,12 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisode
 import com.Yunmeng.love.core.translate.AutoTranslate
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.runtime.remember
 
 /** 目录面板内容：当前话高亮，打开时把当前话滚到眼前。 */
 @Composable
 internal fun CatalogContent(
+    workId: String,
     episodes: List<KakuyomuEpisode>,
     currentId: String,
     onOpen: (KakuyomuEpisode) -> Unit,
@@ -42,6 +44,14 @@ internal fun CatalogContent(
     LaunchedEffect(episodes, currentIndex) {
         if (currentIndex > 2) listState.scrollToItem(currentIndex - 2)
     }
+    // 阅读页目录以前只读缓存，作品详细页翻过的能命中，没翻过的就一直是原文；
+    // 这里把当前话前后这一屏的话标题按与详细页相同的键送一次批量请求，翻好即换字。
+    val firstVisible = rememberListFirstVisibleIndex(listState)
+    CardTextPrefetcher(
+        items = remember(workId, episodes, currentIndex, firstVisible) {
+            episodeCatalogTexts(workId, episodes, currentIndex, firstVisible)
+        },
+    )
     if (episodes.isEmpty()) {
         Text(
             text = stringResource(R.string.kakuyomu_episode_loading),
@@ -65,7 +75,10 @@ internal fun CatalogContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = AutoTranslate.episodeTitle(episode.id, episode.title),
+                        text = AutoTranslate.episodeTitle(
+                            episode.id,
+                            rememberCardText(episodeRowTitleKey(workId, episode.id), episode.title),
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) {

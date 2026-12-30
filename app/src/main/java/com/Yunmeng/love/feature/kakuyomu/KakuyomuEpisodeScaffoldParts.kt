@@ -129,6 +129,7 @@ internal fun BoxScope.EpisodeTopBarChrome(
 internal fun EpisodeCatalogSheet(
     expanded: Boolean,
     onDismiss: () -> Unit,
+    workId: String,
     episodes: List<KakuyomuEpisode>,
     currentId: String,
     onOpen: (KakuyomuEpisode) -> Unit,
@@ -139,6 +140,7 @@ internal fun EpisodeCatalogSheet(
         title = stringResource(R.string.kakuyomu_catalog),
     ) {
         CatalogContent(
+            workId = workId,
             episodes = episodes,
             currentId = currentId,
             onOpen = onOpen,

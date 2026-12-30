@@ -34,6 +34,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthorWork
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +54,8 @@ internal fun AuthorContent(
     }
     val hiddenCurrent = visibleWorks.size < author.works.size
 
-    CardTextTranslator(authorCardTexts(author))
+    val listState = rememberLazyListState()
+    CardTextTranslator(authorCardTexts(author, rememberListFirstVisibleIndex(listState)))
     BodyTextTranslator(authorBodyTexts(author))
 
     PullToRefreshBox(
@@ -61,7 +63,7 @@ internal fun AuthorContent(
         onRefresh = onRefresh,
         modifier = modifier,
     ) {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             item(key = "author-header") {
                 AuthorHeader(
                     author = author,

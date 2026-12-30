@@ -129,6 +129,7 @@ fun KakuyomuEpisodeScreen(
     EpisodeCatalogSheet(
         expanded = catalogOpen,
         onDismiss = { catalogOpen = false },
+        workId = workId,
         episodes = catalogEpisodes,
         currentId = episodeId,
         onOpen = { episode ->
