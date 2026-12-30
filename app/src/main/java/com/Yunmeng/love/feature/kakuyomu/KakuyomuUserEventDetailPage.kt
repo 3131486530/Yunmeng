@@ -58,6 +58,12 @@ fun KakuyomuUserEventDetailScreen(
     BodyTextTranslator(userEventBodyTexts(detail))
     CardTextTranslator(userEventDetailCardTexts(state.event, state.works))
 
+    // 顶部工具栏的企划标题和卡片标题共用同一个键：进页面时先出原文，译文落库就换字
+    val headerEventTitle = rememberCardText(
+        key = userEventTitleKey(state.event?.id ?: id),
+        source = state.event?.title?.takeIf { it.isNotBlank() } ?: state.title,
+    )
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -68,7 +74,9 @@ fun KakuyomuUserEventDetailScreen(
                 .fillMaxSize(),
         ) {
             KakuyomuCompactTopBar(
-                title = state.title.ifEmpty { stringResource(R.string.kakuyomu_user_event_list_title) },
+                title = headerEventTitle.ifEmpty {
+                    stringResource(R.string.kakuyomu_user_event_list_title)
+                },
                 onBack = onBack,
             )
             LazyColumn(

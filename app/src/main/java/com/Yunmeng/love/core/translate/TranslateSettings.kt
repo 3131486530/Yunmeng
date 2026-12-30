@@ -24,9 +24,10 @@ data class TranslateSettings(
      * 翻译风格要求，用户可在设置页可视化编辑。
      *
      * 只影响语气、术语、称呼这类软要求；分行、段数、只输出译文这些结构约束由客户端固定拼装，
-     * 用户改不到，批量翻译的解析口径不会被改坏。留空时用 [DEFAULT_STYLE_PROMPT]。
+     * 用户改不到，批量翻译的解析口径不会被改坏。默认直接带上 [DEFAULT_STYLE_PROMPT] 的正文，
+     * 设置页打开就是有内容的，用户在这个基础上改，不用自己去写。
      */
-    val stylePrompt: String = "",
+    val stylePrompt: String = DEFAULT_STYLE_PROMPT,
     /**
      * 翻译失败后多久之内不再重试同一个键，单位秒，0 表示失败后立刻可以重试。
      *
@@ -86,7 +87,9 @@ class TranslatePreferences(private val context: Context) {
             targetLanguage = preferences[KEY_TARGET_LANGUAGE] ?: TranslateSettings.DEFAULT_TARGET_LANGUAGE,
             requestsPerMinute = preferences[KEY_REQUESTS_PER_MINUTE]
                 ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
-            stylePrompt = preferences[KEY_STYLE_PROMPT].orEmpty(),
+            stylePrompt = preferences[KEY_STYLE_PROMPT]
+                ?.takeIf { it.isNotBlank() }
+                ?: TranslateSettings.DEFAULT_STYLE_PROMPT,
             failureCooldownSeconds = preferences[KEY_FAILURE_COOLDOWN_SECONDS]
                 ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS,
         )
@@ -102,6 +105,7 @@ class TranslatePreferences(private val context: Context) {
             preferences[KEY_REQUESTS_PER_MINUTE] = settings.requestsPerMinute
                 .coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE)
             preferences[KEY_STYLE_PROMPT] = settings.stylePrompt.trim()
+                .ifBlank { TranslateSettings.DEFAULT_STYLE_PROMPT }
             preferences[KEY_FAILURE_COOLDOWN_SECONDS] = settings.failureCooldownSeconds
                 .coerceIn(0, TranslateSettings.MAX_FAILURE_COOLDOWN_SECONDS)
         }

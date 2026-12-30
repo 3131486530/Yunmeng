@@ -713,9 +713,8 @@
     <string name="settings_translate_running">正在请求接口验证</string>
     <string name="settings_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
     <string name="settings_translate_style">翻译风格要求</string>
-    <string name="settings_translate_style_hint">这段会拼进提示词，只写语气、称呼、术语一类的要求，比如「译文保留日语敬语的客气感，人名一律保留日文原名」。分行、段数、只输出译文这些格式要求由程序固定，改这段不影响它们。留空就用内置默认。</string>
+    <string name="settings_translate_style_hint">这段会拼进提示词，默认已经是可用的要求，可以直接改。只写语气、称呼、术语一类的内容，比如「译文保留日语敬语的客气感，人名一律保留日文原名」。分行、段数、只输出译文这些格式要求由程序固定，改这段不影响它们。</string>
     <string name="settings_translate_style_reset">恢复默认</string>
-    <string name="settings_translate_style_default">这段就是翻译风格要求，留空时用内置默认：%1$s</string>
     <string name="settings_translate_cache_clear">清空译文缓存</string>
     <string name="settings_translate_cache_hint">当前已缓存 %1$d 字 / %2$d 条译文。改了风格要求想全部重翻，就清空；不清空则沿用已经翻好的译文，不重复花额度。</string>
     <string name="settings_translate_cache_cleared">译文缓存已清空</string>

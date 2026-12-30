@@ -96,6 +96,22 @@ internal fun publicationAuthorRoleKey(id: String, index: Int): String =
 /** 出版物简介整段正文的缓存键。 */
 internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX + "intro:" + slug
 
+/** 出版物所依据的原作（书籍化之前的小说）标题的缓存键。 */
+internal fun publicationSourceWorkKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "source:" + id
+
+/** 出版物出版社名的缓存键。 */
+internal fun publicationPublisherKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "publisher:" + id
+
+/** 出版物文库/标签名的缓存键。 */
+internal fun publicationLabelNameKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "labelname:" + id
+
+/** 出版物装帧形式（单行本、文库本一类）的缓存键。 */
+internal fun publicationFormatKey(id: String): String =
+    PUBLICATION_KEY_PREFIX + "format:" + id
+
 /** 作者主页简介整段正文的缓存键。 */
 internal fun authorProfileKey(screenName: String): String = "author:profile:" + screenName
 
@@ -131,7 +147,8 @@ internal fun rememberUserEventBrief(event: KakuyomuUserEvent): String {
 /** 卡片上一条短文本：缓存里有就用译文，没有就是站点原文。 */
 @Composable
 internal fun rememberCardText(key: String, source: String): String {
-    if (source.isBlank()) return source
+    // 没键可用的场合（页面还没加载出详情）直接显示原文，不往缓存里塞脏键
+    if (key.isBlank() || source.isBlank()) return source
     val revision = AutoTranslate.revision.intValue
     return remember(key, source, revision) { AutoTranslate.shortText(key, source) }
 }
@@ -373,6 +390,25 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
     detail.authors.forEachIndexed { index, author ->
         if (author.role.isNotBlank()) {
             items += publicationAuthorRoleKey(detail.id, index) to author.role.trim()
+        }
+    }
+    // 底部原作卡与产品信息卡里的日文名目一起送翻，和头部同批走，不多花一次额度
+    if (detail.sourceWorkTitle.isNotBlank()) {
+        items += publicationSourceWorkKey(detail.id) to detail.sourceWorkTitle.trim()
+    }
+    if (detail.publisher.isNotBlank()) {
+        items += publicationPublisherKey(detail.id) to detail.publisher.trim()
+    }
+    if (detail.labelName.isNotBlank()) {
+        items += publicationLabelNameKey(detail.id) to detail.labelName.trim()
+    }
+    if (detail.bookFormat.isNotBlank()) {
+        items += publicationFormatKey(detail.id) to detail.bookFormat.trim()
+    }
+    // 相关书籍横排里的书名：键按各本书自己的 id，与其他页面看到的译名一致
+    detail.relatedPublications.forEach { publication ->
+        if (publication.title.isNotBlank()) {
+            items += publicationTitleKey(publication.id) to publication.title.trim()
         }
     }
     return items

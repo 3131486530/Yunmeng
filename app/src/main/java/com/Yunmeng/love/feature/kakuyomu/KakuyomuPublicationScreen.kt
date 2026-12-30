@@ -61,10 +61,17 @@ fun KakuyomuPublicationScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize()) {
-        val headerPublicationTitle = when (val headerCurrent = state) {
+        val headerTitleSource = when (val headerCurrent = state) {
             is KakuyomuPublicationUiState.Content -> headerCurrent.detail.title
             else -> initialTitle
-        }.ifBlank { stringResource(R.string.kakuyomu_publications) }
+        }
+        val headerTitleKey = when (val headerCurrent = state) {
+            is KakuyomuPublicationUiState.Content -> publicationTitleKey(headerCurrent.detail.id)
+            else -> ""
+        }
+        // 顶部书名走头部同一个书名键，正文里翻好后顶部直接跟着换
+        val headerPublicationTitle = rememberCardText(headerTitleKey, headerTitleSource)
+            .ifBlank { stringResource(R.string.kakuyomu_publications) }
             KakuyomuCompactTopBar(
                 title = headerPublicationTitle,
                 onBack = onBack,

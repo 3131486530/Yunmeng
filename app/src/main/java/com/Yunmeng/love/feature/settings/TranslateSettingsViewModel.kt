@@ -97,9 +97,9 @@ class TranslateSettingsViewModel(
         resetStatus()
     }
 
-    /** 恢复默认风格要求，也就是把这段清空。 */
+    /** 恢复默认风格要求：把内置那段正文填回输入框，不留空。 */
     fun resetStylePrompt() {
-        _draft.value = _draft.value.copy(stylePrompt = "")
+        _draft.value = _draft.value.copy(stylePrompt = TranslateSettings.DEFAULT_STYLE_PROMPT)
         resetStatus()
     }
 

@@ -772,15 +772,9 @@ internal fun TranslateSection(
                 value = translateDraft.stylePrompt,
                 onValueChange = translateViewModel::setStylePrompt,
                 label = { Text(text = stringResource(R.string.settings_translate_style)) },
-                // 提示常显，不靠 placeholder：输入框里一有字就看得到默认要求是什么
+                // 默认要求本身已经填在框里，这里只说明哪些写得到、哪些写不到
                 supportingText = {
-                    Text(
-                        text = stringResource(
-                            R.string.settings_translate_style_default,
-                            TranslateSettings.DEFAULT_STYLE_PROMPT,
-                        ) + "\n" +
-                            stringResource(R.string.settings_translate_style_hint),
-                    )
+                    Text(text = stringResource(R.string.settings_translate_style_hint))
                 },
                 minLines = 3,
                 maxLines = 8,
@@ -788,7 +782,7 @@ internal fun TranslateSection(
             )
             TextButton(
                 onClick = translateViewModel::resetStylePrompt,
-                enabled = translateDraft.stylePrompt.isNotEmpty(),
+                enabled = translateDraft.stylePrompt.trim() != TranslateSettings.DEFAULT_STYLE_PROMPT,
             ) {
                 Text(text = stringResource(R.string.settings_translate_style_reset))
             }

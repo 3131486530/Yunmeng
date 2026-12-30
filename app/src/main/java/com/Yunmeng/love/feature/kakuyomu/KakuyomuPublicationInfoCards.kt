@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuDaysUntilRelease
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 
@@ -64,15 +65,16 @@ internal fun ProductInfoCard(detail: KakuyomuPublicationDetail) {
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_publisher),
-                    value = detail.publisherLabel,
+                    value = rememberCardText(publicationPublisherKey(detail.id), detail.publisher)
+                        .ifBlank { detail.publisherLabel },
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_label),
-                    value = detail.labelName,
+                    value = rememberCardText(publicationLabelNameKey(detail.id), detail.labelName),
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_format),
-                    value = detail.bookFormat,
+                    value = rememberCardText(publicationFormatKey(detail.id), detail.bookFormat),
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_isbn),
@@ -100,8 +102,15 @@ internal fun SourceWorkCard(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
+                // 原作是作品页的同一本书，优先用作品头部译文，其次才用本页批次译文
                 Text(
-                    text = detail.sourceWorkTitle.ifBlank { detail.title },
+                    text = AutoTranslate.workTitle(
+                        detail.sourceWorkId,
+                        rememberCardText(
+                            publicationSourceWorkKey(detail.id),
+                            detail.sourceWorkTitle.ifBlank { detail.title },
+                        ),
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
