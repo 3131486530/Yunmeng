@@ -65,16 +65,16 @@ internal fun ProductInfoCard(detail: KakuyomuPublicationDetail) {
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_publisher),
-                    value = rememberCardText(publicationPublisherKey(detail.id), detail.publisher)
+                    value = rememberCardText(publicationPublisherKey(detail.slug), detail.publisher)
                         .ifBlank { detail.publisherLabel },
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_label),
-                    value = rememberCardText(publicationLabelNameKey(detail.id), detail.labelName),
+                    value = rememberCardText(publicationLabelNameKey(detail.slug), detail.labelName),
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_format),
-                    value = rememberCardText(publicationFormatKey(detail.id), detail.bookFormat),
+                    value = rememberCardText(publicationFormatKey(detail.slug), detail.bookFormat),
                 )
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_isbn),
@@ -107,7 +107,7 @@ internal fun SourceWorkCard(
                     text = AutoTranslate.workTitle(
                         detail.sourceWorkId,
                         rememberCardText(
-                            publicationSourceWorkKey(detail.id),
+                            publicationSourceWorkKey(detail.slug),
                             detail.sourceWorkTitle.ifBlank { detail.title },
                         ),
                     ),
@@ -123,7 +123,7 @@ internal fun SourceWorkCard(
                             rememberCardText(
                                 workAuthorNameKey(detail.sourceWorkId),
                                 rememberCardText(
-                                    publicationSourceWorkAuthorKey(detail.id),
+                                    publicationSourceWorkAuthorKey(detail.slug),
                                     detail.sourceWorkAuthorName,
                                 ),
                             ),

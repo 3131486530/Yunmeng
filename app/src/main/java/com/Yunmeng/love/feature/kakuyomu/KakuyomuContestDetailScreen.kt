@@ -79,7 +79,8 @@ fun KakuyomuContestDetailScreen(
                 ),
                 onBack = onBack,
             )
-            CardTextTranslator(contestDetailCardTexts(detail))
+            // 赛事名排在这批的第一条：顶栏和正文标题都用它，先翻这一条
+            CardTextTranslator(items = contestDetailCardTexts(detail), priorityCount = 1)
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding),

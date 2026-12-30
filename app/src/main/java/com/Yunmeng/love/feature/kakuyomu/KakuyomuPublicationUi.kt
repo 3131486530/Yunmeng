@@ -227,7 +227,7 @@ private fun KakuyomuPublicationCard(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = rememberCardText(publicationTitleKey(publication.id), publication.title),
+                text = rememberCardText(publicationTitleKey(publication.slug), publication.title),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
@@ -236,7 +236,7 @@ private fun KakuyomuPublicationCard(
             val subtitle = listOf(
                 publication.kind.label,
                 rememberCardText(
-                    publicationStateKey(publication.id),
+                    publicationStateKey(publication.slug),
                     publication.releaseStateLabel,
                 ),
             )

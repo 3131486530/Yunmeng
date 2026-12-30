@@ -66,12 +66,17 @@ fun KakuyomuPublicationScreen(
             else -> initialTitle
         }
         val headerTitleKey = when (val headerCurrent = state) {
-            is KakuyomuPublicationUiState.Content -> publicationTitleKey(headerCurrent.detail.id)
+            is KakuyomuPublicationUiState.Content -> publicationTitleKey(headerCurrent.detail.slug)
             else -> ""
         }
-        // 顶部书名走头部同一个书名键，正文里翻好后顶部直接跟着换
-        val headerPublicationTitle = rememberCardText(headerTitleKey, headerTitleSource)
-            .ifBlank { stringResource(R.string.kakuyomu_publications) }
+        // 顶部书名走头部同一个书名键（按 slug 建，和列表、相关书籍横排完全同键），
+        // 外面翻好的书名这里直接换字；详情还没翻好时先用列表传进来的书名，不掉回日文
+        val translatedHeaderTitle = rememberCardText(headerTitleKey, headerTitleSource)
+        val headerPublicationTitle = when {
+            translatedHeaderTitle.isNotBlank() && translatedHeaderTitle != headerTitleSource -> translatedHeaderTitle
+            initialTitle.isNotBlank() -> initialTitle
+            else -> translatedHeaderTitle
+        }.ifBlank { stringResource(R.string.kakuyomu_publications) }
             KakuyomuCompactTopBar(
                 title = headerPublicationTitle,
                 onBack = onBack,
@@ -128,7 +133,8 @@ private fun PublicationBody(
     onOpenWork: (workId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
 ) {
-    CardTextTranslator(publicationDetailTexts(detail))
+    // 书名排在这批第一条：顶栏与正文大标题都用它，先翻这一条
+    CardTextTranslator(items = publicationDetailTexts(detail), priorityCount = 1)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 32.dp),

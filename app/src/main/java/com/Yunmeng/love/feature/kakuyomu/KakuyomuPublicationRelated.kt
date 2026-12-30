@@ -88,7 +88,7 @@ internal fun RelatedTile(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = rememberCardText(publicationTitleKey(publication.id), publication.title),
+            text = rememberCardText(publicationTitleKey(publication.slug), publication.title),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,

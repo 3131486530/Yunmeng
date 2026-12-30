@@ -385,30 +385,53 @@ object AutoTranslate {
         revision.intValue = revision.intValue + 1
     }
 
-    /** 作品标题的译名：详情页翻过之后，榜单、书架也用同一个译名。 */
+    /**
+     * 一条缓存值能不能当译文用：空串不算，和原文一字不差也不算。
+     *
+     * 翻译失败时会把原文写回缓存当兜底，这种值再被当成译文读出来，
+     * 顶栏就会一直停在日文，后面翻好了也换不回来。这里统一挡掉。
+     */
+    private fun translatedOrNull(candidate: String?, fallback: String): String? =
+        candidate?.takeIf { it.isNotBlank() && it.trim() != fallback.trim() }
+
+    /**
+     * 作品标题的译名：按原文索引 → 作品头部译文 → 榜单键缓存 → 原文。
+     *
+     * 原文索引排在最前：同一句标题在榜单、详情、书架可能是三个键、甚至两份不同译法，
+     * 按原文取到的那一份才是全站统一的；头部译文放在后面，
+     * 因为老版本存过整块头部译文，里面的旧译名不该压过后来按原文翻好的新译名。
+     */
     fun workTitle(workId: String, fallback: String): String =
-        cachedHeader(workId)?.title?.takeIf { it.isNotBlank() }
-            ?: cachedShortTextBySource(fallback)
+        translatedOrNull(cachedShortTextBySource(fallback), fallback)
+            ?: translatedOrNull(cachedHeader(workId)?.title, fallback)
+            ?: translatedOrNull(cachedBodyTextBySource(fallback), fallback)
             ?: fallback
 
     /** 作品简介的译名：没有译文就是原文。 */
     fun workIntroduction(workId: String, fallback: String): String =
-        cachedHeader(workId)?.introduction?.takeIf { it.isNotBlank() }
-            ?: cachedBodyTextBySource(fallback)
+        translatedOrNull(cachedBodyTextBySource(fallback), fallback)
+            ?: translatedOrNull(cachedHeader(workId)?.introduction, fallback)
+            ?: translatedOrNull(cachedShortTextBySource(fallback), fallback)
             ?: fallback
 
     /** 作品宣传语的译名：没有译文就是原文。 */
     fun workCatchphrase(workId: String, fallback: String): String =
-        cachedHeader(workId)?.catchphrase?.takeIf { it.isNotBlank() }
-            ?: cachedShortTextBySource(fallback)
+        translatedOrNull(cachedShortTextBySource(fallback), fallback)
+            ?: translatedOrNull(cachedHeader(workId)?.catchphrase, fallback)
+            ?: translatedOrNull(cachedBodyTextBySource(fallback), fallback)
             ?: fallback
 
-    /** 卡片上一条短文本的译名：翻过就用译文，没翻过就是站点原文。 */
+    /**
+     * 卡片上一条短文本的译名：按原文索引 → 按键缓存 → 正文通道 → 原文。
+     *
+     * 按键缓存排第二：同一个键被另一段原文写过（书籍列表与详情标题字段不完全一致时会发生），
+     * 先按原文取才不会把别人的译名显示出来。原文索引在前面，同一段原文全站只有一份译法。
+     */
     fun shortText(key: String, fallback: String): String =
-        cachedShortText(key)
-            ?: cachedShortTextBySource(fallback)
+        translatedOrNull(cachedShortTextBySource(fallback), fallback)
+            ?: translatedOrNull(cachedShortText(key), fallback)
             // 同一段原文可能先在正文通道翻过（企划里的参加作品简介就是），这里也认那份译文
-            ?: cachedBodyTextBySource(fallback)
+            ?: translatedOrNull(cachedBodyTextBySource(fallback), fallback)
             ?: fallback
 
     /** 已经翻好的卡片短文本；还没有译文时返回 null。 */
@@ -509,6 +532,7 @@ object AutoTranslate {
         client: TranslateClient,
         settings: TranslateSettings,
         items: List<Pair<String, String>>,
+        priorityCount: Int = 0,
     ) {
         if (items.isEmpty()) return
         val wanted = items
@@ -516,22 +540,40 @@ object AutoTranslate {
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
             .distinctBy { it.first }
         if (wanted.isEmpty()) return
+        val prioritySize = priorityCount.coerceIn(0, wanted.size)
         ioScope.launch {
             val queued = mutableListOf<Pair<String, String>>()
             try {
                 // 先把库里翻好的读回内存：翻过的条目不再排队，也不为它再花一次额度
                 preloadShortTexts(wanted.map { it.first })
-                val fresh = wanted.filter { (key, source) ->
-                    cachedShortText(key) == null &&
-                        cachedShortTextBySource(source) == null &&
-                        cachedBodyTextBySource(source) == null &&
-                        !shortStatus.isPending(key) &&
-                        !shortStatus.coolingDown(key, settings.failureCooldownMillis) &&
-                        (needsShortTranslation(source) || needsTranslation(source))
+                // 排在最前面的几条是用户正盯着的那一段（作品页头部标题、赛事名），
+                // 它们不等冷却、单独先发一批：以前和目录、卡片一起排在队尾，
+                // 一屏几十条时最该翻的那一条反而最后才轮到，顶栏就一直停在日文。
+                val head = mutableListOf<Pair<String, String>>()
+                val tail = mutableListOf<Pair<String, String>>()
+                wanted.forEachIndexed { index, pair ->
+                    val (key, source) = pair
+                    val cached =
+                        cachedShortText(key) != null ||
+                            cachedShortTextBySource(source) != null ||
+                            cachedBodyTextBySource(source) != null
+                    if (cached || shortStatus.isPending(key)) return@forEachIndexed
+                    if (!needsShortTranslation(source) && !needsTranslation(source)) return@forEachIndexed
+                    if (index < prioritySize) {
+                        head += pair
+                    } else if (!shortStatus.coolingDown(key, settings.failureCooldownMillis)) {
+                        tail += pair
+                    }
                 }
                 // 滚动会让同一屏反复提交，这里只让第一次排进队列
-                queued += synchronized(queuedShortKeys) { fresh.filter { queuedShortKeys.add(it.first) } }
-                queued.chunked(MAX_SHORT_BATCH).forEach { chunk ->
+                val freshHead = synchronized(queuedShortKeys) { head.filter { queuedShortKeys.add(it.first) } }
+                if (freshHead.isNotEmpty()) {
+                    queued += freshHead
+                    translateShortTexts(client = client, settings = settings, items = freshHead)
+                }
+                val fresh = synchronized(queuedShortKeys) { tail.filter { queuedShortKeys.add(it.first) } }
+                queued += fresh
+                fresh.chunked(MAX_SHORT_BATCH).forEach { chunk ->
                     translateShortTexts(client = client, settings = settings, items = chunk)
                 }
             } catch (error: CancellationException) {
@@ -650,12 +692,12 @@ object AutoTranslate {
         return Result.success(result)
     }
 
-    /** 一段整段正文的译名：翻过就用译文，没翻过就是站点原文。 */
+    /** 一段整段正文的译名：按原文索引 → 按键缓存 → 短文本通道 → 站点原文。 */
     fun bodyText(key: String, fallback: String): String =
-        cachedBodyText(key)
-            ?: cachedBodyTextBySource(fallback)
+        translatedOrNull(cachedBodyTextBySource(fallback), fallback)
+            ?: translatedOrNull(cachedBodyText(key), fallback)
             // 作品简介有时先在卡片短文本通道翻过：同一段原文直接沿用，不再翻第二遍
-            ?: cachedShortTextBySource(fallback)
+            ?: translatedOrNull(cachedShortTextBySource(fallback), fallback)
             ?: fallback
 
     /** 已经翻好的整段正文；还没有译文时返回 null。 */

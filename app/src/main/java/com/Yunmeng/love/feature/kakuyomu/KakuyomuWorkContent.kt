@@ -62,10 +62,14 @@ internal fun KakuyomuWorkContent(
     // 目录里的卷名与话标题、加上头部作者名，一批送翻，不额外多花额度
     val firstVisibleRow = rememberListFirstVisibleIndex(listState)
     // 头部标题、宣传语、作者名与这一屏的目录话标题合成同一批，一次请求翻完，不再各自发
+    // 头部标题、宣传语排在这批最前面并单独先发：顶栏和头部大标题就是它们，
+    // 和目录话标题一起排队时，一屏几十条翻下来最该先翻的这两条反而最后才轮到
+    val headTexts = remember(detail) { workHeadTexts(detail) }
     CardTextTranslator(
-        items = remember(detail, rows, firstVisibleRow) {
-            workHeadTexts(detail) + workAuthorTexts(detail) + chapterTexts(detail.id, rows, firstVisibleRow)
+        items = remember(detail, rows, firstVisibleRow, headTexts) {
+            headTexts + workAuthorTexts(detail) + chapterTexts(detail.id, rows, firstVisibleRow)
         },
+        priorityCount = headTexts.size,
     )
     // 简介是一整段正文，跟短文本分开排队，翻好后头部自己换字
     BodyTextTranslator(items = remember(detail) { workIntroTexts(detail) })

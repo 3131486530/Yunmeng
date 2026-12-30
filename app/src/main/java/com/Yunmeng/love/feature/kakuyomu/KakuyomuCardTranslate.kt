@@ -48,6 +48,9 @@ private const val PREFETCH_SETTLE_MILLIS = 300L
 /** 年份筛选后一次补翻这一年多少场赛事：整组翻完，往下滑不用再等下一批。 */
 private const val CLOSED_YEAR_PREFETCH = 24
 
+/** 赛事总览按可见项取文本时，可见卡片前后各多取几场，手指刚滑出去的那几张也跟着翻。 */
+private const val CONTEST_VISIBLE_EDGE = 4
+
 /** 赛事卡片标题的缓存键。 */
 internal fun contestTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "title:" + slug
 
@@ -64,8 +67,13 @@ internal fun contestWorkAwardKey(workId: String): String = CONTEST_WORK_KEY_PREF
  *  参赛作品卡与作品详情页写的是同一句站点文本，分开建键就会各翻一遍、各给一种译法。 */
 internal fun contestWorkCatchphraseKey(workId: String): String = workCatchphraseTextKey(workId)
 
-/** 赛事要项页标题的缓存键。 */
-internal fun contestDetailTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:title:" + slug
+/**
+ * 赛事要项页标题的缓存键：和赛事总览卡片同一个键。
+ *
+ * 两个页面写的是同一句赛事名，以前分开建键，总览页翻过一遍，点进要项页标题还是日文，
+ * 页面自己又翻一遍，出来第二种译法。统一成一个键，总览页翻好就直接沿用。
+ */
+internal fun contestDetailTitleKey(slug: String): String = contestTitleKey(slug)
 
 /** 赛事要项页截止文案的缓存键。 */
 internal fun contestDetailDeadlineKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:deadline:" + slug
@@ -86,10 +94,10 @@ internal fun contestDepartmentDescKey(slug: String, number: Int): String =
     CONTEST_KEY_PREFIX + "detail:dept:" + slug + ":" + number + ":desc"
 
 /** 出版物卡片标题的缓存键。 */
-internal fun publicationTitleKey(id: String): String = PUBLICATION_KEY_PREFIX + "title:" + id
+internal fun publicationTitleKey(slug: String): String = PUBLICATION_KEY_PREFIX + "title:" + slug
 
 /** 书籍化全部作品列表作者行的缓存键：多作者拼成一行，按作品 id 建键。 */
-internal fun publicationAuthorsTextKey(id: String): String = PUBLICATION_KEY_PREFIX + "authors:" + id
+internal fun publicationAuthorsTextKey(slug: String): String = PUBLICATION_KEY_PREFIX + "authors:" + slug
 
 /** 榜单与搜索结果卡片标题的缓存键：与作品页头部译文分开存，
  *  免得只翻标题时把作品页的宣传语、简介一起盖成空。 */
@@ -117,30 +125,30 @@ internal fun authorDisplayNameKey(screenName: String): String = personNameKey("a
 internal fun commentAuthorNameKey(seed: String): String = personNameKey("comment", seed)
 
 /** 出版物发售状态的缓存键。 */
-internal fun publicationStateKey(id: String): String = PUBLICATION_KEY_PREFIX + "state:" + id
+internal fun publicationStateKey(slug: String): String = PUBLICATION_KEY_PREFIX + "state:" + slug
 
 /** 出版物宣传语（详情页副标题）的缓存键。 */
-internal fun publicationCatchphraseKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "catch:" + id
+internal fun publicationCatchphraseKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "catch:" + slug
 
 /** 出版物作者署名前角色词的缓存键，按站点顺序取序号。 */
-internal fun publicationAuthorRoleKey(id: String, index: Int): String =
-    PUBLICATION_KEY_PREFIX + "role:" + id + ":" + index
+internal fun publicationAuthorRoleKey(slug: String, index: Int): String =
+    PUBLICATION_KEY_PREFIX + "role:" + slug + ":" + index
 
 /** 出版物作者与插画师姓名的缓存键，按站点顺序取序号。 */
-internal fun publicationAuthorNameKey(id: String, index: Int): String =
-    PUBLICATION_KEY_PREFIX + "authorname:" + id + ":" + index
+internal fun publicationAuthorNameKey(slug: String, index: Int): String =
+    PUBLICATION_KEY_PREFIX + "authorname:" + slug + ":" + index
 
 /** 出版物简介整段正文的缓存键。 */
 internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX + "intro:" + slug
 
 /** 出版物所依据的原作（书籍化之前的小说）标题的缓存键。 */
-internal fun publicationSourceWorkKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "source:" + id
+internal fun publicationSourceWorkKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "source:" + slug
 
 /** 原作卡上的原作者名：键按书籍 id 记一份，作品页作者名有译文时优先复用。 */
-internal fun publicationSourceWorkAuthorKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "sourceauthor:" + id
+internal fun publicationSourceWorkAuthorKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "sourceauthor:" + slug
 
 /** 作品页头部宣传语：和标题一样与榜单共用一套键空间，翻一次两处一起换字。 */
 internal fun workCatchphraseTextKey(workId: String): String = "workcard:catch:" + workId
@@ -149,16 +157,16 @@ internal fun workCatchphraseTextKey(workId: String): String = "workcard:catch:" 
 internal fun workIntroBodyKey(workId: String): String = "workhead:intro:" + workId
 
 /** 出版物出版社名的缓存键。 */
-internal fun publicationPublisherKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "publisher:" + id
+internal fun publicationPublisherKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "publisher:" + slug
 
 /** 出版物文库/标签名的缓存键。 */
-internal fun publicationLabelNameKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "labelname:" + id
+internal fun publicationLabelNameKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "labelname:" + slug
 
 /** 出版物装帧形式（单行本、文库本一类）的缓存键。 */
-internal fun publicationFormatKey(id: String): String =
-    PUBLICATION_KEY_PREFIX + "format:" + id
+internal fun publicationFormatKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "format:" + slug
 
 /** 作者主页简介整段正文的缓存键。 */
 internal fun authorProfileKey(screenName: String): String = "author:profile:" + screenName
@@ -245,12 +253,17 @@ internal fun CardTextPrefetcher(items: List<Pair<String, String>>) {
             client = application.container.translateClient,
             settings = ready,
             items = items,
+            priorityCount = priorityCount,
         )
     }
 }
 
 @Composable
-internal fun CardTextTranslator(items: List<Pair<String, String>>) {
+internal fun CardTextTranslator(
+    items: List<Pair<String, String>>,
+    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名），先单独发一批，不等冷却。 */
+    priorityCount: Int = 0,
+) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     // 首帧还没读到配置时是 null，避免把「已配置」误判成「未配置」而闪一下提示
     val settingsFlow = remember(application) {
@@ -368,7 +381,17 @@ internal fun contestCardTexts(
     if (slugs.isNotEmpty()) {
         val indexes = contests.mapIndexedNotNull { index, item -> if (item.slug in slugs) index else null }
         if (indexes.isNotEmpty()) {
-            picked += contests.subList(indexes.first(), indexes.last() + 1)
+            // 只取可见的这几场，前后各多取几场预取。以前按可见首尾下标切区间，
+            // 从「报名中」滑到「结果公布」时区间横跨几百上千场，一次把整段排进翻译队列，
+            // 队尾那些赛事名很久才轮到，看着就像「结果公布的赛事名没翻」。
+            val near = sortedSetOf<Int>()
+            indexes.forEach { index ->
+                for (offset in -CONTEST_VISIBLE_EDGE..CONTEST_VISIBLE_EDGE) {
+                    val target = index + offset
+                    if (target in contests.indices) near += target
+                }
+            }
+            picked += near.map { contests[it] }
         }
     }
     // 选了年份就把这一年的前若干场一起补上：切换年份后整组都翻，往下滑不用再等
@@ -402,13 +425,13 @@ internal fun publicationCardTexts(publications: List<KakuyomuPublication>): List
     buildList {
         publications.forEach { publication ->
             if (publication.title.isNotBlank()) {
-                add(publicationTitleKey(publication.id) to publication.title.trim())
+                add(publicationTitleKey(publication.slug) to publication.title.trim())
             }
             if (publication.releaseStateLabel.isNotBlank()) {
-                add(publicationStateKey(publication.id) to publication.releaseStateLabel.trim())
+                add(publicationStateKey(publication.slug) to publication.releaseStateLabel.trim())
             }
             if (publication.authorsText.isNotBlank()) {
-                add(publicationAuthorsTextKey(publication.id) to publication.authorsText.trim())
+                add(publicationAuthorsTextKey(publication.slug) to publication.authorsText.trim())
             }
         }
     }
@@ -650,48 +673,48 @@ private const val COMMENT_AUTHOR_LIMIT = 40
 internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pair<String, String>> {
     if (detail == null) return emptyList()
     val items = mutableListOf<Pair<String, String>>()
-    if (detail.title.isNotBlank()) items += publicationTitleKey(detail.id) to detail.title.trim()
+    if (detail.title.isNotBlank()) items += publicationTitleKey(detail.slug) to detail.title.trim()
     if (detail.catchphrase.isNotBlank()) {
-        items += publicationCatchphraseKey(detail.id) to detail.catchphrase.trim()
+        items += publicationCatchphraseKey(detail.slug) to detail.catchphrase.trim()
     }
     detail.authors.forEachIndexed { index, author ->
         if (author.name.isNotBlank()) {
-            items += publicationAuthorNameKey(detail.id, index) to author.name.trim()
+            items += publicationAuthorNameKey(detail.slug, index) to author.name.trim()
         }
         if (author.role.isNotBlank()) {
-            items += publicationAuthorRoleKey(detail.id, index) to author.role.trim()
+            items += publicationAuthorRoleKey(detail.slug, index) to author.role.trim()
         }
     }
     // 底部原作卡与产品信息卡里的日文名目一起送翻，和头部同批走，不多花一次额度
     if (detail.sourceWorkTitle.isNotBlank()) {
-        items += publicationSourceWorkKey(detail.id) to detail.sourceWorkTitle.trim()
+        items += publicationSourceWorkKey(detail.slug) to detail.sourceWorkTitle.trim()
     }
     // 原作卡上的原作者名：作品页作者名与这里一起送，翻好后两处译名一致
     if (detail.sourceWorkAuthorName.isNotBlank()) {
-        items += publicationSourceWorkAuthorKey(detail.id) to detail.sourceWorkAuthorName.trim()
+        items += publicationSourceWorkAuthorKey(detail.slug) to detail.sourceWorkAuthorName.trim()
         if (detail.sourceWorkId.isNotBlank()) {
             items += workAuthorNameKey(detail.sourceWorkId) to detail.sourceWorkAuthorName.trim()
         }
     }
     // 列表卡片上的整行作者（含插画职责）同键同译，从详情返回列表直接换字
     if (detail.authorsText.isNotBlank()) {
-        items += publicationAuthorsTextKey(detail.id) to detail.authorsText.trim()
+        items += publicationAuthorsTextKey(detail.slug) to detail.authorsText.trim()
     }
     if (detail.publisher.isNotBlank()) {
-        items += publicationPublisherKey(detail.id) to detail.publisher.trim()
+        items += publicationPublisherKey(detail.slug) to detail.publisher.trim()
     }
     if (detail.labelName.isNotBlank()) {
-        items += publicationLabelNameKey(detail.id) to detail.labelName.trim()
+        items += publicationLabelNameKey(detail.slug) to detail.labelName.trim()
     }
     if (detail.bookFormat.isNotBlank()) {
-        items += publicationFormatKey(detail.id) to detail.bookFormat.trim()
+        items += publicationFormatKey(detail.slug) to detail.bookFormat.trim()
     }
     // 相关书籍横排里的书名：键按各本书自己的 id，与其他页面看到的译名一致。
     // 这里以前只送前 6 本，横排一屏 10 本时就有一半永远是日文书名；相关书籍是详情页最后一块，
     // 放到批次末尾即可，条数按上限切批，不会再挤掉插画名和原作作者。
     detail.relatedPublications.forEach { publication ->
         if (publication.title.isNotBlank()) {
-            items += publicationTitleKey(publication.id) to publication.title.trim()
+            items += publicationTitleKey(publication.slug) to publication.title.trim()
         }
     }
     return items

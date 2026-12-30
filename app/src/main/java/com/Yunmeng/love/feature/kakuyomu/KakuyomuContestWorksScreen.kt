@@ -80,7 +80,9 @@ fun KakuyomuContestWorksScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize()) {
             KakuyomuCompactTopBar(
-                title = state.title.ifEmpty { stringResource(R.string.kakuyomu_contest_works_title) },
+                // 顶栏的赛事名和赛事总览卡片同一个键：外面翻好的译名这里直接换字，不再另翻一份
+                title = rememberCardText(contestTitleKey(slug), state.title)
+                    .ifEmpty { stringResource(R.string.kakuyomu_contest_works_title) },
                 onBack = onBack,
                 actions = {
                         IconButton(onClick = onOpenDetail) {
@@ -109,9 +111,12 @@ fun KakuyomuContestWorksScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
-            // 当前这批参赛作品的作品名、奖项与宣传语合成一次请求
+            // 当前这批参赛作品的作品名、奖项与宣传语合成一次请求；赛事名同批送出，
+            // 从别处直接进来（榜单缓存里没有这个赛事）时顶栏也不会一直停在日文
             CardTextTranslator(
-                items = contestWorkCardTexts(state.visible, rememberListFirstVisibleIndex(listState)),
+                items = listOf(contestTitleKey(slug) to state.title) +
+                    contestWorkCardTexts(state.visible, rememberListFirstVisibleIndex(listState)),
+                priorityCount = 1,
             )
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(

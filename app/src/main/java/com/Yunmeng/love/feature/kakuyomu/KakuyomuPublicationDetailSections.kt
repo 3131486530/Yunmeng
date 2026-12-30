@@ -78,7 +78,7 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = rememberCardText(publicationTitleKey(detail.id), detail.title),
+                text = rememberCardText(publicationTitleKey(detail.slug), detail.title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -86,7 +86,7 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = rememberCardText(
-                        publicationCatchphraseKey(detail.id),
+                        publicationCatchphraseKey(detail.slug),
                         detail.catchphrase,
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -107,7 +107,7 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                             ) {
                                 Text(
                                     text = rememberCardText(
-                                        publicationAuthorRoleKey(detail.id, index),
+                                        publicationAuthorRoleKey(detail.slug, index),
                                         author.role,
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
@@ -117,7 +117,7 @@ internal fun PublicationHeader(detail: KakuyomuPublicationDetail) {
                         }
                         Text(
                             text = rememberCardText(
-                                publicationAuthorNameKey(detail.id, index),
+                                publicationAuthorNameKey(detail.slug, index),
                                 author.name,
                             ),
                             style = MaterialTheme.typography.bodySmall,

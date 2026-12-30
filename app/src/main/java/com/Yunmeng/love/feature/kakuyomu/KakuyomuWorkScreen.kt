@@ -132,13 +132,22 @@ fun KakuyomuWorkScreen(
     val undoLabel = stringResource(R.string.kakuyomu_undo)
     // 作品页只在这里翻译一次：标题、宣传语、简介一个请求翻完，正文区与顶栏都用译文。
     val detailOfHeader = (state as? KakuyomuWorkUiState.Content)?.detail
+    val detailTitle = detailOfHeader?.title.orEmpty()
     val translatedHeader = rememberWorkHeaderDisplay(
         workId = workId,
-        title = detailOfHeader?.title.orEmpty(),
+        title = detailTitle,
         catchphrase = detailOfHeader?.catchphrase.orEmpty(),
         introduction = detailOfHeader?.introduction.orEmpty(),
     )
-    val headerTitle = translatedHeader?.title?.ifBlank { initialTitle } ?: initialTitle
+    // 顶栏标题：详情标题翻好了就用译文；还没翻好就先用列表页传进来的那个名字。
+    // 以前这里只要详情加载完就把 initialTitle 换掉，翻译没跟上时顶栏会从榜单上的中文名
+    // 掉回日文原文，等半天才换回来，看起来就是「点进去标题还是原文」。
+    val headerTranslatedTitle = translatedHeader?.title.orEmpty()
+    val headerTitle = when {
+        headerTranslatedTitle.isNotBlank() && headerTranslatedTitle != detailTitle -> headerTranslatedTitle
+        initialTitle.isNotBlank() -> initialTitle
+        else -> headerTranslatedTitle
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
