@@ -27,6 +27,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuWork
 import com.Yunmeng.love.core.translate.AutoTranslate
+import com.Yunmeng.love.core.translate.TranslateQuotaMonitor
 import com.Yunmeng.love.core.translate.TranslateSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
@@ -44,6 +45,12 @@ private const val FAVORITE_KEY_PREFIX = "favorite:"
 
 /** 滚动中每挪一屏都会换一批待翻内容，停稳这么久再发，免得中途的请求白占额度。 */
 private const val PREFETCH_SETTLE_MILLIS = 300L
+
+/** 屏上短文本的防抖：比预取短，滑一下就停也不会等太久。 */
+private const val SHORT_SETTLE_MILLIS = 120L
+
+/** 正文比短文本晚这么多提交：让标题、作者名先进汇合队列，合批时首屏块就能先发出去。 */
+private const val BODY_SETTLE_MILLIS = 200L
 
 /** 年份筛选后一次补翻这一年多少场赛事：整组翻完，往下滑不用再等下一批。 */
 private const val CLOSED_YEAR_PREFETCH = 24
@@ -256,6 +263,11 @@ internal fun CardTextPrefetcher(
         if (!ready.configured) return@LaunchedEffect
         // 手指还在滑的时候先等半拍：窗口一屏一屏挪，中途发的请求会白占额度
         delay(PREFETCH_SETTLE_MILLIS)
+        // 这个窗口只剩一两个名额时不再预取：预取是猜用户接下来要看什么，
+        // 猜错就把额度吃光，真正打开的页面反倒要等整窗恢复。名额留给屏幕上真在等的内容。
+        if (priorityCount <= 0 && TranslateQuotaMonitor.state.value.let { it.enabled && it.remainingAt() <= 1 }) {
+            return@LaunchedEffect
+        }
         // 只把待翻的条目交给 AutoTranslate 的后台队列：界面再滚动、再重组都不会把请求掐掉
         AutoTranslate.requestShortTexts(
             client = application.container.translateClient,
@@ -286,8 +298,11 @@ internal fun CardTextTranslator(
     }
     LaunchedEffect(signature, ready.configured) {
         if (!ready.configured) return@LaunchedEffect
-        // 同上：滚动停稳半拍再发，不跟着手指抖
-        delay(PREFETCH_SETTLE_MILLIS)
+        // 首屏那几条（顶栏标题、作者名、赛事名）就在屏幕最上面，不能跟着滑动的防抖等半拍：
+        // 正文通道本身没有延迟，短文本一慢，汇合窗口里先到的就是整段简介，
+        // 于是简介先发出去、标题排在它后面等一整段生成完——「标题比简介晚一分钟」就是这么来的。
+        val settle = if (priorityCount > 0) 0L else SHORT_SETTLE_MILLIS
+        if (settle > 0L) delay(settle)
         // 交后台队列：这一屏翻到一半就往下滑，也不会像以前那样把请求连号取消、结果永远落不了缓存。
         // 一屏条目超过单批上限时由 AutoTranslate 自己按上限切批，都排在同一个每分钟限额里。
         AutoTranslate.requestShortTexts(
@@ -607,6 +622,9 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>, priorityCount
     }
     LaunchedEffect(signature, priorityCount, settings.configured) {
         if (!settings.configured) return@LaunchedEffect
+        // 正文故意比短文本晚半拍：标题、作者名一条几十字，先发出去几秒就能亮；
+        // 整段简介要生成十几二十秒，它先占住队列的话，标题就得排在它后面干等——顺序反了。
+        delay(BODY_SETTLE_MILLIS)
         // 简介、说明这类整段正文同样交后台队列：一屏简介翻得慢，界面一动就取消的话永远只翻一半，
         // 榜单卡于是长期挂着日文原文。入队后不再随界面取消，翻完由 revision 通知卡片换字。
         AutoTranslate.requestBodyTexts(

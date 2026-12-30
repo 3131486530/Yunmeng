@@ -88,7 +88,7 @@ class TranslateClient(
             attempt++
             // 以前重试是不经闸门直接再发一次：限额 9 次/分的时候，一次重试就把这分钟打穿，
             // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，和正常请求一样排队。
-            if (isRateLimitError(error)) penalize()
+            if (isRateLimitError(error)) penalize(settings)
         }
     }
 
@@ -132,7 +132,10 @@ class TranslateClient(
         priority: Boolean,
         onQueued: (suspend (waitMillis: Long) -> Unit)?,
     ): TranslateException? {
-        if (!settings.rateLimited) return null
+        if (!settings.rateLimited) {
+            TranslateQuotaMonitor.publish(TranslateQuota(enabled = false))
+            return null
+        }
         val limit = settings.requestsPerMinute
         if (priority) waitingHigh.incrementAndGet()
         var notified = false
@@ -147,7 +150,7 @@ class TranslateClient(
                         windowStartMillis = now
                         windowCount = 0
                     }
-                    when {
+                    val wait = when {
                         now < penaltyUntilMillis -> penaltyUntilMillis - now
                         windowCount >= limit ->
                             (windowStartMillis + WINDOW_MILLIS - now).coerceAtLeast(MIN_WAIT_MILLIS)
@@ -158,6 +161,9 @@ class TranslateClient(
                             0L
                         }
                     }
+                    // 顶栏要显示「还剩几次、还要等多久」，每次过闸门就把最新状态发出去
+                    TranslateQuotaMonitor.publish(snapshotOf(limit))
+                    wait
                 }
                 if (waitMillis <= 0L) return null
                 if (!notified) {
@@ -173,15 +179,27 @@ class TranslateClient(
     }
 
     /** 服务端说太频繁时直接退掉整个当前窗口：惩罚期内不发，惩罚结束整窗满额，不拿仅剩的额度继续撞。 */
-    private suspend fun penalize() {
+    private suspend fun penalize(settings: TranslateSettings) {
         gate.withLock {
             val now = SystemClock.elapsedRealtime()
             val until = now + WINDOW_MILLIS
             penaltyUntilMillis = maxOf(penaltyUntilMillis, until)
             windowStartMillis = until
             windowCount = 0
+            if (settings.rateLimited) {
+                TranslateQuotaMonitor.publish(snapshotOf(settings.requestsPerMinute))
+            }
         }
     }
+
+    /** 当前窗口的额度快照，供顶栏显示剩余次数与恢复倒计时。 */
+    private fun snapshotOf(limit: Int): TranslateQuota = TranslateQuota(
+        enabled = true,
+        limit = limit,
+        used = windowCount,
+        windowStartMillis = windowStartMillis,
+        penaltyUntilMillis = penaltyUntilMillis,
+    )
 
     /** 错误里能看出是频率/额度问题吗。 */
     private fun isRateLimitError(error: Throwable?): Boolean {
@@ -313,7 +331,7 @@ class TranslateClient(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
-        const val WINDOW_MILLIS = 61_000L
+        const val WINDOW_MILLIS = TRANSLATE_WINDOW_MILLIS
 
         /** 等名额的最小轮询间隔。 */
         private const val MIN_WAIT_MILLIS = 50L

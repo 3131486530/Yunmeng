@@ -100,7 +100,12 @@ internal fun KakuyomuCompactTopBar(
                         modifier = Modifier.heightIn(min = 34.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // 额度牌挂在全站统一头部上：翻得慢的时候能直接看到还剩几次、还要等几秒，
+                            // 页面的 actions 仍排在其右侧，不改变原有按钮位置。
+                            TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
+                            actions()
+                        }
                     }
                 }
                 content()

@@ -17,8 +17,8 @@ android {
         applicationId = "com.Yunmeng.love"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1112
-        versionName = "5.13.66"
+        versionCode = 1113
+        versionName = "5.13.67"
 
         vectorDrawables { useSupportLibrary = true }
     }
