@@ -109,6 +109,8 @@ fun KakuyomuContestsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            // 整页赛事卡片的标题与宣传语合成一次请求，翻好的直接换字
+            CardTextTranslator(items = contestCardTexts(state))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,

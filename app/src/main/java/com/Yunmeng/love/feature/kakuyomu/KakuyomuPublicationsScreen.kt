@@ -173,6 +173,8 @@ private fun PublicationBody(
     modifier: Modifier = Modifier,
 ) {
     val sections = remember(state.visible) { sectionsOf(state.visible) }
+    // 当前这批出版物的书名合成一次请求，翻好的卡片直接换字
+    CardTextTranslator(items = publicationCardTexts(state.visible))
 
     // 滑到底自动续页：只有滚动位置或列表长度真的变了才触发一次，
     // 否则「加载回来仍停在底部」会自己触发自己，预约中这类可见条目很少的分类就会无限翻页。

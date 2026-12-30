@@ -46,6 +46,12 @@ internal fun FavoriteListSection(
     onOpenWork: (String) -> Unit,
     onRemove: (KakuyomuFavorite) -> Unit,
 ) {
+    // 一进来把这批收藏的标题合成一次请求，翻了就换字，没翻过仍是站点原文
+    CardTextTranslator(
+        items = entries.map { entry ->
+            favoriteTitleKey(entry.favorite.workId) to entry.favorite.title.trim()
+        },
+    )
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,

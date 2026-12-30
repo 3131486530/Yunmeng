@@ -227,7 +227,7 @@ private fun KakuyomuPublicationCard(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = publication.title,
+                text = rememberCardText(publicationTitleKey(publication.id), publication.title),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,

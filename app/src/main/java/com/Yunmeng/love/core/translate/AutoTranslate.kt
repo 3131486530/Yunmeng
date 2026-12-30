@@ -53,6 +53,12 @@ object AutoTranslate {
     /** 作品头部三段一起存，条数比正文放宽。 */
     private const val MAX_HEADER_ENTRIES = 64
 
+    /** 卡片短文本的容量：一屏赛事或出版物几十条，翻过的留在内存里，滚动回来直接出译文。 */
+    private const val MAX_SHORT_ENTRIES = 256
+
+    /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。 */
+    private const val MAX_SHORT_BATCH = 16
+
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
         "這個們來時說為對麼樣國學實現發覺開關會過還進讓從見聽問題語讀書頁東車門長應與點種動當後經頭給帶話詞無變親錢麗兩"
@@ -76,6 +82,13 @@ object AutoTranslate {
         ): Boolean = size > MAX_TITLE_ENTRIES
     }
 
+    /** 卡片短文本单独存：赛事名、宣传语、出版物标题这类不跟正文走的文本，键带前缀区分来源。 */
+    private val shortTextCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>,
+        ): Boolean = size > MAX_SHORT_ENTRIES
+    }
+
     /**
      * 译文版本号：有译文落缓存就自增。
      *
@@ -93,6 +106,7 @@ object AutoTranslate {
     private const val KIND_COMMENT = "episode_comment"
     private const val KIND_HEADER = "work_header"
     private const val KIND_WORK_TITLE = "work_title"
+    private const val KIND_SHORT = "short_text"
 
     /** 正文切片长度：远离 SQLite 单行 2MB 上限，又不会碎得太厉害。 */
     private const val BODY_CHUNK = 12_000
@@ -181,6 +195,68 @@ object AutoTranslate {
     /** 作品宣传语的译名：没有译文就是原文。 */
     fun workCatchphrase(workId: String, fallback: String): String =
         cachedHeader(workId)?.catchphrase?.takeIf { it.isNotBlank() } ?: fallback
+
+    /** 卡片上一条短文本的译名：翻过就用译文，没翻过就是站点原文。 */
+    fun shortText(key: String, fallback: String): String =
+        cachedShortText(key) ?: fallback
+
+    /** 已经翻好的卡片短文本；还没有译文时返回 null。 */
+    fun cachedShortText(key: String): String? {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return null
+        return synchronized(shortTextCache) { shortTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 一屏卡片的短文本合成一次请求：赛事名、宣传语、出版物标题都走这里。
+     *
+     * 只翻还没有译文、并且确实不是简体的那些；条数对不上就整批放弃，卡片继续显示原文。
+     * 一次调用只花一次请求额度，和正文翻译共用同一个每分钟限额，超了由 TranslateClient 排队。
+     */
+    suspend fun translateShortTexts(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        items: List<Pair<String, String>>,
+    ): Result<Map<String, String>> {
+        val pending = items
+            .map { (key, source) -> key.trim() to source.trim() }
+            .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
+            .filter { (key, _) -> cachedShortText(key) == null }
+            .filter { (_, source) -> needsShortTranslation(source) || needsTranslation(source) }
+            .distinctBy { it.first }
+        if (pending.isEmpty()) return Result.success(emptyMap())
+        // 同一段文本只翻一次：标题为空时用宣传语顶位这类情况，两处共用一个键的译文
+        val keyedBySource = LinkedHashMap<String, MutableList<String>>()
+        pending.forEach { (key, source) ->
+            keyedBySource.getOrPut(source) { mutableListOf() }.add(key)
+        }
+        val sources = keyedBySource.keys.take(MAX_SHORT_BATCH)
+        val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        val instruction = "输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 条彼此独立的短文本，" +
+            "每条是作品或活动的标题、宣传语一类的短句。请按同样的顺序、同样的分隔行输出 ${sources.size} 条译文，" +
+            "只保留 ${sources.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号、引号与解释。"
+        val translated = client.translate(
+            settings = settings,
+            text = combined,
+            instruction = instruction,
+        ).getOrElse { error -> return Result.failure(error) }
+        val parts = splitSections(translated)
+        if (parts.size != sources.size) {
+            return Result.failure(TranslateException("译文分段没有对齐"))
+        }
+        val result = LinkedHashMap<String, String>()
+        sources.forEachIndexed { index, source ->
+            val text = parts[index].trim()
+            if (text.isEmpty() || text == source) return@forEachIndexed
+            keyedBySource[source]?.forEach { key ->
+                synchronized(shortTextCache) { shortTextCache[key] = text }
+                persistShort(key, text)
+                result[key] = text
+            }
+        }
+        if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        return Result.success(result)
+    }
 
     /** 登记一次预翻译；已经在翻的返回 false，调用方直接跳过。 */
     fun beginPrefetch(episodeId: String): Boolean = synchronized(inFlight) { inFlight.add(episodeId) }
@@ -457,6 +533,30 @@ object AutoTranslate {
         }
     }
 
+    /** 卡片短文本落库：一条文本一行，来源用 text:键 标出来，清缓存时一起清。 */
+    private fun persistShort(key: String, text: String) {
+        val dao = cacheDao ?: return
+        val origin = "text:$key"
+        val now = System.currentTimeMillis()
+        ioScope.launch {
+            runCatching {
+                dao.upsertAll(
+                    listOf(
+                        TranslationCacheEntity(
+                            cacheKey = "$KIND_SHORT:$key",
+                            kind = KIND_SHORT,
+                            origin = origin,
+                            translated = text,
+                            charCount = text.length,
+                            createdAt = now,
+                            accessedAt = now,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
     /** 打开一话之前调用：把库里的译文灌进内存，界面照旧同步取。 */
     suspend fun preloadEpisode(episodeId: String) {
         val dao = cacheDao ?: return
@@ -498,6 +598,28 @@ object AutoTranslate {
         revision.intValue = revision.intValue + 1
     }
 
+    /**
+     * 进列表页之前调用：把库里已经翻好的卡片短文本灌进内存，冷启动时卡片也能直接显示译文。
+     *
+     * 只查已经翻过的键，不会因为预读而发出任何翻译请求。
+     */
+    suspend fun preloadShortTexts(keys: List<String>) {
+        val dao = cacheDao ?: return
+        var loaded = false
+        keys.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { key ->
+                if (cachedShortText(key) != null) return@forEach
+                val rows = runCatching { dao.findByOrigin("text:$key") }.getOrNull().orEmpty()
+                val text = rows.firstOrNull { it.kind == KIND_SHORT }?.translated?.trim().orEmpty()
+                if (text.isEmpty()) return@forEach
+                synchronized(shortTextCache) { shortTextCache[key] = text }
+                loaded = true
+            }
+        if (loaded) revision.intValue = revision.intValue + 1
+    }
+
     /** 缓存占用（字符数）与条数，供设置页展示。 */
     suspend fun cacheStats(): Pair<Int, Int> {
         val dao = cacheDao ?: return 0 to 0
@@ -511,6 +633,7 @@ object AutoTranslate {
         synchronized(episodeCache) { episodeCache.clear() }
         synchronized(episodeTitleCache) { episodeTitleCache.clear() }
         synchronized(headerCache) { headerCache.clear() }
+        synchronized(shortTextCache) { shortTextCache.clear() }
         revision.intValue = revision.intValue + 1
     }
 

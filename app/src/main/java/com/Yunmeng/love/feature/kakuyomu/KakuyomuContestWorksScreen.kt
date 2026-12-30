@@ -109,6 +109,8 @@ fun KakuyomuContestWorksScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
+            // 当前这批参赛作品的作品名、奖项与宣传语合成一次请求
+            CardTextTranslator(items = contestWorkCardTexts(state.visible))
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(
                     state = listState,

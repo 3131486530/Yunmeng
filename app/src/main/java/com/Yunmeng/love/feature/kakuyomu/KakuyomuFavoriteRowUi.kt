@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
 import java.time.Instant
 import java.time.LocalDate
@@ -99,6 +100,14 @@ internal fun FavoriteRowContent(
     onRemove: () -> Unit,
 ) {
     val favorite = entry.favorite
+    // 作品页已经翻过的标题直接复用，没翻过的用收藏这一批翻好的；都没有就是站点原文
+    val revision = AutoTranslate.revision.intValue
+    val title = remember(favorite.workId, favorite.title, revision) {
+        AutoTranslate.workTitle(
+            favorite.workId,
+            AutoTranslate.shortText(favoriteTitleKey(favorite.workId), displayTitleOf(favorite)),
+        )
+    }
     val meta = buildList {
         val author = favorite.authorName.trim()
         if (author.isNotEmpty()) add(author)
@@ -119,7 +128,7 @@ internal fun FavoriteRowContent(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = displayTitleOf(favorite),
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,

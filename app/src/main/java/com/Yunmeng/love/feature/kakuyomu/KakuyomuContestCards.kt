@@ -39,7 +39,7 @@ internal fun ContestCard(
             ContestPoster(url = contest.coverUrl)
             Spacer(Modifier.height(12.dp))
             Text(
-                text = contest.title,
+                text = rememberCardText(contestTitleKey(contest.slug), contest.title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
@@ -70,7 +70,7 @@ internal fun ContestCard(
             if (contest.hasCatchphrase) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = contest.catchphrase,
+                    text = rememberCardText(contestCatchphraseKey(contest.slug), contest.catchphrase),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -120,7 +120,7 @@ internal fun ContestWorkCard(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = work.titleLabel,
+                        text = rememberCardText(contestWorkTitleKey(work.workId), work.titleLabel),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
@@ -131,7 +131,7 @@ internal fun ContestWorkCard(
                 if (work.hasAward) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = work.awardLabel,
+                        text = rememberCardText(contestWorkAwardKey(work.workId), work.awardLabel),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.tertiary,
@@ -156,7 +156,7 @@ internal fun ContestWorkCard(
                 if (work.hasCatchphrase) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = work.catchphrase,
+                        text = rememberCardText(contestWorkCatchphraseKey(work.workId), work.catchphrase),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
