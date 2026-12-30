@@ -32,16 +32,12 @@ fun rememberWorkHeaderDisplay(
     LaunchedEffect(workId) { AutoTranslate.preloadHeader(workId) }
     val revision = AutoTranslate.revision.intValue
     return remember(workId, title, catchphrase, introduction, revision) {
-        val header = AutoTranslate.cachedHeader(workId)
-        val titleText = header?.title?.takeIf { it.isNotBlank() }
-            ?: AutoTranslate.cachedShortText(workListTitleKey(workId))?.takeIf { it.isNotBlank() }
-            ?: title
-        val catchText = header?.catchphrase?.takeIf { it.isNotBlank() }
-            ?: AutoTranslate.cachedShortText(workCatchphraseTextKey(workId))?.takeIf { it.isNotBlank() }
-            ?: catchphrase
-        val introText = header?.introduction?.takeIf { it.isNotBlank() }
-            ?: AutoTranslate.cachedBodyText(workIntroBodyKey(workId))?.takeIf { it.isNotBlank() }
-            ?: introduction
-        WorkHeaderDisplay(title = titleText, catchphrase = catchText, introduction = introText)
+        // 三条读取口内部都是「头部译文 → 按作品键的译文 → 按原文的译文 → 站点原文」，
+        // 榜单或参赛作品页先翻过的同一句宣传语、同一段简介，这里直接沿用那份译法
+        WorkHeaderDisplay(
+            title = AutoTranslate.workTitle(workId, title),
+            catchphrase = AutoTranslate.workCatchphrase(workId, catchphrase),
+            introduction = AutoTranslate.workIntroduction(workId, introduction),
+        )
     }
 }

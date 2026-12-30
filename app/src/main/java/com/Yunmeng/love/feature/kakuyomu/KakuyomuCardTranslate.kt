@@ -42,9 +42,6 @@ private const val CONTEST_WORK_KEY_PREFIX = "contestwork:"
 private const val PUBLICATION_KEY_PREFIX = "publication:"
 private const val FAVORITE_KEY_PREFIX = "favorite:"
 
-/** 单次短文本请求最多带几条，与 AutoTranslate 里的批量上限对齐：一屏一次发完，不再在界面层多切几批。 */
-private const val SHORT_BATCH_SIZE = AutoTranslate.MAX_SHORT_BATCH
-
 /** 滚动中每挪一屏都会换一批待翻内容，停稳这么久再发，免得中途的请求白占额度。 */
 private const val PREFETCH_SETTLE_MILLIS = 300L
 
@@ -63,8 +60,9 @@ internal fun contestWorkTitleKey(workId: String): String = CONTEST_WORK_KEY_PREF
 /** 参赛作品奖项文案的缓存键。 */
 internal fun contestWorkAwardKey(workId: String): String = CONTEST_WORK_KEY_PREFIX + "award:" + workId
 
-/** 参赛作品宣传语的缓存键。 */
-internal fun contestWorkCatchphraseKey(workId: String): String = CONTEST_WORK_KEY_PREFIX + "catch:" + workId
+/** 参赛作品宣传语的缓存键：和作品页头部宣传语同一个键。
+ *  参赛作品卡与作品详情页写的是同一句站点文本，分开建键就会各翻一遍、各给一种译法。 */
+internal fun contestWorkCatchphraseKey(workId: String): String = workCatchphraseTextKey(workId)
 
 /** 赛事要项页标题的缓存键。 */
 internal fun contestDetailTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "detail:title:" + slug
@@ -165,11 +163,11 @@ internal fun publicationFormatKey(id: String): String =
 /** 作者主页简介整段正文的缓存键。 */
 internal fun authorProfileKey(screenName: String): String = "author:profile:" + screenName
 
-/** 作者主页作品标题的缓存键。 */
-internal fun authorWorkTitleKey(workId: String): String = "authorwork:title:" + workId
+/** 作者主页作品标题的缓存键：并入榜单作品标题键，同一个书名全站只保留一份译名。 */
+internal fun authorWorkTitleKey(workId: String): String = workListTitleKey(workId)
 
-/** 作者主页作品宣传语的缓存键。 */
-internal fun authorWorkCatchphraseKey(workId: String): String = "authorwork:catch:" + workId
+/** 作者主页作品宣传语的缓存键：同样并入作品页宣传语键，同一句原文全站只翻一次。 */
+internal fun authorWorkCatchphraseKey(workId: String): String = workCatchphraseTextKey(workId)
 
 /** 通用整段正文读取：缓存里有译文就用译文，否则用站点原文。 */
 internal fun bodyTextOf(key: String, source: String): String = AutoTranslate.bodyText(key, source)
@@ -242,14 +240,12 @@ internal fun CardTextPrefetcher(items: List<Pair<String, String>>) {
         if (!ready.configured) return@LaunchedEffect
         // 手指还在滑的时候先等半拍：窗口一屏一屏挪，中途发的请求会白占额度
         delay(PREFETCH_SETTLE_MILLIS)
-        AutoTranslate.preloadShortTexts(items.map { it.first })
-        items.chunked(SHORT_BATCH_SIZE).forEach { chunk ->
-            AutoTranslate.translateShortTexts(
-                client = application.container.translateClient,
-                settings = ready,
-                items = chunk,
-            )
-        }
+        // 只把待翻的条目交给 AutoTranslate 的后台队列：界面再滚动、再重组都不会把请求掐掉
+        AutoTranslate.requestShortTexts(
+            client = application.container.translateClient,
+            settings = ready,
+            items = items,
+        )
     }
 }
 
@@ -269,18 +265,15 @@ internal fun CardTextTranslator(items: List<Pair<String, String>>) {
     }
     LaunchedEffect(signature, ready.configured) {
         if (!ready.configured) return@LaunchedEffect
-        // 同上：滚动停稳半拍再发，一屏一批，不跟着手指抖
+        // 同上：滚动停稳半拍再发，不跟着手指抖
         delay(PREFETCH_SETTLE_MILLIS)
-        AutoTranslate.preloadShortTexts(items.map { it.first })
-        // 一屏条目可能超过单次批量上限（目录、要项页都容易超）：按批顺序发，
-        // 多出来的批次照样排队在同一个每分钟限额里，不新开通道。
-        items.chunked(SHORT_BATCH_SIZE).forEach { chunk ->
-            AutoTranslate.translateShortTexts(
-                client = application.container.translateClient,
-                settings = ready,
-                items = chunk,
-            )
-        }
+        // 交后台队列：这一屏翻到一半就往下滑，也不会像以前那样把请求连号取消、结果永远落不了缓存。
+        // 一屏条目超过单批上限时由 AutoTranslate 自己按上限切批，都排在同一个每分钟限额里。
+        AutoTranslate.requestShortTexts(
+            client = application.container.translateClient,
+            settings = ready,
+            items = items,
+        )
     }
 }
 
@@ -466,8 +459,8 @@ internal fun userEventStatusKey(id: String): String = USER_EVENT_KEY_PREFIX + "s
 /** 企划头部「作成时间」一行的缓存键。 */
 internal fun userEventCreatedKey(id: String): String = USER_EVENT_KEY_PREFIX + "created:" + id
 
-/** 企划里参加作品标题的缓存键。 */
-internal fun userEventWorkTitleKey(workId: String): String = USER_EVENT_KEY_PREFIX + "work:" + workId
+/** 企划里参加作品标题的缓存键：并入榜单作品标题键，作品名全站共用一份译名。 */
+internal fun userEventWorkTitleKey(workId: String): String = workListTitleKey(workId)
 
 /** 企划里参加作品简介的缓存键。 */
 internal fun userEventWorkIntroKey(workId: String): String = USER_EVENT_KEY_PREFIX + "workintro:" + workId
@@ -561,8 +554,9 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>) {
     }
     LaunchedEffect(signature, settings.configured) {
         if (!settings.configured) return@LaunchedEffect
-        AutoTranslate.preloadLongTexts(items.map { it.first })
-        AutoTranslate.translateLongTexts(
+        // 简介、说明这类整段正文同样交后台队列：一屏简介翻得慢，界面一动就取消的话永远只翻一半，
+        // 榜单卡于是长期挂着日文原文。入队后不再随界面取消，翻完由 revision 通知卡片换字。
+        AutoTranslate.requestBodyTexts(
             client = application.container.translateClient,
             settings = settings,
             items = items,
@@ -594,9 +588,6 @@ internal fun chapterTexts(
 
 /** 一屏目录一次送翻的话标题条数上限。 */
 private const val EPISODE_TITLE_LIMIT = TRANSLATE_WINDOW
-
-/** 书籍化详情里相关作品一次最多送几本。 */
-private const val RELATED_TITLE_LIMIT = 6
 
 /** 卷名一次最多送几条，和话标题一起凑一批。 */
 private const val CHAPTER_TITLE_LIMIT = 8
@@ -695,9 +686,10 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
     if (detail.bookFormat.isNotBlank()) {
         items += publicationFormatKey(detail.id) to detail.bookFormat.trim()
     }
-    // 相关书籍横排里的书名：键按各本书自己的 id，与其他页面看到的译名一致
-    // 相关作品可能有几十本，只送前几本：它挤在详情页最后，条数一多就把插画名、原作作者挤到后面几批去
-    detail.relatedPublications.take(RELATED_TITLE_LIMIT).forEach { publication ->
+    // 相关书籍横排里的书名：键按各本书自己的 id，与其他页面看到的译名一致。
+    // 这里以前只送前 6 本，横排一屏 10 本时就有一半永远是日文书名；相关书籍是详情页最后一块，
+    // 放到批次末尾即可，条数按上限切批，不会再挤掉插画名和原作作者。
+    detail.relatedPublications.forEach { publication ->
         if (publication.title.isNotBlank()) {
             items += publicationTitleKey(publication.id) to publication.title.trim()
         }

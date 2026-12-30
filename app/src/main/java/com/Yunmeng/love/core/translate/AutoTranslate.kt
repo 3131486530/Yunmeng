@@ -69,8 +69,19 @@ object AutoTranslate {
     /** 整段正文缓存条数：一段几千字，只留最近几屏。 */
     private const val MAX_BODY_ENTRIES = 12
 
-    /** 一次请求最多带几段正文：榜单简介这种短段落一屏几十条也能一次发完。 */
-    private const val MAX_BODY_BATCH = 24
+    /**
+     * 一次请求最多带几段正文。
+     *
+     * 以前给到 24，一屏榜单简介一次发二十几段，模型很容易少给一段或并掉一个分隔行，
+     * 整批校验不过就全部退回原文。条数压到 8：单次请求快，段数少也更不容易错对齐。
+     */
+    private const val MAX_BODY_BATCH = 8
+
+    /** 批内对齐失败后逐条补翻的上限：条数太多就等下一轮窗口，不在这里死磕额度。 */
+    private const val MAX_SINGLE_RETRY = 12
+
+    /** 按原文共享的译文索引容量：跨页面复用同一段原文，不跟键走。 */
+    private const val MAX_SOURCE_ENTRIES = 1024
 
     /** 一批正文合计字数上限：条数不是关键，一屏几百字的简介和一屏几千字的说明，耗时差一个量级。 */
     private const val BODY_BATCH_CHARS = 8000
@@ -111,6 +122,31 @@ object AutoTranslate {
             eldest: MutableMap.MutableEntry<String, String>,
         ): Boolean = size > MAX_BODY_ENTRIES
     }
+
+    /**
+     * 短文本的「原文 → 译文」索引。
+     *
+     * 同一个作品宣传语在榜单卡、参赛作品卡、作者页、作品详情页各自有一套键，
+     * 只按键查的话换一个页面就查不到，于是同一段日文被翻两遍，两处译文还常不一样。
+     * 翻好时顺手按原文登记一份，任何页面拿同一段原文来读都能命中同一份译文。
+     */
+    private val shortSourceCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>,
+        ): Boolean = size > MAX_SOURCE_ENTRIES
+    }
+
+    /** 整段正文的「原文 → 译文」索引：作品简介在榜单、详情、书架键不同，靠它共用一份译文。 */
+    private val bodySourceCache = object : LinkedHashMap<String, String>(8, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>,
+        ): Boolean = size > MAX_SOURCE_ENTRIES
+    }
+
+    /** 已经排队等着翻的键：界面反复重组、来回滚动时不再重复排队。 */
+    private val queuedShortKeys = mutableSetOf<String>()
+
+    private val queuedBodyKeys = mutableSetOf<String>()
 
     /**
      * 译文版本号：有译文落缓存就自增。
@@ -238,6 +274,7 @@ object AutoTranslate {
             k.isNotEmpty() && s.isNotEmpty() &&
                 needsShortTranslation(s) &&
                 cachedShortText(k) == null &&
+                cachedShortTextBySource(s) == null &&
                 !shortStatus.coolingDown(k, cooldownMillis)
         }
 
@@ -350,25 +387,47 @@ object AutoTranslate {
 
     /** 作品标题的译名：详情页翻过之后，榜单、书架也用同一个译名。 */
     fun workTitle(workId: String, fallback: String): String =
-        cachedHeader(workId)?.title?.takeIf { it.isNotBlank() } ?: fallback
+        cachedHeader(workId)?.title?.takeIf { it.isNotBlank() }
+            ?: cachedShortTextBySource(fallback)
+            ?: fallback
 
     /** 作品简介的译名：没有译文就是原文。 */
     fun workIntroduction(workId: String, fallback: String): String =
-        cachedHeader(workId)?.introduction?.takeIf { it.isNotBlank() } ?: fallback
+        cachedHeader(workId)?.introduction?.takeIf { it.isNotBlank() }
+            ?: cachedBodyTextBySource(fallback)
+            ?: fallback
 
     /** 作品宣传语的译名：没有译文就是原文。 */
     fun workCatchphrase(workId: String, fallback: String): String =
-        cachedHeader(workId)?.catchphrase?.takeIf { it.isNotBlank() } ?: fallback
+        cachedHeader(workId)?.catchphrase?.takeIf { it.isNotBlank() }
+            ?: cachedShortTextBySource(fallback)
+            ?: fallback
 
     /** 卡片上一条短文本的译名：翻过就用译文，没翻过就是站点原文。 */
     fun shortText(key: String, fallback: String): String =
-        cachedShortText(key) ?: fallback
+        cachedShortText(key)
+            ?: cachedShortTextBySource(fallback)
+            // 同一段原文可能先在正文通道翻过（企划里的参加作品简介就是），这里也认那份译文
+            ?: cachedBodyTextBySource(fallback)
+            ?: fallback
 
     /** 已经翻好的卡片短文本；还没有译文时返回 null。 */
     fun cachedShortText(key: String): String? {
         val trimmed = key.trim()
         if (trimmed.isEmpty()) return null
         return synchronized(shortTextCache) { shortTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 按原文查短文本译文：不管这段原文在别的页面用的是哪个键，翻过就能命中。
+     *
+     * 卡片、详情、榜单各页各建键，只按键查会让同一段日文被反复送去翻译，
+     * 翻出来的两份译文还会不一样；按原文兜一层，全站同一段原文只有一份译文。
+     */
+    fun cachedShortTextBySource(source: String): String? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+        return synchronized(shortSourceCache) { shortSourceCache[trimmed] }?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -385,7 +444,11 @@ object AutoTranslate {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
-            .filter { (key, _) -> cachedShortText(key) == null }
+            .filter { (key, source) ->
+                cachedShortText(key) == null &&
+                    cachedShortTextBySource(source) == null &&
+                    cachedBodyTextBySource(source) == null
+            }
             .filter { (key, _) -> !shortStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsShortTranslation(source) || needsTranslation(source) }
             .distinctBy { it.first }
@@ -414,10 +477,106 @@ object AutoTranslate {
                     shortStatus.end(keys)
                 }
             }
+            if (merged.isEmpty() && pending.size <= MAX_SINGLE_RETRY) {
+                // 拆半还错对齐：逐条补翻，一屏里个别坏文本不会把整批拖回原文
+                pending.forEach { item ->
+                    val keys = listOf(item.first)
+                    shortStatus.begin(keys)
+                    try {
+                        runShortBatch(client, settings, listOf(item), keys)
+                            .onSuccess { merged.putAll(it) }
+                            .onFailure { lastError = it }
+                    } finally {
+                        shortStatus.end(keys)
+                    }
+                }
+            }
             if (merged.isEmpty()) Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
             else Result.success(merged)
         } finally {
             shortStatus.end(pendingKeys)
+        }
+    }
+
+    /**
+     * 界面提交一批短文本：立刻返回，请求跑在 [ioScope] 里。
+     *
+     * 以前界面在自己的 LaunchedEffect 里等请求，滚动一屏就换一次签名，正在跑的请求被连着取消，
+     * 一屏长一点的内容永远翻不完（榜单简介一直停在日文就是这么来的）。
+     * 现在入队之后就不再受界面重组、滚动、离屏影响，只按每分钟额度排队，翻完直接落缓存。
+     */
+    fun requestShortTexts(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        items: List<Pair<String, String>>,
+    ) {
+        if (items.isEmpty()) return
+        val wanted = items
+            .map { (key, source) -> key.trim() to source.trim() }
+            .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
+            .distinctBy { it.first }
+        if (wanted.isEmpty()) return
+        ioScope.launch {
+            val queued = mutableListOf<Pair<String, String>>()
+            try {
+                // 先把库里翻好的读回内存：翻过的条目不再排队，也不为它再花一次额度
+                preloadShortTexts(wanted.map { it.first })
+                val fresh = wanted.filter { (key, source) ->
+                    cachedShortText(key) == null &&
+                        cachedShortTextBySource(source) == null &&
+                        cachedBodyTextBySource(source) == null &&
+                        !shortStatus.isPending(key) &&
+                        !shortStatus.coolingDown(key, settings.failureCooldownMillis) &&
+                        (needsShortTranslation(source) || needsTranslation(source))
+                }
+                // 滚动会让同一屏反复提交，这里只让第一次排进队列
+                queued += synchronized(queuedShortKeys) { fresh.filter { queuedShortKeys.add(it.first) } }
+                queued.chunked(MAX_SHORT_BATCH).forEach { chunk ->
+                    translateShortTexts(client = client, settings = settings, items = chunk)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 失败已经由 Status 记账，界面据此提示冷却，不在这里再抛
+            } finally {
+                synchronized(queuedShortKeys) { queued.forEach { queuedShortKeys.remove(it.first) } }
+            }
+        }
+    }
+
+    /** 界面提交一批整段正文（简介、企划说明）：语义同 [requestShortTexts]，不随界面取消。 */
+    fun requestBodyTexts(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        items: List<Pair<String, String>>,
+    ) {
+        if (items.isEmpty()) return
+        val wanted = items
+            .map { (key, source) -> key.trim() to source.trim() }
+            .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
+            .distinctBy { it.first }
+        if (wanted.isEmpty()) return
+        ioScope.launch {
+            val queued = mutableListOf<Pair<String, String>>()
+            try {
+                preloadLongTexts(wanted.map { it.first })
+                val fresh = wanted.filter { (key, source) ->
+                    cachedBodyText(key) == null &&
+                        cachedBodyTextBySource(source) == null &&
+                        cachedShortTextBySource(source) == null &&
+                        !bodyStatus.isPending(key) &&
+                        !bodyStatus.coolingDown(key, settings.failureCooldownMillis) &&
+                        needsTranslation(source)
+                }
+                queued += synchronized(queuedBodyKeys) { fresh.filter { queuedBodyKeys.add(it.first) } }
+                translateLongTexts(client = client, settings = settings, items = queued)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 同上：失败由 Status 记账
+            } finally {
+                synchronized(queuedBodyKeys) { queued.forEach { queuedBodyKeys.remove(it.first) } }
+            }
         }
     }
 
@@ -478,6 +637,8 @@ object AutoTranslate {
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
             if (text.isEmpty()) return@forEachIndexed
+            // 原文索引先登记：别的页面用别的键读同一段原文时，直接拿到这一份译文
+            synchronized(shortSourceCache) { shortSourceCache[source] = text }
             keyedBySource[source]?.forEach { key ->
                 synchronized(shortTextCache) { shortTextCache[key] = text }
                 persistShort(key, text)
@@ -490,13 +651,25 @@ object AutoTranslate {
     }
 
     /** 一段整段正文的译名：翻过就用译文，没翻过就是站点原文。 */
-    fun bodyText(key: String, fallback: String): String = cachedBodyText(key) ?: fallback
+    fun bodyText(key: String, fallback: String): String =
+        cachedBodyText(key)
+            ?: cachedBodyTextBySource(fallback)
+            // 作品简介有时先在卡片短文本通道翻过：同一段原文直接沿用，不再翻第二遍
+            ?: cachedShortTextBySource(fallback)
+            ?: fallback
 
     /** 已经翻好的整段正文；还没有译文时返回 null。 */
     fun cachedBodyText(key: String): String? {
         val trimmed = key.trim()
         if (trimmed.isEmpty()) return null
         return synchronized(bodyTextCache) { bodyTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+    }
+
+    /** 按原文查整段正文译文：作品简介在榜单、详情、书架键不同，同一段原文只翻一次。 */
+    fun cachedBodyTextBySource(source: String): String? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+        return synchronized(bodySourceCache) { bodySourceCache[trimmed] }?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -513,22 +686,49 @@ object AutoTranslate {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
-            .filter { (key, _) -> cachedBodyText(key) == null }
+            .filter { (key, source) ->
+                cachedBodyText(key) == null &&
+                    cachedBodyTextBySource(source) == null &&
+                    cachedShortTextBySource(source) == null
+            }
             .filter { (key, _) -> !bodyStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
+        // 条数和字数两个口径一起看：一屏简介是 20 来条小段落，一屏企划说明是几条长文
+        val parts = chunkBodyByChars(pending)
+        if (parts.size <= 1) return runBodyWithFallback(client, settings, pending)
+        // 分批之后每一批各自兜底：某一批对不齐不会连累其它批，已经翻好的段落照样上屏
+        val merged = LinkedHashMap<String, String>()
+        var lastError: Throwable? = null
+        parts.forEach { part ->
+            runBodyWithFallback(client, settings, part)
+                .onSuccess { merged.putAll(it) }
+                .onFailure { lastError = it }
+        }
+        return if (merged.isEmpty()) {
+            Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
+        } else {
+            Result.success(merged)
+        }
+    }
+
+    /**
+     * 一批正文的稳妥发法：整批 → 拆半 → 逐条，越往后切得越细。
+     *
+     * 简介、企划说明这类段落只要有一处对不齐，以前整批直接退回原文，
+     * 表现就是一屏简介永远是日文；现在逐层收细，个别坏段落自己失败，其余照常上屏。
+     */
+    private suspend fun runBodyWithFallback(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        pending: List<Pair<String, String>>,
+    ): Result<Map<String, String>> {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         return try {
-            // 条数和字数两个口径一起看：一屏简介是 20 来条小段落，一屏企划说明是几条长文
-            val parts = chunkBodyByChars(pending)
-            if (parts.size > 1) {
-                return runBodyBatches(client, settings, parts)
-            }
             val whole = runBodyBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
-            // 正文同样是分段没对齐就拆半重发，两段一起失败才算这一页失败
             val half = pending.size / 2
             val merged = LinkedHashMap<String, String>()
             var lastError: Throwable? = whole.exceptionOrNull()
@@ -543,34 +743,25 @@ object AutoTranslate {
                     bodyStatus.end(keys)
                 }
             }
+            // 拆半还错对齐：干脆逐条补翻，一条出问题不连累整屏（榜单简介退回原文就卡在这一步）
+            if (merged.isEmpty() && pending.size <= MAX_SINGLE_RETRY) {
+                pending.forEach { item ->
+                    val keys = listOf(item.first)
+                    bodyStatus.begin(keys)
+                    try {
+                        runBodyBatch(client, settings, listOf(item), keys)
+                            .onSuccess { merged.putAll(it) }
+                            .onFailure { lastError = it }
+                    } finally {
+                        bodyStatus.end(keys)
+                    }
+                }
+            }
             if (merged.isEmpty()) Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
             else Result.success(merged)
         } finally {
             bodyStatus.end(pendingKeys)
         }
-    }
-
-    /** 整段正文超限时的分批兜底：按字数预算切，短段落一屏一批，长说明照旧逐段。 */
-    private suspend fun runBodyBatches(
-        client: TranslateClient,
-        settings: TranslateSettings,
-        parts: List<List<Pair<String, String>>>,
-    ): Result<Map<String, String>> {
-        val merged = LinkedHashMap<String, String>()
-        var lastError: Throwable? = null
-        parts.forEach { part ->
-            val keys = part.map { it.first }
-            bodyStatus.begin(keys)
-            try {
-                runBodyBatch(client, settings, part, keys)
-                    .onSuccess { merged.putAll(it) }
-                    .onFailure { lastError = it }
-            } finally {
-                bodyStatus.end(keys)
-            }
-        }
-        if (merged.isEmpty()) return Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
-        return Result.success(merged)
     }
 
     /** 按「条数 + 字数」双口径切正文批。 */
@@ -610,7 +801,8 @@ object AutoTranslate {
         val sources = keyedBySource.keys.take(MAX_BODY_BATCH)
         val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
         val instruction = "输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 段彼此独立的正文，" +
-            "每段是活动企划的说明、参加方法或注意事项。请按同样的顺序、同样的分隔行输出 ${sources.size} 段译文，" +
+            "每段是作品简介、活动企划的说明、参加方法或注意事项这类独立段落。" +
+            "请按同样的顺序、同样的分隔行输出 ${sources.size} 段译文，" +
             "保留每段内部的换行与项目符号，只保留 ${sources.size - 1} 个分隔行，" +
             "不要合并、拆分或改写分隔行，也不要添加序号、引号与解释。"
         val translated = client.translate(
@@ -630,6 +822,8 @@ object AutoTranslate {
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
             if (text.isEmpty()) return@forEachIndexed
+            // 同一段原文在榜单、详情、书架用的是不同的键：按原文登记一份，谁先翻完谁算数
+            synchronized(bodySourceCache) { bodySourceCache[source] = text }
             keyedBySource[source]?.forEach { key ->
                 synchronized(bodyTextCache) { bodyTextCache[key] = text }
                 persistLong(key, text)
@@ -887,6 +1081,23 @@ object AutoTranslate {
         if (sections.all { it.isEmpty() }) {
             return Result.failure(TranslateException("没有可翻译的内容"))
         }
+        // 详情页头部和榜单卡写的是同一段标题、同一句宣传语、同一段简介。
+        // 先查按原文登记的译文：已经有页面翻过就直接沿用，别为同一段日文再造一份不同译法。
+        val knownTitle = cachedShortTextBySource(title)
+        val knownCatch = cachedShortTextBySource(catchphrase) ?: cachedBodyTextBySource(catchphrase)
+        val knownIntro = cachedBodyTextBySource(introduction) ?: cachedShortTextBySource(introduction)
+        if (knownTitle != null &&
+            (catchphrase.isBlank() || knownCatch != null) &&
+            (introduction.isBlank() || knownIntro != null)
+        ) {
+            return Result.success(
+                TranslatedHeader(
+                    title = knownTitle,
+                    catchphrase = knownCatch ?: catchphrase,
+                    introduction = knownIntro ?: introduction,
+                ),
+            )
+        }
         val combined = sections.joinToString(separator = "\n$SECTION_SEPARATOR\n")
         val instruction = "输入用单独一行 $SECTION_SEPARATOR 分成三段，依次是作品标题、宣传语、简介。" +
             "请按同样的顺序、同样的分隔行输出三段译文，空段仍然留空；只保留两个分隔行，不要增删或改写分隔行。"
@@ -899,17 +1110,35 @@ object AutoTranslate {
         if (parts.size != sections.size) {
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
+        // 已经翻过的段优先用那份旧译文，剩下的段才用这次的结果：三段看起来必须是一套
+        val newTitle = knownTitle ?: parts[0].trim().ifEmpty { title }
+        val newCatch = if (catchphrase.isBlank()) {
+            catchphrase
+        } else {
+            // 模型偶尔把简介并进宣传语、或第三段直接给空：这时宁可留着原文，
+            // 也不能用空串盖掉作品介绍，否则作品页的详细介绍整块消失。
+            knownCatch ?: parts[1].trim().ifEmpty { catchphrase }
+        }
+        val newIntro = if (introduction.isBlank()) {
+            introduction
+        } else {
+            knownIntro ?: parts[2].trim().ifEmpty { introduction }
+        }
+        // 头部译文一并登记到原文索引：榜单、参赛作品卡换个键读同一段时直接命中
+        if (title.isNotBlank()) {
+            synchronized(shortSourceCache) { shortSourceCache[title.trim()] = newTitle }
+        }
+        if (catchphrase.isNotBlank() && newCatch.isNotBlank()) {
+            synchronized(shortSourceCache) { shortSourceCache[catchphrase.trim()] = newCatch }
+        }
+        if (introduction.isNotBlank() && newIntro.isNotBlank()) {
+            synchronized(bodySourceCache) { bodySourceCache[introduction.trim()] = newIntro }
+        }
         return Result.success(
             TranslatedHeader(
-                title = parts[0].trim().ifEmpty { title },
-                // 模型偶尔把简介并进宣传语、或第三段直接给空：这时宁可留着原文，
-                // 也不能用空串盖掉作品介绍，否则作品页的详细介绍整块消失。
-                catchphrase = if (catchphrase.isBlank()) catchphrase else parts[1].trim().ifEmpty { catchphrase },
-                introduction = if (introduction.isBlank()) {
-                    introduction
-                } else {
-                    parts[2].trim().ifEmpty { introduction }
-                },
+                title = newTitle,
+                catchphrase = newCatch,
+                introduction = newIntro,
             ),
         )
     }
