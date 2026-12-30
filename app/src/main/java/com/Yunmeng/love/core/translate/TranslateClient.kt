@@ -33,7 +33,9 @@ class TranslateClient(
     /** 限流闸门：所有翻译请求共用一份计数，保证跨页面也守住每分钟上限。 */
     private val gate = Mutex()
     // 滑动窗口：记录最近一分钟内每次请求的时刻，配额一腾出就放行
-    private val slots = ArrayDeque<Long>()
+    // 限流按「窗口起点」计：从本轮第一次请求的时刻起算，满 61 秒整窗重置，9 次额度一次性恢复
+    private var windowStartMillis = 0L
+    private var windowCount = 0
 
     /**
      * 翻译一段文字。
@@ -112,14 +114,15 @@ class TranslateClient(
         while (true) {
             val waitMillis = gate.withLock {
                 val now = SystemClock.elapsedRealtime()
-                while (slots.isNotEmpty() && now - slots.first() >= WINDOW_MILLIS) {
-                    slots.removeFirst()
+                if (windowCount <= 0 || now - windowStartMillis >= WINDOW_MILLIS) {
+                    windowStartMillis = now
+                    windowCount = 0
                 }
-                if (slots.size < limit) {
-                    slots.addLast(now)
+                if (windowCount < limit) {
+                    windowCount++
                     0L
                 } else {
-                    (slots.first() + WINDOW_MILLIS - now).coerceAtLeast(0L)
+                    (windowStartMillis + WINDOW_MILLIS - now).coerceAtLeast(0L)
                 }
             }
             if (waitMillis <= 0L) return null
