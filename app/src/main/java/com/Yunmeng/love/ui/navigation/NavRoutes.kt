@@ -73,7 +73,7 @@ sealed interface Route : NavKey {
     data object KakuyomuFavorites : Route
 
     @Serializable
-    data object KakuyomuPublications : Route
+    data class KakuyomuPublications(val genre: String = "") : Route
 
     @Serializable
     data object KakuyomuContests : Route

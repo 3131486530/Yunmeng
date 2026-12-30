@@ -48,6 +48,7 @@ import com.Yunmeng.love.YunmengApplication
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.Yunmeng.love.feature.editor.EditorIconButton
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 
 /**
  * 书籍化作品列表：按题材与介质分页翻站点，关键词、发售段、月份都在已加载的条目里筛。
@@ -59,6 +60,8 @@ import com.Yunmeng.love.feature.editor.EditorIconButton
 fun KakuyomuPublicationsScreen(
     onBack: () -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    /** 从书籍详情点题材行进来时带着题材，落页就切到这一栏，不用再手动选。 */
+    initialGenre: KakuyomuPublicationGenre = KakuyomuPublicationGenre.All,
     modifier: Modifier = Modifier,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -70,6 +73,11 @@ fun KakuyomuPublicationsScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val wall = state.view == KakuyomuPublicationView.Wall
+
+    // 带题材进来时先切栏；同题材已在显示就不动，避免多打一次列表请求
+    LaunchedEffect(initialGenre) {
+        if (initialGenre != KakuyomuPublicationGenre.All) viewModel.setGenre(initialGenre)
+    }
 
     // 输入框内容与已生效关键词分开：敲字只改输入框，回车才在已加载条目里筛
     var draft by rememberSaveable { mutableStateOf("") }

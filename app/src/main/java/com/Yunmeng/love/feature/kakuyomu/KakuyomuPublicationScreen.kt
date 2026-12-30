@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 
@@ -49,6 +50,8 @@ fun KakuyomuPublicationScreen(
     onBack: () -> Unit,
     onOpenWork: (workId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    /** 点出版信息里的题材行：跳到书籍化列表的同一题材。 */
+    onOpenGenre: (KakuyomuPublicationGenre) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val viewModel: KakuyomuPublicationViewModel =
@@ -119,6 +122,7 @@ fun KakuyomuPublicationScreen(
                             detail = current.detail,
                             onOpenWork = onOpenWork,
                             onOpenPublication = onOpenPublication,
+                            onOpenGenre = onOpenGenre,
                         )
                     }
                 }
@@ -132,6 +136,7 @@ private fun PublicationBody(
     detail: KakuyomuPublicationDetail,
     onOpenWork: (workId: String, title: String) -> Unit,
     onOpenPublication: (slug: String, title: String) -> Unit,
+    onOpenGenre: (KakuyomuPublicationGenre) -> Unit = {},
 ) {
     // 书名排在这批第一条：顶栏与正文大标题都用它，先翻这一条
     CardTextTranslator(items = publicationDetailTexts(detail), priorityCount = 1)
@@ -150,7 +155,7 @@ private fun PublicationBody(
         }
         if (detail.hasProductInfo) {
             item(key = "product") {
-                ProductInfoCard(detail = detail)
+                ProductInfoCard(detail = detail, onOpenGenre = onOpenGenre)
             }
         }
         if (detail.hasSourceWork) {

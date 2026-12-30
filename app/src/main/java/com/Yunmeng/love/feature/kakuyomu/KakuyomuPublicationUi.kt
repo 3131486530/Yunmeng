@@ -265,11 +265,15 @@ private fun KakuyomuPublicationCard(
 
 /** 出版信息的一行：左标签定宽，右值可换行。 */
 @Composable
-fun KakuyomuProductInfoRow(label: String, value: String) {
+fun KakuyomuProductInfoRow(label: String, value: String, onClick: (() -> Unit)? = null) {
     if (value.isBlank()) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                // 站点上「レーベル」「ジャンル」这两行是链接，这里也给同样的点击区域
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+            )
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -282,6 +286,11 @@ fun KakuyomuProductInfoRow(label: String, value: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
+            color = if (onClick != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
             modifier = Modifier.weight(1f),
         )
     }

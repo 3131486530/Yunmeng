@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.graph.GraphScreen
@@ -125,7 +126,7 @@ fun YunmengApp() {
                             backStack.add(Route.KakuyomuWork(workId = work.id, rank = work.rank))
                         },
                         onOpenFavorites = { backStack.add(Route.KakuyomuFavorites) },
-                        onOpenPublications = { backStack.add(Route.KakuyomuPublications) },
+                        onOpenPublications = { backStack.add(Route.KakuyomuPublications()) },
                         onOpenContests = { backStack.add(Route.KakuyomuContests) },
                         onOpenUserEvents = { backStack.add(Route.KakuyomuUserEvents) },
                     )
@@ -191,9 +192,10 @@ fun YunmengApp() {
                         },
                     )
                 }
-                entry<Route.KakuyomuPublications> {
+                entry<Route.KakuyomuPublications>(clazzContentKey = { it.toString() }) { route ->
                     KakuyomuPublicationsScreen(
                         onBack = { backStack.removeLastOrNull() },
+                        initialGenre = KakuyomuPublicationGenre.of(route.genre),
                         onOpenPublication = { slug, title ->
                             backStack.add(Route.KakuyomuPublication(slug = slug, title = title))
                         },
@@ -272,6 +274,9 @@ fun YunmengApp() {
                             backStack.add(
                                 Route.KakuyomuPublication(slug = nextSlug, title = nextTitle),
                             )
+                        },
+                        onOpenGenre = { genre ->
+                            backStack.add(Route.KakuyomuPublications(genre = genre.value))
                         },
                     )
                 }

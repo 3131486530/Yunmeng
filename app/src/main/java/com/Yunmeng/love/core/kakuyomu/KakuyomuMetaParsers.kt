@@ -169,6 +169,7 @@ internal fun parsePublicationDetail(html: String): KakuyomuPublicationDetail? {
         publisher = work.text("publisher"),
         releasedAt = work.text("releasedAt"),
         labelName = work.optJSONObject("label")?.text("name").orEmpty(),
+        genreName = work.text("genreName"),
         bookFormat = work.text("bookFormat"),
         isbn = work.text("isbn"),
         priceTag = work.text("priceTag"),

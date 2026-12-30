@@ -121,6 +121,8 @@ data class KakuyomuPublicationDetail(
     val publisher: String = "",
     val releasedAt: String = "",
     val labelName: String = "",
+    /** 站点给的题材枚举（ACTION、ROMANCE 之类）；出版信息卡上那行「ジャンル」就是它。 */
+    val genreName: String = "",
     val bookFormat: String = "",
     val isbn: String = "",
     val priceTag: String = "",
@@ -141,10 +143,15 @@ data class KakuyomuPublicationDetail(
     val releaseStateLabel: String
         get() = kakuyomuReleaseStateLabelOf(releasedDate)
 
+    /** 出版信息里那行题材，认不出的取值回落到「全部题材」，界面据此不显示点击。 */
+    val genre: KakuyomuPublicationGenre
+        get() = KakuyomuPublicationGenre.ofGraphql(genreName)
+
     /** 出版信息卡只在有内容时出现，缺字段的书不显示空行。 */
     val hasProductInfo: Boolean
         get() = releasedAt.isNotBlank() || publisher.isNotBlank() || labelName.isNotBlank() ||
-            bookFormat.isNotBlank() || isbn.isNotBlank() || priceTag.isNotBlank()
+            genreName.isNotBlank() || bookFormat.isNotBlank() || isbn.isNotBlank() ||
+            priceTag.isNotBlank()
 
     /** 原作卡按作品 ID 判断，站点没关联原作时整块不出。 */
     val hasSourceWork: Boolean
@@ -188,6 +195,13 @@ enum class KakuyomuPublicationGenre(
             val text = value.orEmpty().trim().lowercase()
             if (text.isEmpty()) return All
             return entries.firstOrNull { it.value == text } ?: All
+        }
+
+        /** 书籍化详情里的 genreName 是 GraphQL 枚举（ACTION、ROMANCE），按这个取值找。 */
+        fun ofGraphql(value: String?): KakuyomuPublicationGenre {
+            val text = value.orEmpty().trim().uppercase()
+            if (text.isEmpty()) return All
+            return entries.firstOrNull { it.graphqlValue == text } ?: All
         }
     }
 }

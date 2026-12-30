@@ -26,12 +26,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
+import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuDaysUntilRelease
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 
 @Composable
-internal fun ProductInfoCard(detail: KakuyomuPublicationDetail) {
+internal fun ProductInfoCard(
+    detail: KakuyomuPublicationDetail,
+    onOpenGenre: ((KakuyomuPublicationGenre) -> Unit)? = null,
+) {
     val days = kakuyomuDaysUntilRelease(detail.releasedDate)
     val releaseValue = when {
         detail.releasedDate == null -> ""
@@ -72,6 +76,16 @@ internal fun ProductInfoCard(detail: KakuyomuPublicationDetail) {
                     label = stringResource(R.string.kakuyomu_publication_label),
                     value = rememberCardText(publicationLabelNameKey(detail.slug), detail.labelName),
                 )
+                // 站点这一行写的是「ジャンル ラブコメ」：以前整行没解析，出版信息里缺一块。
+                // 题材取站点枚举，本地就有中文，不必再等翻译
+                val genre = detail.genre
+                if (detail.genreName.isNotBlank() && genre != KakuyomuPublicationGenre.All) {
+                    KakuyomuProductInfoRow(
+                        label = stringResource(R.string.kakuyomu_publication_genre),
+                        value = genre.label,
+                        onClick = onOpenGenre?.let { open -> { open(genre) } },
+                    )
+                }
                 KakuyomuProductInfoRow(
                     label = stringResource(R.string.kakuyomu_publication_format),
                     value = rememberCardText(publicationFormatKey(detail.slug), detail.bookFormat),
@@ -102,15 +116,20 @@ internal fun SourceWorkCard(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                // 原作是作品页的同一本书，优先用作品头部译文，其次才用本页批次译文
+                // 原作是作品页的同一本书：书名一律按作品标题键取译文，和作品页、榜单、作者页
+                // 共用一份译名；只有作品 ID 缺失时才退回本页按 slug 建的键
+                val titleSource = detail.sourceWorkTitle.ifBlank { detail.title }
+                val titleViaWork = if (detail.sourceWorkId.isNotBlank()) {
+                    AutoTranslate.workTitle(detail.sourceWorkId, titleSource)
+                } else {
+                    titleSource
+                }
                 Text(
-                    text = AutoTranslate.workTitle(
-                        detail.sourceWorkId,
-                        rememberCardText(
-                            publicationSourceWorkKey(detail.slug),
-                            detail.sourceWorkTitle.ifBlank { detail.title },
-                        ),
-                    ),
+                    text = if (titleViaWork != titleSource) {
+                        titleViaWork
+                    } else {
+                        rememberCardText(publicationSourceWorkKey(detail.slug), titleSource)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -118,15 +137,22 @@ internal fun SourceWorkCard(
                 )
                 val meta = buildList {
                     if (detail.sourceWorkAuthorName.isNotBlank()) {
-                        // 原作者名：作品页作者名有译文就直接复用，其次用本页批次译文，最后才是原文
+                        // 原作者名同样先按作品作者名键取，翻好了就是全站同一份译名
+                        val authorSource = detail.sourceWorkAuthorName
+                        val authorViaWork = if (detail.sourceWorkId.isNotBlank()) {
+                            AutoTranslate.shortText(workAuthorNameKey(detail.sourceWorkId), authorSource)
+                        } else {
+                            authorSource
+                        }
                         add(
-                            rememberCardText(
-                                workAuthorNameKey(detail.sourceWorkId),
+                            if (authorViaWork != authorSource) {
+                                authorViaWork
+                            } else {
                                 rememberCardText(
                                     publicationSourceWorkAuthorKey(detail.slug),
-                                    detail.sourceWorkAuthorName,
-                                ),
-                            ),
+                                    authorSource,
+                                )
+                            },
                         )
                     }
                     if (detail.sourceWorkEpisodeCount > 0) {

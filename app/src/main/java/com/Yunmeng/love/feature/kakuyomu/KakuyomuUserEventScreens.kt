@@ -55,14 +55,15 @@ fun KakuyomuUserEventsScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val rows = if (state.tab == KakuyomuUserEventTab.Opened) state.visibleOpened else state.visibleClosed
-    // 一屏企划卡片的标题、简介、截止说明合成一次请求，和正文翻译共用每分钟限额
-    CardTextTranslator(
-        userEventCardTexts(
-            state = state,
-            firstVisible = rememberListFirstVisibleIndex(listState),
-            visibleIds = rememberListVisibleKeys(listState),
-        ),
+    // 一屏企划卡片的标题、简介、截止说明合成一次请求，和正文翻译共用每分钟限额。
+    // 当前这一栏（进行中/已结束）的头几张卡单独先发一批：点进详情时企划内容得已经翻好，
+    // 否则那边正文还挂着日文原文干等
+    val cardTexts = userEventCardTexts(
+        state = state,
+        firstVisible = rememberListFirstVisibleIndex(listState),
+        visibleIds = rememberListVisibleKeys(listState),
     )
+    CardTextTranslator(items = cardTexts, priorityCount = LIST_PRIORITY_TEXTS)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -187,3 +188,6 @@ fun KakuyomuUserEventsScreen(
         }
     }
 }
+
+/** 列表首屏优先送翻的短文本条数：约前三张卡的标题、简介、截止说明。 */
+private const val LIST_PRIORITY_TEXTS = 9

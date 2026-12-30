@@ -54,15 +54,18 @@ fun KakuyomuUserEventDetailScreen(
             userEventBodyText(eventId, "notice$index", notice)
         }
     }
-    // 先发头部与参加作品的短文本，再发正文：头部就在标题下面第一眼，
-    // 排在长正文后面会显得「主办、状态、期限最慢」。
+    // 标题与状态单独提到批首：进详情第一眼就是这两条，排在几十条参加作品后面会显得最慢
+    val eventTitleTexts = userEventDetailCardTexts(state.event, emptyList())
     CardTextTranslator(
-        // 头部的状态、主办、期限排在批首：它就在标题下面第一眼，排在几十条参加作品后面会显得「主办最慢」
-        (userEventHeadTexts(state.detail) + userEventDetailCardTexts(state.event, state.works))
-            .distinctBy { it.first },
+        (eventTitleTexts + userEventHeadTexts(state.detail) +
+            userEventDetailCardTexts(null, state.works)).distinctBy { it.first },
+        priorityCount = eventTitleTexts.size,
     )
-    // 企划正文一屏翻一次，和上一批并行发出，不占同一批的位置。
-    BodyTextTranslator(userEventBodyTexts(detail))
+    // 企划内容（说明整段）单独一小批先发：和参加方法、注意事项混在同一个请求里时，
+    // 这一整批要一起等模型回，看着就是「其它都翻完了，企划内容还在排队」
+    val descriptionTexts = userEventBodyTexts(detail).filter { it.first == userEventBodyKey(eventId, "desc") }
+    BodyTextTranslator(descriptionTexts)
+    BodyTextTranslator(userEventBodyTexts(detail).filterNot { it.first in descriptionTexts.map { item -> item.first } })
 
     // 列表页已经翻过摘要，正文整段还没到时先用摘要译文顶着，别让用户盯着日文原文等
     val briefFallback = remember(eventId, revision) {

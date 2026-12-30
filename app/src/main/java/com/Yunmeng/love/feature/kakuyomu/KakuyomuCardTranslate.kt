@@ -168,6 +168,10 @@ internal fun publicationLabelNameKey(slug: String): String =
 internal fun publicationFormatKey(slug: String): String =
     PUBLICATION_KEY_PREFIX + "format:" + slug
 
+/** 出版物题材（出版信息里那行「ジャンル」）的缓存键。 */
+internal fun publicationGenreKey(slug: String): String =
+    PUBLICATION_KEY_PREFIX + "genre:" + slug
+
 /** 作者主页简介整段正文的缓存键。 */
 internal fun authorProfileKey(screenName: String): String = "author:profile:" + screenName
 
@@ -691,14 +695,24 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
         }
     }
     // 底部原作卡与产品信息卡里的日文名目一起送翻，和头部同批走，不多花一次额度
+    // 原作标题就是作品页那本书的书名：键并入作品标题键，全站只留一份译名，
+    // 否则这里单独一套键会翻出第二种写法，从作品页进来看着像又翻了一遍
     if (detail.sourceWorkTitle.isNotBlank()) {
-        items += publicationSourceWorkKey(detail.slug) to detail.sourceWorkTitle.trim()
+        val sourceWorkKey = if (detail.sourceWorkId.isNotBlank()) {
+            workListTitleKey(detail.sourceWorkId)
+        } else {
+            publicationSourceWorkKey(detail.slug)
+        }
+        items += sourceWorkKey to detail.sourceWorkTitle.trim()
     }
-    // 原作卡上的原作者名：作品页作者名与这里一起送，翻好后两处译名一致
+    // 原作卡上的原作者名：作品页作者名与这里一起送，翻好后两处译名一致。
+    // 有作品 ID 时只送作品作者名键，本页 slug 键留给读不到 ID 的场合，不为同一句原文多花一次额度
     if (detail.sourceWorkAuthorName.isNotBlank()) {
-        items += publicationSourceWorkAuthorKey(detail.slug) to detail.sourceWorkAuthorName.trim()
         if (detail.sourceWorkId.isNotBlank()) {
             items += workAuthorNameKey(detail.sourceWorkId) to detail.sourceWorkAuthorName.trim()
+        } else {
+            items += publicationSourceWorkAuthorKey(detail.slug) to
+                detail.sourceWorkAuthorName.trim()
         }
     }
     // 列表卡片上的整行作者（含插画职责）同键同译，从详情返回列表直接换字
