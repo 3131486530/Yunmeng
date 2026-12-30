@@ -116,7 +116,7 @@ object TranslateUsageLog {
         }
         builder.append("共 ").append(snapshot.size).append(" 条请求记录")
         if (snapshot.isEmpty()) {
-            builder.append('（还没有请求过）')
+            builder.append("（还没有请求过）")
         }
         builder.append('\n')
         snapshot.forEach { entry ->
