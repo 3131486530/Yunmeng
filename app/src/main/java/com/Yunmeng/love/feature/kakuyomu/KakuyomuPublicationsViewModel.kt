@@ -1,11 +1,9 @@
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.kakuyomu.KakuyomuClient
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
-import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationKind
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationPrefs
@@ -15,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
 
 /**
  * 书籍化作品列表：按题材与介质分页拉取，关键词、发售段、月份都在已加载的条目里筛。
@@ -139,7 +136,7 @@ class KakuyomuPublicationsViewModel(
                         // 翻页途中换了分类，这一页是旧分类的，丢掉
                         state.copy(loadingMore = false)
                     } else {
-                        val merged = merge(state.items, feed.publications)
+                        val merged = mergePublications(state.items, feed.publications)
                         val grew = merged.size > state.items.size
                         state.copy(
                             items = merged,
@@ -241,16 +238,6 @@ class KakuyomuPublicationsViewModel(
         }
     }
 
-    /** 翻页偶尔会把上一页末尾再给一次，按 slug 去重免得同一本书出现两回。 */
-    private fun merge(
-        current: List<KakuyomuPublication>,
-        next: List<KakuyomuPublication>,
-    ): List<KakuyomuPublication> {
-        if (next.isEmpty()) return current
-        val seen = current.mapTo(mutableSetOf()) { it.slug }
-        val added = next.filter { seen.add(it.slug) }
-        return current + added
-    }
 
     private fun persist() {
         val snapshot = _state.value
@@ -278,18 +265,3 @@ class KakuyomuPublicationsViewModel(
         private const val HISTORY_LIMIT = 8
     }
 }
-
-class KakuyomuPublicationsViewModelFactory(
-    private val store: KakuyomuLocalStore,
-) : ViewModelProvider.Factory {
-    @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        require(modelClass.isAssignableFrom(KakuyomuPublicationsViewModel::class.java)) {
-            "未知的 ViewModel：${modelClass.name}"
-        }
-        return KakuyomuPublicationsViewModel(store = store) as T
-    }
-}
-
-fun kakuyomuPublicationsViewModelFactory(store: KakuyomuLocalStore): ViewModelProvider.Factory =
-    KakuyomuPublicationsViewModelFactory(store = store)
