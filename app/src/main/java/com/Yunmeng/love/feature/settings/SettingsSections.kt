@@ -751,6 +751,26 @@ internal fun TranslateSection(
             )
             val translateBusy = translateStatus is TranslateStatus.Running ||
                 translateStatus is TranslateStatus.Queued
+            Spacer(modifier = Modifier.height(8.dp))
+            // 风格要求可编辑：只换语气、称呼、术语，分行与段数的格式约束由客户端写死，改不到
+            OutlinedTextField(
+                value = translateDraft.stylePrompt,
+                onValueChange = translateViewModel::setStylePrompt,
+                label = { Text(text = stringResource(R.string.settings_translate_style)) },
+                placeholder = { Text(text = TranslateSettings.DEFAULT_STYLE_PROMPT) },
+                supportingText = {
+                    Text(text = stringResource(R.string.settings_translate_style_hint))
+                },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(
+                onClick = translateViewModel::resetStylePrompt,
+                enabled = translateDraft.stylePrompt.isNotEmpty(),
+            ) {
+                Text(text = stringResource(R.string.settings_translate_style_reset))
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
@@ -787,6 +807,62 @@ internal fun TranslateSection(
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+            val cacheStats by translateViewModel.cacheStats.collectAsStateWithLifecycle()
+            val cacheCleared by translateViewModel.cacheCleared.collectAsStateWithLifecycle()
+            val (cacheChars, cacheCount) = cacheStats
+            var confirmClearCache by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { translateViewModel.refreshCacheStats() }
+            Text(
+                text = if (cacheCleared) {
+                    stringResource(R.string.settings_translate_cache_cleared)
+                } else {
+                    stringResource(R.string.settings_translate_cache_hint, cacheChars, cacheCount)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(
+                onClick = { confirmClearCache = true },
+                enabled = cacheCount > 0,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_translate_cache_clear),
+                    color = if (cacheCount > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            if (confirmClearCache) {
+                ExpressiveAlertDialog(
+                    onDismissRequest = { confirmClearCache = false },
+                    title = { Text(text = stringResource(R.string.settings_translate_cache_clear)) },
+                    text = { Text(text = stringResource(R.string.settings_translate_cache_clear_confirm)) },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmClearCache = false
+                                translateViewModel.clearCache()
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_translate_cache_clear),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearCache = false }) {
+                            Text(text = stringResource(R.string.action_cancel))
+                        }
                     },
                 )
             }

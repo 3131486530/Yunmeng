@@ -115,8 +115,12 @@ class TranslateClient(
         val systemPrompt = buildString {
             append("你是专业文学翻译，把用户给出的小说正文翻译成")
             append(settings.targetLanguage.ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE })
-            append("。要求：保留原文的段落划分与换行，保留语气与断句，人名与专有名词前后一致；")
-            append("只输出译文正文，不要解释、不要加注、不要重复原文。")
+            append("。\n")
+            // 结构约束写死在客户端：分行、段数、只输出译文，用户改不到，批量翻译的解析口径不会被改坏
+            append(STRUCTURE_INSTRUCTION)
+            // 风格要求可由用户在设置页编辑，留空就用内置默认
+            append('\n')
+            append(settings.stylePrompt.trim().ifBlank { TranslateSettings.DEFAULT_STYLE_PROMPT })
             if (!instruction.isNullOrBlank()) {
                 append('\n')
                 append(instruction.trim())
@@ -226,6 +230,15 @@ class TranslateClient(
 
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
         const val WINDOW_MILLIS = 61_000L
+
+        /**
+         * 结构约束：批量翻译靠分隔行切段，这段必须固定不可改，否则用户改提示词会把解析搞坏。
+         *
+         * 只输出译文、保留分隔行两条是硬要求，风格要求另由 [TranslateSettings.stylePrompt] 提供。
+         */
+        const val STRUCTURE_INSTRUCTION =
+            "只输出译文正文，不要解释、不要加注、不要重复原文；" +
+                "如果输入里出现单独一行的 <<<>>> 分隔行，必须原样单独成行保留，不要合并、拆分或改写。"
 
         fun defaultClient(): OkHttpClient = YunmengHttp.clientBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)

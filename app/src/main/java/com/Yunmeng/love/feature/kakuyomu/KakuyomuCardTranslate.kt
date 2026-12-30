@@ -1,11 +1,18 @@
 package com.Yunmeng.love.feature.kakuyomu
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
@@ -16,6 +23,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuUserEventWork
 import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.translate.TranslateSettings
+import kotlinx.coroutines.flow.map
 
 /**
  * 卡片区（收藏、征集、出版物）的自动翻译：键带前缀，避免和作品、话的缓存撞在一起。
@@ -94,22 +102,53 @@ internal fun rememberCardText(key: String, source: String): String {
  */
 @Composable
 internal fun CardTextTranslator(items: List<Pair<String, String>>) {
-    if (items.isEmpty()) return
     val application = LocalContext.current.applicationContext as YunmengApplication
-    val settings by application.container.translatePreferences.settings
-        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    // 首帧还没读到配置时是 null，避免把「已配置」误判成「未配置」而闪一下提示
+    val settingsFlow = remember(application) {
+        application.container.translatePreferences.settings.map<TranslateSettings, TranslateSettings?> { it }
+    }
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = null)
+    TranslationStatusNotice(settings)
+    if (items.isEmpty()) return
+    val ready = settings ?: return
     val signature = remember(items) {
         items.joinToString(separator = "\u0001") { (key, source) -> "$key=$source" }
     }
-    LaunchedEffect(signature, settings.configured) {
-        if (!settings.configured) return@LaunchedEffect
+    LaunchedEffect(signature, ready.configured) {
+        if (!ready.configured) return@LaunchedEffect
         AutoTranslate.preloadShortTexts(items.map { it.first })
         AutoTranslate.translateShortTexts(
             client = application.container.translateClient,
-            settings = settings,
+            settings = ready,
             items = items,
         )
     }
+}
+
+/**
+ * 翻译状态的一行轻提示：没配翻译、正在翻、刚翻失败，各给一句准话。
+ *
+ * 翻好后自动消失，只占一行小字，不改动卡片本身的排版；没有要说的就什么都不画。
+ */
+@Composable
+private fun TranslationStatusNotice(settings: TranslateSettings?) {
+    val statusRevision = AutoTranslate.statusRevision.intValue
+    val running = remember(statusRevision) { AutoTranslate.pendingCount() > 0 }
+    val failed = remember(statusRevision) { AutoTranslate.hasRecentFailure() }
+    val text = when {
+        settings == null -> null
+        !settings.configured -> stringResource(R.string.translate_status_unconfigured)
+        running -> stringResource(R.string.translate_status_running)
+        failed -> stringResource(R.string.translate_status_failed)
+        else -> null
+    }
+    if (text == null) return
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 /** 赛事总览页的卡片文本：进行中的一栏加结果公布的各年份分组，最多取一屏。 */

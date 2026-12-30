@@ -710,6 +710,16 @@
     <string name="settings_translate_test">保存并测试</string>
     <string name="settings_translate_running">正在请求接口验证</string>
     <string name="settings_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
+    <string name="settings_translate_style">翻译风格要求</string>
+    <string name="settings_translate_style_hint">这段会拼进提示词，只写语气、称呼、术语一类的要求，比如「译文保留日语敬语的客气感，人名一律保留日文原名」。分行、段数、只输出译文这些格式要求由程序固定，改这段不影响它们。留空就用内置默认。</string>
+    <string name="settings_translate_style_reset">恢复默认</string>
+    <string name="settings_translate_cache_clear">清空译文缓存</string>
+    <string name="settings_translate_cache_hint">当前已缓存 %1$d 字 / %2$d 条译文。改了风格要求想全部重翻，就清空；不清空则沿用已经翻好的译文，不重复花额度。</string>
+    <string name="settings_translate_cache_cleared">译文缓存已清空</string>
+    <string name="settings_translate_cache_clear_confirm">清空后已翻好的译文全部丢弃，下次进页面会重新请求接口，重新花额度。确定清空？</string>
+    <string name="translate_status_unconfigured">还没配翻译接口，先显示原文，配好后会自动翻</string>
+    <string name="translate_status_running">正在翻译…</string>
+    <string name="translate_status_failed">翻译没成功，先显示原文，5 分钟内不重试</string>
     <string name="kakuyomu_filter_tooltip">筛选</string>
     <string name="kakuyomu_filter_genre">题材</string>
     <string name="kakuyomu_filter_category">分类</string>

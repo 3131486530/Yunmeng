@@ -1,5 +1,6 @@
 package com.Yunmeng.love.core.translate
 
+import android.os.SystemClock
 import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.database.dao.TranslationCacheDao
 import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
@@ -111,6 +112,107 @@ object AutoTranslate {
 
     /** 正在翻译中的话，避免同一个下一话被重复请求。 */
     private val inFlight = mutableSetOf<String>()
+
+    /**
+     * 一组缓存键的「正在翻译 / 刚失败」状态：短文本与整段正文各一份，逻辑共用。
+     *
+     * 失败后冷却一段时间不再重试——一次失败多半是网络、额度或限流，立刻重试只会白占每分钟额度，
+     * 还会让用户看到原文与译文来回跳。
+     */
+    private class KeyStatus(private val onChange: () -> Unit) {
+
+        /** 失败后多久之内不再重试。 */
+        private val cooldownMillis = 5 * 60 * 1000L
+
+        private val pending = mutableSetOf<String>()
+
+        private val failedAt = mutableMapOf<String, Long>()
+
+        fun isPending(key: String): Boolean = synchronized(pending) { key in pending }
+
+        fun pendingCount(): Int = synchronized(pending) { pending.size }
+
+        fun begin(keys: Collection<String>) {
+            if (keys.isEmpty()) return
+            synchronized(pending) { pending.addAll(keys) }
+            onChange()
+        }
+
+        fun end(keys: Collection<String>) {
+            if (keys.isEmpty()) return
+            val unique = keys.toSet()
+            synchronized(pending) { pending.removeAll(unique) }
+            onChange()
+        }
+
+        fun fail(keys: Collection<String>) {
+            if (keys.isEmpty()) return
+            val now = SystemClock.elapsedRealtime()
+            synchronized(failedAt) { keys.forEach { failedAt[it] = now } }
+            onChange()
+        }
+
+        fun succeed(keys: Collection<String>) {
+            if (keys.isEmpty()) return
+            synchronized(failedAt) { keys.forEach { failedAt.remove(it) } }
+        }
+
+        /** 这条键是否还在失败冷却期内。 */
+        fun coolingDown(key: String): Boolean {
+            val now = SystemClock.elapsedRealtime()
+            return synchronized(failedAt) {
+                val at = failedAt[key] ?: return@synchronized false
+                if (now - at >= cooldownMillis) {
+                    failedAt.remove(key)
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+
+        /** 是否有仍在冷却期内的失败：界面据此提示「翻译暂时不可用」。 */
+        fun hasRecentFailure(): Boolean {
+            val now = SystemClock.elapsedRealtime()
+            return synchronized(failedAt) {
+                failedAt.entries.removeAll { now - it.value >= cooldownMillis }
+                failedAt.isNotEmpty()
+            }
+        }
+
+        fun clear() {
+            synchronized(pending) { pending.clear() }
+            synchronized(failedAt) { failedAt.clear() }
+            onChange()
+        }
+    }
+
+    /**
+     * 翻译状态版本号：有键进入/退出「正在翻译」或出现失败时自增。
+     *
+     * 界面读这个值就能在下一帧显示「正在翻译」或「暂时翻不了」，不需要改缓存读取口径。
+     */
+    val statusRevision = mutableIntStateOf(0)
+
+    private fun bumpStatus() {
+        statusRevision.intValue = statusRevision.intValue + 1
+    }
+
+    private val shortStatus = KeyStatus { bumpStatus() }
+
+    private val bodyStatus = KeyStatus { bumpStatus() }
+
+    /** 这条卡片短文本是否正在翻译。 */
+    fun isShortPending(key: String): Boolean = shortStatus.isPending(key.trim())
+
+    /** 这段整段正文是否正在翻译。 */
+    fun isBodyPending(key: String): Boolean = bodyStatus.isPending(key.trim())
+
+    /** 当前一共还有多少条在翻。 */
+    fun pendingCount(): Int = shortStatus.pendingCount() + bodyStatus.pendingCount()
+
+    /** 是否有刚发生、仍在冷却期内的翻译失败。 */
+    fun hasRecentFailure(): Boolean = shortStatus.hasRecentFailure() || bodyStatus.hasRecentFailure()
 
     // ---------- 持久化 ----------
 
@@ -236,9 +338,26 @@ object AutoTranslate {
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
             .filter { (key, _) -> cachedShortText(key) == null }
+            .filter { (key, _) -> !shortStatus.coolingDown(key) }
             .filter { (_, source) -> needsShortTranslation(source) || needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
+        val pendingKeys = pending.map { it.first }
+        shortStatus.begin(pendingKeys)
+        try {
+            return runShortBatch(client, settings, pending, pendingKeys)
+        } finally {
+            shortStatus.end(pendingKeys)
+        }
+    }
+
+    /** 短文本批量的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、写缓存。 */
+    private suspend fun runShortBatch(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        pending: List<Pair<String, String>>,
+        pendingKeys: List<String>,
+    ): Result<Map<String, String>> {
         // 同一段文本只翻一次：标题为空时用宣传语顶位这类情况，两处共用一个键的译文
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
         pending.forEach { (key, source) ->
@@ -253,9 +372,13 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
-        ).getOrElse { error -> return Result.failure(error) }
+        ).getOrElse { error ->
+            shortStatus.fail(pendingKeys)
+            return Result.failure(error)
+        }
         val parts = splitSections(translated)
         if (parts.size != sources.size) {
+            shortStatus.fail(pendingKeys)
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
@@ -269,6 +392,7 @@ object AutoTranslate {
             }
         }
         if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        shortStatus.succeed(pendingKeys)
         return Result.success(result)
     }
 
@@ -297,9 +421,26 @@ object AutoTranslate {
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
             .filter { (key, _) -> cachedBodyText(key) == null }
+            .filter { (key, _) -> !bodyStatus.coolingDown(key) }
             .filter { (_, source) -> needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
+        val pendingKeys = pending.map { it.first }
+        bodyStatus.begin(pendingKeys)
+        try {
+            return runBodyBatch(client, settings, pending, pendingKeys)
+        } finally {
+            bodyStatus.end(pendingKeys)
+        }
+    }
+
+    /** 整段正文批量的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、写缓存。 */
+    private suspend fun runBodyBatch(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        pending: List<Pair<String, String>>,
+        pendingKeys: List<String>,
+    ): Result<Map<String, String>> {
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
         pending.forEach { (key, source) ->
             keyedBySource.getOrPut(source) { mutableListOf() }.add(key)
@@ -314,9 +455,13 @@ object AutoTranslate {
             settings = settings,
             text = combined,
             instruction = instruction,
-        ).getOrElse { error -> return Result.failure(error) }
+        ).getOrElse { error ->
+            bodyStatus.fail(pendingKeys)
+            return Result.failure(error)
+        }
         val parts = splitSections(translated)
         if (parts.size != sources.size) {
+            bodyStatus.fail(pendingKeys)
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
@@ -330,6 +475,7 @@ object AutoTranslate {
             }
         }
         if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        bodyStatus.succeed(pendingKeys)
         return Result.success(result)
     }
 
@@ -745,13 +891,15 @@ object AutoTranslate {
 
     /** 清空全部翻译缓存。 */
     suspend fun clearCache() {
-        val dao = cacheDao ?: return
-        runCatching { dao.clearAll() }
+        // dao 还没构建说明库里本就没写过东西，但内存缓存照样要清
+        cacheDao?.let { dao -> runCatching { dao.clearAll() } }
         synchronized(episodeCache) { episodeCache.clear() }
         synchronized(episodeTitleCache) { episodeTitleCache.clear() }
         synchronized(headerCache) { headerCache.clear() }
         synchronized(shortTextCache) { shortTextCache.clear() }
         synchronized(bodyTextCache) { bodyTextCache.clear() }
+        shortStatus.clear()
+        bodyStatus.clear()
         revision.intValue = revision.intValue + 1
     }
 

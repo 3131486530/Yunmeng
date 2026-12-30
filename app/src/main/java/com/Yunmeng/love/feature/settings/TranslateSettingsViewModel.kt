@@ -2,6 +2,7 @@ package com.Yunmeng.love.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.translate.TranslateClient
 import com.Yunmeng.love.core.translate.TranslatePreferences
 import com.Yunmeng.love.core.translate.TranslateSettings
@@ -36,10 +37,38 @@ class TranslateSettingsViewModel(
     private val _status = MutableStateFlow<TranslateStatus>(TranslateStatus.Idle)
     val status: StateFlow<TranslateStatus> = _status.asStateFlow()
 
+    /** 已缓存译文的字数与条数：清缓存前让用户知道清掉的是多少东西。 */
+    private val _cacheStats = MutableStateFlow(0 to 0)
+    val cacheStats: StateFlow<Pair<Int, Int>> = _cacheStats.asStateFlow()
+
+    private val _cacheCleared = MutableStateFlow(false)
+    val cacheCleared: StateFlow<Boolean> = _cacheCleared.asStateFlow()
+
     init {
         viewModelScope.launch {
             _draft.value = preferences.settings.first()
         }
+        refreshCacheStats()
+    }
+
+    /** 重新读一次缓存占用，进设置页与清缓存后都调。 */
+    fun refreshCacheStats() {
+        viewModelScope.launch {
+            _cacheStats.value = AutoTranslate.cacheStats()
+        }
+    }
+
+    /** 清空全部译文缓存，清完刷新占用。 */
+    fun clearCache() {
+        viewModelScope.launch {
+            AutoTranslate.clearCache()
+            _cacheStats.value = AutoTranslate.cacheStats()
+            _cacheCleared.value = true
+        }
+    }
+
+    fun dismissCacheCleared() {
+        _cacheCleared.value = false
     }
 
     fun setEndpoint(value: String) {
@@ -59,6 +88,18 @@ class TranslateSettingsViewModel(
 
     fun setTargetLanguage(value: String) {
         _draft.value = _draft.value.copy(targetLanguage = value)
+        resetStatus()
+    }
+
+    /** 风格要求留空就是内置默认；超长截断，避免把整段小说贴进提示词。 */
+    fun setStylePrompt(value: String) {
+        _draft.value = _draft.value.copy(stylePrompt = value.take(MAX_STYLE_PROMPT_LENGTH))
+        resetStatus()
+    }
+
+    /** 恢复默认风格要求，也就是把这段清空。 */
+    fun resetStylePrompt() {
+        _draft.value = _draft.value.copy(stylePrompt = "")
         resetStatus()
     }
 
@@ -112,5 +153,8 @@ class TranslateSettingsViewModel(
 
     private companion object {
         const val PROBE_TEXT = "雨下了一整夜，她坐在窗前，一直等到天亮。"
+
+        /** 风格要求上限：够写清楚语气、称呼与术语口径，又不至于把正文贴进来。 */
+        const val MAX_STYLE_PROMPT_LENGTH = 500
     }
 }
