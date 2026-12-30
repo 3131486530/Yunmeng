@@ -17,6 +17,7 @@ import androidx.room3.PrimaryKey
         Index(value = ["cache_key"], unique = true),
         Index(value = ["origin"]),
         Index(value = ["accessed_at"]),
+        Index(value = ["kind", "source_hash"]),
     ],
 )
 data class TranslationCacheEntity(
@@ -36,4 +37,13 @@ data class TranslationCacheEntity(
     val createdAt: Long,
     @ColumnInfo(name = "accessed_at")
     val accessedAt: Long,
+    /**
+     * 原文指纹：长度 + 64 位哈希，按原文查译文时走这一列的索引。
+     *
+     * 以前「原文 → 译文」只存在内存里，进程一重建就没了，同一段日文换个页面又被翻一遍；
+     * 整段原文又没法当 SQL 参数（几千字一段），所以落库只存指纹。
+     * 合计 64 位哈希叠长度，几百万条量级的碰撞概率可以忽略。
+     */
+    @ColumnInfo(name = "source_hash", defaultValue = "")
+    val sourceHash: String = "",
 )

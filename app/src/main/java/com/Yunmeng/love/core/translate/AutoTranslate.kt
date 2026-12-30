@@ -1,5 +1,7 @@
 package com.Yunmeng.love.core.translate
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.database.dao.TranslationCacheDao
@@ -13,7 +15,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 轻小说阅读的自动翻译：只对非简体内容生效，译文直接替换原文，不弹任何面板。
@@ -60,14 +64,54 @@ object AutoTranslate {
     /** 作品头部三段一起存，条数比正文放宽。 */
     private const val MAX_HEADER_ENTRIES = 64
 
-    /** 卡片短文本的容量：一屏赛事或出版物几十条，翻过的留在内存里，滚动回来直接出译文。 */
-    private const val MAX_SHORT_ENTRIES = 256
+    /**
+     * 卡片短文本热层的条数上限。
+     *
+     * 以前写死 256 条：列表滚两屏就把前面的挤出内存，回到上面只能重新回灌。
+     * 现在条数放宽，内存由 [HOT_SHORT_CHARS] 的字符预算封顶。
+     */
+    private const val MAX_SHORT_ENTRIES = 4096
+
+    /** 短文本热层的字符预算：一条短文本几十字，这个预算放得下上万条。 */
+    private const val HOT_SHORT_CHARS = 1_000_000L
 
     /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。界面层按同一口径切批。 */
     internal const val MAX_SHORT_BATCH = 48
 
-    /** 整段正文缓存条数：一段几千字，只留最近几屏。 */
-    private const val MAX_BODY_ENTRIES = 12
+    /**
+     * 整段正文热层的条数上限。
+     *
+     * 以前只留 12 条：一屏榜单简介二十几条，滚一屏就把前面的挤掉，回到上面还要重新回灌甚至重翻。
+     * 全量译文在库里按 cache_key 与原文指纹都能命中，热层放宽只是省掉一次回灌。
+     */
+    private const val MAX_BODY_ENTRIES = 512
+
+    /** 正文热层的字符预算：约 300 万字，够放十几屏简介，内存占用封顶。 */
+    private const val HOT_BODY_CHARS = 3_000_000L
+
+    /** 「原文 → 译文」索引的字符预算：跨页面复用同一段原文，是命中率最关键的一层。 */
+    private const val HOT_SOURCE_CHARS = 3_000_000L
+
+    /** 回灌合并窗口：一屏几十条键攒一小会儿合成一次查询，不逐条打库。 */
+    private const val HYDRATE_DELAY_MS = 24L
+
+    /** 一次回灌什么都没查到时的退避上限：页面上确实没有译文时，别每 24ms 就打一次库。 */
+    private const val HYDRATE_MAX_DELAY_MS = 300L
+
+    /** 单次回灌查询最多带多少个参数：SQLite 变量上限之内，查询计划也稳。 */
+    private const val HYDRATE_CHUNK = 200
+
+    /** 待回灌键的登记上限：界面反复重组时不至于把集合撑爆。 */
+    private const val MAX_WANTED_KEYS = 512
+
+    /** 待回灌原文的登记上限：原文本身较长，压得更紧。 */
+    private const val MAX_WANTED_SOURCES = 128
+
+    /** 一次重画节拍：同一批译文落在同一帧里，避免一屏几十条各触发一次重组。 */
+    private const val REVISION_COALESCE_MS = 32L
+
+    /** 缓存统计的复用时长：库里有几百万行时，SUM 全表不该每次进设置页都跑。 */
+    private const val STATS_TTL_MS = 10_000L
 
     /**
      * 一次请求最多带几段正文。
@@ -80,8 +124,12 @@ object AutoTranslate {
     /** 批内对齐失败后逐条补翻的上限：条数太多就等下一轮窗口，不在这里死磕额度。 */
     private const val MAX_SINGLE_RETRY = 12
 
-    /** 按原文共享的译文索引容量：跨页面复用同一段原文，不跟键走。 */
-    private const val MAX_SOURCE_ENTRIES = 1024
+    /**
+     * 按原文共享的译文索引容量：跨页面复用同一段原文，不跟键走。
+     *
+     * 条数放宽到 4096，实际占用由 [HOT_SOURCE_CHARS] 的字符预算封顶，长简介不会撑爆内存。
+     */
+    private const val MAX_SOURCE_ENTRIES = 4096
 
     /** 一批正文合计字数上限：条数不是关键，一屏几百字的简介和一屏几千字的说明，耗时差一个量级。 */
     private const val BODY_BATCH_CHARS = 8000
@@ -109,19 +157,11 @@ object AutoTranslate {
         ): Boolean = size > MAX_TITLE_ENTRIES
     }
 
-    /** 卡片短文本单独存：赛事名、宣传语、出版物标题这类不跟正文走的文本，键带前缀区分来源。 */
-    private val shortTextCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, String>,
-        ): Boolean = size > MAX_SHORT_ENTRIES
-    }
+    /** 卡片短文本热层：赛事名、宣传语、出版物标题这类不跟正文走的文本，键带前缀区分来源。 */
+    private val shortTextCache = TranslateHotCache(HOT_SHORT_CHARS, MAX_SHORT_ENTRIES)
 
-    /** 企划说明这类整段正文单独存：一段几千字，不能和短文本挤同一个缓存。 */
-    private val bodyTextCache = object : LinkedHashMap<String, String>(8, 0.75f, true) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, String>,
-        ): Boolean = size > MAX_BODY_ENTRIES
-    }
+    /** 企划说明这类整段正文热层：一段几千字，不能和短文本挤同一份预算。 */
+    private val bodyTextCache = TranslateHotCache(HOT_BODY_CHARS, MAX_BODY_ENTRIES)
 
     /**
      * 短文本的「原文 → 译文」索引。
@@ -130,18 +170,10 @@ object AutoTranslate {
      * 只按键查的话换一个页面就查不到，于是同一段日文被翻两遍，两处译文还常不一样。
      * 翻好时顺手按原文登记一份，任何页面拿同一段原文来读都能命中同一份译文。
      */
-    private val shortSourceCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, String>,
-        ): Boolean = size > MAX_SOURCE_ENTRIES
-    }
+    private val shortSourceCache = TranslateHotCache(HOT_SOURCE_CHARS, MAX_SOURCE_ENTRIES)
 
     /** 整段正文的「原文 → 译文」索引：作品简介在榜单、详情、书架键不同，靠它共用一份译文。 */
-    private val bodySourceCache = object : LinkedHashMap<String, String>(8, 0.75f, true) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, String>,
-        ): Boolean = size > MAX_SOURCE_ENTRIES
-    }
+    private val bodySourceCache = TranslateHotCache(HOT_SOURCE_CHARS, MAX_SOURCE_ENTRIES)
 
     /** 已经排队等着翻的键：界面反复重组、来回滚动时不再重复排队。 */
     private val queuedShortKeys = mutableSetOf<String>()
@@ -283,6 +315,215 @@ object AutoTranslate {
         cooldownMillis: Long = TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS * 1000L,
     ): Boolean = shortStatus.hasRecentFailure(cooldownMillis) || bodyStatus.hasRecentFailure(cooldownMillis)
 
+    // ---------- 读缓存的基础设施 ----------
+
+    private val wantedShortKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private val wantedBodyKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private val wantedShortSources = ConcurrentHashMap.newKeySet<String>()
+
+    private val wantedBodySources = ConcurrentHashMap.newKeySet<String>()
+
+    /** 有回灌任务在等合并窗口，避免每读一次就起一个协程。 */
+    @Volatile
+    private var hydrateScheduled = false
+
+    /** 下一次回灌的等待时长：连续查空就逐步拉长，查到东西后立刻回到最灵敏的窗口。 */
+    @Volatile
+    private var hydrateDelay = HYDRATE_DELAY_MS
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    @Volatile
+    private var bumpPending = false
+
+    private val bumpOnMain = Runnable {
+        bumpPending = false
+        revision.intValue = revision.intValue + 1
+    }
+
+    /** 缓存统计快照：库大了以后 SUM / COUNT 都不便宜。 */
+    @Volatile
+    private var statsCache: Pair<Int, Int>? = null
+
+    @Volatile
+    private var statsAt = 0L
+
+    /**
+     * 去掉首尾空白，只是能不复制就不复制。
+     *
+     * 以前每次读缓存都对整段原文 trim：一段几千字的简介每帧复制一份，
+     * 复制出来的新字符串还要重算 hashCode，列表滚动时白白吃掉主线程时间。
+     * 首尾本来就干净的字符串直接返回原对象，哈希缓存也能一直复用。
+     */
+    private fun normalizeText(value: String): String? {
+        if (value.isEmpty()) return null
+        return if (!value[0].isWhitespace() && !value[value.length - 1].isWhitespace()) {
+            value
+        } else {
+            value.trim().ifEmpty { null }
+        }
+    }
+
+    /**
+     * 原文指纹：长度 + 64 位 FNV-1a。
+     *
+     * 入库时存这一列并按 (kind, source_hash) 建索引，按原文查译文就是一次索引命中；
+     * 整段原文不当 SQL 参数，也就不会把上千字的字符串塞进查询语句。
+     */
+    private fun sourceFingerprint(source: String): String {
+        var hash = -3750763034362895579L
+        for (index in source.indices) {
+            hash = hash xor source[index].code.toLong()
+            hash *= 1099511628211L
+        }
+        hash = hash xor (source.length.toLong() shl 32)
+        return source.length.toString() + ":" + java.lang.Long.toHexString(hash)
+    }
+
+    /** 内存里没有这条键：登记一下，后台合并成一次查询回灌。 */
+    private fun wantShortKey(key: String) {
+        if (cacheDaoProvider == null) return
+        if (wantedShortKeys.size >= MAX_WANTED_KEYS) return
+        if (wantedShortKeys.add(key)) scheduleHydrate()
+    }
+
+    private fun wantBodyKey(key: String) {
+        if (cacheDaoProvider == null) return
+        if (wantedBodyKeys.size >= MAX_WANTED_KEYS) return
+        if (wantedBodyKeys.add(key)) scheduleHydrate()
+    }
+
+    private fun wantShortSource(source: String) {
+        if (cacheDaoProvider == null) return
+        if (wantedShortSources.size >= MAX_WANTED_SOURCES) return
+        if (wantedShortSources.add(source)) scheduleHydrate()
+    }
+
+    private fun wantBodySource(source: String) {
+        if (cacheDaoProvider == null) return
+        if (wantedBodySources.size >= MAX_WANTED_SOURCES) return
+        if (wantedBodySources.add(source)) scheduleHydrate()
+    }
+
+    private fun scheduleHydrate() {
+        synchronized(this) {
+            if (hydrateScheduled) return
+            hydrateScheduled = true
+        }
+        ioScope.launch {
+            delay(hydrateDelay)
+            hydrateScheduled = false
+            runCatching { hydrateFromDisk() }
+        }
+    }
+
+    private fun drainWanted(set: MutableSet<String>): List<String> {
+        if (set.isEmpty()) return emptyList()
+        val out = ArrayList<String>(set.size)
+        val iterator = set.iterator()
+        while (iterator.hasNext()) {
+            out += iterator.next()
+            iterator.remove()
+        }
+        return out
+    }
+
+    /**
+     * 把库里已经翻好的译文灌回热层。
+     *
+     * 全量译文在库，热层只留最近看的；读不到时登记，攒一小会儿合成一次 IN 查询，
+     * 译文到了再靠 [bumpRevision] 让界面重画。整个过程不占主线程，也不会因为缓存很大而变慢。
+     */
+    private suspend fun hydrateFromDisk() {
+        val dao = cacheDao ?: return
+        val shortKeys = drainWanted(wantedShortKeys)
+        val bodyKeys = drainWanted(wantedBodyKeys)
+        val shortSources = drainWanted(wantedShortSources)
+        val bodySources = drainWanted(wantedBodySources)
+        if (shortKeys.isEmpty() && bodyKeys.isEmpty() && shortSources.isEmpty() && bodySources.isEmpty()) {
+            return
+        }
+        var loaded = false
+        val wanted = ArrayList<String>(shortKeys.size + bodyKeys.size)
+        shortKeys.forEach { wanted += "$KIND_SHORT:$it" }
+        bodyKeys.forEach { wanted += "$KIND_EVENT_BODY:$it" }
+        for (part in wanted.chunked(HYDRATE_CHUNK)) {
+            val rows = runCatching { dao.findByKeys(part) }.getOrNull().orEmpty()
+            for (row in rows) {
+                val text = row.translated
+                if (text.isBlank()) continue
+                when (row.kind) {
+                    KIND_SHORT -> {
+                        val key = row.cacheKey.removePrefix("$KIND_SHORT:")
+                        if (key.isNotEmpty()) {
+                            shortTextCache.put(key, text)
+                            loaded = true
+                        }
+                    }
+
+                    KIND_EVENT_BODY -> {
+                        val key = row.cacheKey.removePrefix("$KIND_EVENT_BODY:")
+                        if (key.isNotEmpty()) {
+                            bodyTextCache.put(key, text)
+                            loaded = true
+                        }
+                    }
+                }
+            }
+        }
+        val byShortSource = hydrateSourceIndex(dao, shortSources, KIND_SHORT, shortSourceCache)
+        val byBodySource = hydrateSourceIndex(dao, bodySources, KIND_EVENT_BODY, bodySourceCache)
+        if (loaded || byShortSource || byBodySource) {
+            hydrateDelay = HYDRATE_DELAY_MS
+            bumpRevision()
+        } else {
+            hydrateDelay = (hydrateDelay * 2).coerceAtMost(HYDRATE_MAX_DELAY_MS)
+        }
+    }
+
+    /** 按原文指纹回灌「原文 → 译文」索引：跨页面、冷启动都靠这一层，不重翻。 */
+    private suspend fun hydrateSourceIndex(
+        dao: TranslationCacheDao,
+        sources: List<String>,
+        kind: String,
+        target: TranslateHotCache,
+    ): Boolean {
+        if (sources.isEmpty()) return false
+        val byFingerprint = LinkedHashMap<String, String>(sources.size)
+        sources.forEach { source -> byFingerprint[sourceFingerprint(source)] = source }
+        var loaded = false
+        for (part in byFingerprint.keys.toList().chunked(HYDRATE_CHUNK)) {
+            val rows = runCatching { dao.findBySourceHashes(kind, part) }.getOrNull().orEmpty()
+            for (row in rows) {
+                val fingerprint = row.sourceHash
+                if (fingerprint.isEmpty()) continue
+                val source = byFingerprint[fingerprint] ?: continue
+                val text = row.translated
+                if (text.isBlank()) continue
+                target.put(source, text)
+                loaded = true
+            }
+        }
+        return loaded
+    }
+
+    /**
+     * 译文到了要让界面重画，但一屏几十条译文不该触发几十次重组。
+     *
+     * 主线程调用立刻生效；后台写缓存时合并到同一个 32ms 节拍，一屏只重画一次。
+     */
+    private fun bumpRevision() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            revision.intValue = revision.intValue + 1
+            return
+        }
+        if (bumpPending) return
+        bumpPending = true
+        mainHandler.postDelayed(bumpOnMain, REVISION_COALESCE_MS)
+    }
+
     // ---------- 持久化 ----------
 
     private const val KIND_TITLE = "episode_title"
@@ -339,7 +580,7 @@ object AutoTranslate {
     fun storeEpisode(episodeId: String, value: TranslatedEpisode) {
         putEpisodeMemory(episodeId, value)
         persistEpisode(episodeId, value)
-        revision.intValue = revision.intValue + 1
+        bumpRevision()
     }
 
     /** 只放内存，不写库：从库里读回来的数据用它，避免又写一遍。 */
@@ -382,7 +623,7 @@ object AutoTranslate {
         )
         synchronized(headerCache) { headerCache[workId] = merged }
         persistHeader(workId, merged)
-        revision.intValue = revision.intValue + 1
+        bumpRevision()
     }
 
     /**
@@ -391,8 +632,13 @@ object AutoTranslate {
      * 翻译失败时会把原文写回缓存当兜底，这种值再被当成译文读出来，
      * 顶栏就会一直停在日文，后面翻好了也换不回来。这里统一挡掉。
      */
-    private fun translatedOrNull(candidate: String?, fallback: String): String? =
-        candidate?.takeIf { it.isNotBlank() && it.trim() != fallback.trim() }
+    private fun translatedOrNull(candidate: String?, fallback: String): String? {
+        if (candidate == null || candidate.isEmpty()) return null
+        // 首尾干净的字符串不做复制，长简介在列表里每帧都要比一次
+        val value = normalizeText(candidate) ?: return null
+        val source = normalizeText(fallback) ?: return value
+        return value.takeIf { it != source }
+    }
 
     /**
      * 作品标题的译名：按原文索引 → 作品头部译文 → 榜单键缓存 → 原文。
@@ -434,11 +680,12 @@ object AutoTranslate {
             ?: translatedOrNull(cachedBodyTextBySource(fallback), fallback)
             ?: fallback
 
-    /** 已经翻好的卡片短文本；还没有译文时返回 null。 */
+    /** 已经翻好的卡片短文本；内存里没有就登记一次后台回灌，返回值仍是 null 不阻塞这一帧。 */
     fun cachedShortText(key: String): String? {
-        val trimmed = key.trim()
-        if (trimmed.isEmpty()) return null
-        return synchronized(shortTextCache) { shortTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+        val trimmed = normalizeText(key) ?: return null
+        shortTextCache.get(trimmed)?.takeIf { it.isNotBlank() }?.let { return it }
+        wantShortKey(trimmed)
+        return null
     }
 
     /**
@@ -448,9 +695,10 @@ object AutoTranslate {
      * 翻出来的两份译文还会不一样；按原文兜一层，全站同一段原文只有一份译文。
      */
     fun cachedShortTextBySource(source: String): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-        return synchronized(shortSourceCache) { shortSourceCache[trimmed] }?.takeIf { it.isNotBlank() }
+        val trimmed = normalizeText(source) ?: return null
+        shortSourceCache.get(trimmed)?.takeIf { it.isNotBlank() }?.let { return it }
+        wantShortSource(trimmed)
+        return null
     }
 
     /**
@@ -691,14 +939,17 @@ object AutoTranslate {
             val text = parts[index].trim()
             if (text.isEmpty()) return@forEachIndexed
             // 原文索引先登记：别的页面用别的键读同一段原文时，直接拿到这一份译文
-            synchronized(shortSourceCache) { shortSourceCache[source] = text }
-            keyedBySource[source]?.forEach { key ->
-                synchronized(shortTextCache) { shortTextCache[key] = text }
-                persistShort(key, text)
+            shortSourceCache.put(source, text)
+            val keys = keyedBySource[source].orEmpty()
+            val rows = ArrayList<Pair<String, String>>(keys.size)
+            keys.forEach { key ->
+                shortTextCache.put(key, text)
                 result[key] = text
+                rows += key to text
             }
+            persistShort(rows, source)
         }
-        if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        if (result.isNotEmpty()) bumpRevision()
         shortStatus.succeed(pendingKeys)
         return Result.success(result)
     }
@@ -711,18 +962,20 @@ object AutoTranslate {
             ?: translatedOrNull(cachedShortTextBySource(fallback), fallback)
             ?: fallback
 
-    /** 已经翻好的整段正文；还没有译文时返回 null。 */
+    /** 已经翻好的整段正文；内存里没有就登记一次后台回灌，返回值仍是 null 不阻塞这一帧。 */
     fun cachedBodyText(key: String): String? {
-        val trimmed = key.trim()
-        if (trimmed.isEmpty()) return null
-        return synchronized(bodyTextCache) { bodyTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+        val trimmed = normalizeText(key) ?: return null
+        bodyTextCache.get(trimmed)?.takeIf { it.isNotBlank() }?.let { return it }
+        wantBodyKey(trimmed)
+        return null
     }
 
     /** 按原文查整段正文译文：作品简介在榜单、详情、书架键不同，同一段原文只翻一次。 */
     fun cachedBodyTextBySource(source: String): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-        return synchronized(bodySourceCache) { bodySourceCache[trimmed] }?.takeIf { it.isNotBlank() }
+        val trimmed = normalizeText(source) ?: return null
+        bodySourceCache.get(trimmed)?.takeIf { it.isNotBlank() }?.let { return it }
+        wantBodySource(trimmed)
+        return null
     }
 
     /**
@@ -878,14 +1131,17 @@ object AutoTranslate {
             val text = parts[index].trim()
             if (text.isEmpty()) return@forEachIndexed
             // 同一段原文在榜单、详情、书架用的是不同的键：按原文登记一份，谁先翻完谁算数
-            synchronized(bodySourceCache) { bodySourceCache[source] = text }
-            keyedBySource[source]?.forEach { key ->
-                synchronized(bodyTextCache) { bodyTextCache[key] = text }
-                persistLong(key, text)
+            bodySourceCache.put(source, text)
+            val keys = keyedBySource[source].orEmpty()
+            val rows = ArrayList<Pair<String, String>>(keys.size)
+            keys.forEach { key ->
+                bodyTextCache.put(key, text)
                 result[key] = text
+                rows += key to text
             }
+            persistLong(rows, source)
         }
-        if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        if (result.isNotEmpty()) bumpRevision()
         // 只把真正翻到的键记为成功：一条请求里成了一半时，剩下的那些仍算失败，
         // 上层才能把漏掉的几条挑出来重发，而不是整批记成功让它们继续挂原文
         bodyStatus.succeed(result.keys.toList())
@@ -1185,13 +1441,13 @@ object AutoTranslate {
         }
         // 头部译文一并登记到原文索引：榜单、参赛作品卡换个键读同一段时直接命中
         if (title.isNotBlank()) {
-            synchronized(shortSourceCache) { shortSourceCache[title.trim()] = newTitle }
+            normalizeText(title)?.let { shortSourceCache.put(it, newTitle) }
         }
         if (catchphrase.isNotBlank() && newCatch.isNotBlank()) {
-            synchronized(shortSourceCache) { shortSourceCache[catchphrase.trim()] = newCatch }
+            normalizeText(catchphrase)?.let { shortSourceCache.put(it, newCatch) }
         }
         if (introduction.isNotBlank() && newIntro.isNotBlank()) {
-            synchronized(bodySourceCache) { bodySourceCache[introduction.trim()] = newIntro }
+            normalizeText(introduction)?.let { bodySourceCache.put(it, newIntro) }
         }
         return Result.success(
             TranslatedHeader(
@@ -1346,52 +1602,53 @@ object AutoTranslate {
         }
     }
 
-    /** 卡片短文本落库：一条文本一行，来源用 text:键 标出来，清缓存时一起清。 */
-    private fun persistShort(key: String, text: String) {
+    /**
+     * 卡片短文本落库：一条文本一行，来源用 text:键 标出来，清缓存时一起清。
+     *
+     * 同一段原文对应的几个键合成一次 upsert：一批几十条译文只写一个事务。
+     * 缓存可能有几百万行、几个索引，一条一个事务在后台也是白扔 I/O。
+     */
+    private fun persistShort(entries: List<Pair<String, String>>, source: String) {
+        if (entries.isEmpty()) return
         val dao = cacheDao ?: return
-        val origin = "text:$key"
+        val fingerprint = sourceFingerprint(source)
         val now = System.currentTimeMillis()
-        ioScope.launch {
-            runCatching {
-                dao.upsertAll(
-                    listOf(
-                        TranslationCacheEntity(
-                            cacheKey = "$KIND_SHORT:$key",
-                            kind = KIND_SHORT,
-                            origin = origin,
-                            translated = text,
-                            charCount = text.length,
-                            createdAt = now,
-                            accessedAt = now,
-                        ),
-                    ),
-                )
-            }
+        statsCache = null
+        val rows = entries.map { (key, text) ->
+            TranslationCacheEntity(
+                cacheKey = "$KIND_SHORT:$key",
+                kind = KIND_SHORT,
+                origin = "text:$key",
+                translated = text,
+                charCount = text.length,
+                createdAt = now,
+                accessedAt = now,
+                sourceHash = fingerprint,
+            )
         }
+        ioScope.launch { runCatching { dao.upsertAll(rows) } }
     }
 
-    /** 整段正文落库：一条文本一行，来源用 event:键 标出来，清缓存时一起清。 */
-    private fun persistLong(key: String, text: String) {
+    /** 整段正文落库：一条文本一行，来源用 event:键 标出来，清缓存时一起清；同批合成一个事务。 */
+    private fun persistLong(entries: List<Pair<String, String>>, source: String) {
+        if (entries.isEmpty()) return
         val dao = cacheDao ?: return
-        val origin = "event:$key"
+        val fingerprint = sourceFingerprint(source)
         val now = System.currentTimeMillis()
-        ioScope.launch {
-            runCatching {
-                dao.upsertAll(
-                    listOf(
-                        TranslationCacheEntity(
-                            cacheKey = "$KIND_EVENT_BODY:$key",
-                            kind = KIND_EVENT_BODY,
-                            origin = origin,
-                            translated = text,
-                            charCount = text.length,
-                            createdAt = now,
-                            accessedAt = now,
-                        ),
-                    ),
-                )
-            }
+        statsCache = null
+        val rows = entries.map { (key, text) ->
+            TranslationCacheEntity(
+                cacheKey = "$KIND_EVENT_BODY:$key",
+                kind = KIND_EVENT_BODY,
+                origin = "event:$key",
+                translated = text,
+                charCount = text.length,
+                createdAt = now,
+                accessedAt = now,
+                sourceHash = fingerprint,
+            )
         }
+        ioScope.launch { runCatching { dao.upsertAll(rows) } }
     }
 
     /** 打开一话之前调用：把库里的译文灌进内存，界面照旧同步取。 */
@@ -1414,7 +1671,7 @@ object AutoTranslate {
             episodeId,
             TranslatedEpisode(title = title, text = body, comments = comments),
         )
-        revision.intValue = revision.intValue + 1
+        bumpRevision()
     }
 
     /** 打开作品页之前调用：把库里的标题、宣传语、简介灌进内存。 */
@@ -1432,7 +1689,7 @@ object AutoTranslate {
             introduction = textOf("intro"),
         )
         synchronized(headerCache) { headerCache[workId] = value }
-        revision.intValue = revision.intValue + 1
+        bumpRevision()
     }
 
     /**
@@ -1445,7 +1702,7 @@ object AutoTranslate {
         val wanted = keys.map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .filter { cachedShortText(it) == null }
+            .filter { shortTextCache.get(it) == null }
         if (wanted.isEmpty()) return
         // 一屏几十条键逐条查库，光是「载入缓存」就要几百毫秒：一次 IN 查完再灌内存
         val rows = runCatching { dao.findByKeys(wanted.map { "$KIND_SHORT:$it" }) }
@@ -1457,10 +1714,10 @@ object AutoTranslate {
             val key = row.origin.removePrefix("text:")
             val text = row.translated.trim()
             if (key.isEmpty() || text.isEmpty()) return@forEach
-            synchronized(shortTextCache) { shortTextCache[key] = text }
+            shortTextCache.put(key, text)
             loaded = true
         }
-        if (loaded) revision.intValue = revision.intValue + 1
+        if (loaded) bumpRevision()
     }
 
     /** 打开企划详情之前调用：把库里已经翻好的整段正文灌进内存，不发任何请求。 */
@@ -1469,7 +1726,7 @@ object AutoTranslate {
         val wanted = keys.map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .filter { cachedBodyText(it) == null }
+            .filter { bodyTextCache.get(it) == null }
         if (wanted.isEmpty()) return
         // 同短文本：一次 IN 查回来，不再逐键各发一条 SQL
         val rows = runCatching { dao.findByKeys(wanted.map { "$KIND_EVENT_BODY:$it" }) }
@@ -1481,16 +1738,27 @@ object AutoTranslate {
             val key = row.origin.removePrefix("event:")
             val text = row.translated.trim()
             if (key.isEmpty() || text.isEmpty()) return@forEach
-            synchronized(bodyTextCache) { bodyTextCache[key] = text }
+            bodyTextCache.put(key, text)
             loaded = true
         }
-        if (loaded) revision.intValue = revision.intValue + 1
+        if (loaded) bumpRevision()
     }
 
-    /** 缓存占用（字符数）与条数，供设置页展示。 */
+    /**
+     * 缓存占用（字符数）与条数，供设置页展示。
+     *
+     * 库里的译文可能上亿字、几百万行，每次都 SUM 全表要好几秒；这里给个短时效快照，
+     * 反复进设置页直接拿上次结果，写缓存时作废。
+     */
     suspend fun cacheStats(): Pair<Int, Int> {
-        val dao = cacheDao ?: return 0 to 0
-        return runCatching { dao.totalChars() to dao.count() }.getOrDefault(0 to 0)
+        val now = SystemClock.elapsedRealtime()
+        statsCache?.let { cached -> if (now - statsAt < STATS_TTL_MS) return cached }
+        val dao = cacheDao ?: return statsCache ?: (0 to 0)
+        val fresh = runCatching { dao.totalChars() to dao.count() }.getOrNull()
+            ?: return statsCache ?: (0 to 0)
+        statsCache = fresh
+        statsAt = SystemClock.elapsedRealtime()
+        return fresh
     }
 
     /** 清空全部翻译缓存。 */
@@ -1500,11 +1768,19 @@ object AutoTranslate {
         synchronized(episodeCache) { episodeCache.clear() }
         synchronized(episodeTitleCache) { episodeTitleCache.clear() }
         synchronized(headerCache) { headerCache.clear() }
-        synchronized(shortTextCache) { shortTextCache.clear() }
-        synchronized(bodyTextCache) { bodyTextCache.clear() }
+        shortTextCache.clear()
+        bodyTextCache.clear()
+        // 原文索引也带译文，不清的话改完翻译风格还会命中旧风格的译文
+        shortSourceCache.clear()
+        bodySourceCache.clear()
+        wantedShortKeys.clear()
+        wantedBodyKeys.clear()
+        wantedShortSources.clear()
+        wantedBodySources.clear()
+        statsCache = null
         shortStatus.clear()
         bodyStatus.clear()
-        revision.intValue = revision.intValue + 1
+        bumpRevision()
     }
 
 }

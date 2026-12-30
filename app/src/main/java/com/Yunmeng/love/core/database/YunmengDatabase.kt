@@ -37,7 +37,7 @@ import androidx.sqlite.execSQL
         GraphEdgeEntity::class,
         TranslationCacheEntity::class,
 ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -195,6 +195,24 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v7 -> v8：翻译缓存表新增原文指纹列与 (kind, source_hash) 索引。
+         *
+         * 译文可能上亿字、几百万行，按原文查找不能再靠全表扫；有了这列索引，
+         * 冷启动、跨页面读同一段原文都是一次索引命中，不必重翻也不必先把整段原文塞进 SQL。
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE `translation_cache` ADD COLUMN `source_hash` TEXT NOT NULL DEFAULT ''",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_translation_cache_kind_source_hash` " +
+                        "ON `translation_cache` (`kind`, `source_hash`)",
+                )
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -211,7 +229,15 @@ abstract class YunmengDatabase : RoomDatabase() {
         fun create(context: Context): YunmengDatabase =
             Room.databaseBuilder(context.applicationContext, YunmengDatabase::class.java, DB_NAME)
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                )
                 .build()
     }
 }

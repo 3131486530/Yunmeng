@@ -17,6 +17,14 @@ interface TranslationCacheDao {
     @Query("SELECT * FROM translation_cache WHERE cache_key IN (:keys)")
     suspend fun findByKeys(keys: List<String>): List<TranslationCacheEntity>
 
+    /**
+     * 按原文指纹取译文：同一段日文不管在哪个页面用哪个键翻过，都能命中同一份。
+     *
+     * 命中走 (kind, source_hash) 索引，表里放上亿字、几百万行也只扫到这几条。
+     */
+    @Query("SELECT * FROM translation_cache WHERE kind = :kind AND source_hash IN (:hashes)")
+    suspend fun findBySourceHashes(kind: String, hashes: List<String>): List<TranslationCacheEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TranslationCacheEntity>)
 
