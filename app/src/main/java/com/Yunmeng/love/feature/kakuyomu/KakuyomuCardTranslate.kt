@@ -233,7 +233,11 @@ internal fun rememberBodyCardText(key: String, source: String): String {
  * 把当前一屏的标题与作者名合成一次请求，避免每张卡各发一次把榜首挤到后面。
  */
 @Composable
-internal fun CardTextPrefetcher(items: List<Pair<String, String>>) {
+internal fun CardTextPrefetcher(
+    items: List<Pair<String, String>>,
+    /** items 前几条是用户正盯着的那一段（顶部标题、赛事名），先单独发一批，不等冷却。 */
+    priorityCount: Int = 0,
+) {
     if (items.isEmpty()) return
     val application = LocalContext.current.applicationContext as YunmengApplication
     val settingsFlow = remember(application) {
@@ -286,6 +290,7 @@ internal fun CardTextTranslator(
             client = application.container.translateClient,
             settings = ready,
             items = items,
+            priorityCount = priorityCount,
         )
     }
 }
