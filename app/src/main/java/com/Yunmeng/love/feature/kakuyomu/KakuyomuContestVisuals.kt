@@ -1,0 +1,153 @@
+package com.Yunmeng.love.feature.kakuyomu
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.Yunmeng.love.R
+import com.Yunmeng.love.core.image.YunmengImageLoader
+import com.Yunmeng.love.core.kakuyomu.KakuyomuContestStatus
+
+/** 首页入口卡：和书籍化入口同一种卡片语言，图标换成奖杯。 */
+@Composable
+fun ContestEntryCard(onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.EmojiEvents,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(6.dp).size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.kakuyomu_contest_list_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.kakuyomu_contest_list_entry_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 赛场图：width 传 null 时铺满可用宽度、按原图比例整张显示；没有图或地址不合法时留灰块，卡片高度不跳。 */
+@Composable
+internal fun ContestPoster(url: String, width: Dp? = null, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val imageLoader = remember(context) { YunmengImageLoader.get(context) }
+    val target = url.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    // 整宽时按原图比例完整显示，不裁边、不留灰底；有定宽的海报位仍按海报比例裁切铺满。
+    val sizeModifier = if (width == null) {
+        Modifier
+            .fillMaxWidth()
+            .then(if (target == null) Modifier.aspectRatio(POSTER_ASPECT) else Modifier)
+    } else {
+        Modifier.width(width).aspectRatio(POSTER_ASPECT)
+    }
+    Box(
+        modifier = modifier
+            .then(sizeModifier)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.EmojiEvents,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+            modifier = Modifier.fillMaxSize(0.34f),
+        )
+        if (target != null) {
+            AsyncImage(
+                model = target,
+                imageLoader = imageLoader,
+                contentDescription = null,
+                modifier = if (width == null) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+                contentScale = if (width == null) ContentScale.Fit else ContentScale.Crop,
+            )
+        }
+    }
+}
+
+/** 状态角标：报名中用第三色、评选用第二色，和站点的两个色块一个意思，但不叠在一起。 */
+@Composable
+internal fun ContestStatusBadge(status: KakuyomuContestStatus) {
+    val (label, container, content) = when (status) {
+        KakuyomuContestStatus.Applying -> Triple(
+            stringResource(R.string.kakuyomu_contest_status_applying),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        KakuyomuContestStatus.Selecting -> Triple(
+            stringResource(R.string.kakuyomu_contest_status_selecting),
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        KakuyomuContestStatus.Announced -> Triple(
+            stringResource(R.string.kakuyomu_contest_status_announced),
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Surface(color = container, shape = RoundedCornerShape(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+        )
+    }
+}
