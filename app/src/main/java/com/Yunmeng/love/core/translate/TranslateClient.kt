@@ -2,7 +2,6 @@ package com.Yunmeng.love.core.translate
 
 import android.os.SystemClock
 import com.Yunmeng.love.core.net.YunmengHttp
-import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -36,21 +35,20 @@ class TranslateClient(
     private val gate = Mutex()
 
     /**
-     * 限流改成「令牌桶 + 最近一分钟滚动计数」，取代以前「整窗 61 秒一次性恢复」的做法。
+     * 限流按「固定窗口 + 整窗突发」做，替代上一版「按额度匀开、每 6.7 秒一次」的做法。
      *
-     * 以前 9 次/分是这样跑的：一上来把 9 次全放完，之后所有请求一起挂到第 61 秒才动，
-     * 这期间新滚到的一屏内容也只能干等——用户看到的就是「翻两屏突然卡一分钟，然后一下全出来」。
-     * 现在按 60 秒除以额度匀开发牌（9 次/分就是每 6.7 秒一次），总量不变，
-     * 但等待粒度从「最多一分钟」变成「最多一拍」，翻页、进详情都是几秒内就上桌。
-     * 桶里只留 [BURST_TOKENS] 个令牌：首屏要连发标题、短文本、正文几批时不用一个个等，
-     * 又不至于把一分钟的额度一次性打光。滚动计数兜底，任何时候都不会超过每分钟上限。
+     * 额度本身就是每分钟 N 次：从本轮第一个请求发出的那一刻起算，满 [WINDOW_MILLIS] 后整窗恢复满额，
+     * 中间不会按秒一个个补。所以窗口里只要还有名额就立刻连发——首屏要发几批就几批发出去，
+     * 一个请求都不用先等 6 秒多；用完才挂起等这一窗结束，醒来再继续连发。
+     * 名额花在哪儿由优先级决定：首屏（顶栏标题、当前一屏正文）先拿，低优先级看到有人在等首屏就让一拍，
+     * 省得队尾预取把额度吃干净、用户正看的那段反而得等一整个窗口。
+     *
+     * [windowStartMillis] 是本轮窗口的起点：第一个请求发出的时刻，之后每满一个窗口整体重置；
+     * [windowCount] 是本窗口内已经放行的请求数，到每分钟额度就停，等下一窗。
      */
-    private var tokens = BURST_TOKENS.toDouble()
+    private var windowStartMillis = 0L
 
-    private var refillAtMillis = 0L
-
-    /** 最近一分钟内每次请求的时刻，超出额度就先不发。 */
-    private val slotStamps = ArrayDeque<Long>()
+    private var windowCount = 0
 
     /** 服务端明确说过「太频繁」时的惩罚时刻：这之前不发新请求，免得越撞越久。 */
     private var penaltyUntilMillis = 0L
@@ -89,8 +87,8 @@ class TranslateClient(
             if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) return outcome
             attempt++
             // 以前重试是不经闸门直接再发一次：限额 9 次/分的时候，一次重试就把这分钟打穿，
-            // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，按节拍来。
-            if (isRateLimitError(error)) penalize(settings)
+            // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，和正常请求一样排队。
+            if (isRateLimitError(error)) penalize()
         }
     }
 
@@ -126,8 +124,8 @@ class TranslateClient(
     /**
      * 抢一个请求名额。
      *
-     * 名额够用时立刻返回 null；名额用完则挂起，等当前窗口满 61 秒后再放行。
-     * 计时起点是本轮第一次请求发出的时刻，因此不会出现「越排队越慢」的漂移。
+     * 名额够用时立刻返回 null，连续几次调用就连续放行（整窗突发）；名额用完则挂起，
+     * 等当前窗口满 [WINDOW_MILLIS] 整窗恢复后再放行。计时起点是本轮第一次请求发出的时刻。
      */
     private suspend fun awaitSlot(
         settings: TranslateSettings,
@@ -136,37 +134,27 @@ class TranslateClient(
     ): TranslateException? {
         if (!settings.rateLimited) return null
         val limit = settings.requestsPerMinute
-        val interval = intervalMillis(settings)
         if (priority) waitingHigh.incrementAndGet()
         var notified = false
         try {
             while (true) {
                 val waitMillis = gate.withLock {
                     val now = SystemClock.elapsedRealtime()
-                    // 滚动窗口：一分钟前的请求不再占额度
-                    while (slotStamps.isNotEmpty() && now - slotStamps.first() >= WINDOW_MILLIS) {
-                        slotStamps.removeFirst()
-                    }
-                    // 按流逝时间补令牌，余数留在 refillAt 里，不因为一次空闲就把令牌攒满
-                    var elapsed = now - refillAtMillis
-                    if (refillAtMillis == 0L || elapsed < 0L) {
-                        refillAtMillis = now
-                        elapsed = 0L
-                    } else if (elapsed >= interval) {
-                        val gained = (elapsed / interval).toInt()
-                        tokens = (tokens + gained).coerceAtMost(BURST_TOKENS.toDouble())
-                        refillAtMillis = now - (elapsed - gained.toLong() * interval)
+                    // 固定窗口：起点是本轮第一个请求，满一个窗口整窗重置；惩罚期内不动窗口
+                    if (now >= penaltyUntilMillis &&
+                        (windowStartMillis == 0L || now - windowStartMillis >= WINDOW_MILLIS)
+                    ) {
+                        windowStartMillis = now
+                        windowCount = 0
                     }
                     when {
                         now < penaltyUntilMillis -> penaltyUntilMillis - now
-                        tokens < 1.0 -> (refillAtMillis + interval - now).coerceAtLeast(MIN_WAIT_MILLIS)
-                        slotStamps.size >= limit ->
-                            (slotStamps.first() + WINDOW_MILLIS - now).coerceAtLeast(MIN_WAIT_MILLIS)
-                        // 有人在等首屏的名额：这一拍让给他，下一拍再来
+                        windowCount >= limit ->
+                            (windowStartMillis + WINDOW_MILLIS - now).coerceAtLeast(MIN_WAIT_MILLIS)
+                        // 还有名额，但有人在等首屏：这一圈让给他，马上再来
                         !priority && waitingHigh.get() > 0 -> HIGH_YIELD_MILLIS
                         else -> {
-                            tokens -= 1.0
-                            slotStamps.addLast(now)
+                            windowCount += 1
                             0L
                         }
                     }
@@ -176,25 +164,22 @@ class TranslateClient(
                     notified = true
                     onQueued?.invoke(waitMillis)
                 }
-                delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + SLOT_JITTER_MILLIS)
+                // 高优先级压着窗口边界立刻发；低优先级多等一丁点，免得一窗刚重置就被预取挤满
+                delay(waitMillis.coerceAtMost(WINDOW_MILLIS) + if (priority) 0L else SLOT_JITTER_MILLIS)
             }
         } finally {
             if (priority) waitingHigh.decrementAndGet()
         }
     }
 
-    /** 一拍的时长：60 秒摊到每分钟额度上；额度很大时兜一个下限，不要一秒发几十个。 */
-    private fun intervalMillis(settings: TranslateSettings): Long =
-        (WINDOW_MILLIS_SHORT / settings.requestsPerMinute.coerceAtLeast(1))
-            .coerceAtLeast(MIN_INTERVAL_MILLIS)
-
-    /** 服务端说太频繁时先退两拍、把令牌清零，避免拿仅剩的额度继续撞。 */
-    private suspend fun penalize(settings: TranslateSettings) {
+    /** 服务端说太频繁时直接退掉整个当前窗口：惩罚期内不发，惩罚结束整窗满额，不拿仅剩的额度继续撞。 */
+    private suspend fun penalize() {
         gate.withLock {
             val now = SystemClock.elapsedRealtime()
-            penaltyUntilMillis = maxOf(penaltyUntilMillis, now + intervalMillis(settings) * 2)
-            tokens = 0.0
-            refillAtMillis = now
+            val until = now + WINDOW_MILLIS
+            penaltyUntilMillis = maxOf(penaltyUntilMillis, until)
+            windowStartMillis = until
+            windowCount = 0
         }
     }
 
@@ -330,22 +315,13 @@ class TranslateClient(
         /** 每分钟窗口按 61 秒算，比整分多 1 秒，避免与服务端的整分窗口错位。 */
         const val WINDOW_MILLIS = 61_000L
 
-        /** 发牌间隔按 60 秒摊：留一秒余量给网络抖动，免得压着服务端的整分边界被判超频。 */
-        private const val WINDOW_MILLIS_SHORT = 60_000L
-
-        /** 一次最多攒几个令牌：够首屏连发几批，又不至于把一分钟额度一口气打光。 */
-        private const val BURST_TOKENS = 2
-
-        /** 发牌间隔下限：额度调到很大时也要有个最小间隔。 */
-        private const val MIN_INTERVAL_MILLIS = 200L
-
         /** 等名额的最小轮询间隔。 */
         private const val MIN_WAIT_MILLIS = 50L
 
         /** 让位一次的长度：低优先级把这一拍让给等首屏的高优先级请求。 */
         private const val HIGH_YIELD_MILLIS = 120L
 
-        /** 压着边界发容易被判成连续请求，加一点点抖动。 */
+        /** 低优先级在窗口重置后再多等一丁点，避免预取和首屏一起挤满新窗口。 */
         private const val SLOT_JITTER_MILLIS = 20L
 
         /** 一次翻译最多发几次请求（含首次）：临时故障救一次就够，再多就是白烧额度。 */
