@@ -54,11 +54,13 @@ fun KakuyomuUserEventDetailScreen(
             userEventBodyText(eventId, "notice$index", notice)
         }
     }
-    // 企划正文一屏翻一次；参加作品的卡片短文本另算一次，两者都走同一个每分钟限额
+    // 企划正文一屏翻一次；头部与参加作品的卡片短文本合成同一批，
+    // 进详情页只占两次额度，不用排三次队。
     BodyTextTranslator(userEventBodyTexts(detail))
-    CardTextTranslator(userEventDetailCardTexts(state.event, state.works))
-    // 标题与正文之间的主办方与状态标签单独一批，同一通道排队
-    CardTextTranslator(userEventHeadTexts(state.detail))
+    CardTextTranslator(
+        (userEventDetailCardTexts(state.event, state.works) + userEventHeadTexts(state.detail))
+            .distinctBy { it.first },
+    )
 
     // 顶部工具栏的企划标题和卡片标题共用同一个键：进页面时先出原文，译文落库就换字
     val headerEventTitle = rememberCardText(

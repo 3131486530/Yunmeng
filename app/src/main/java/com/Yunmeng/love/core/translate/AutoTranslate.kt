@@ -318,8 +318,15 @@ object AutoTranslate {
         synchronized(headerCache) { headerCache[workId] }
 
     fun storeHeader(workId: String, value: TranslatedHeader) {
-        synchronized(headerCache) { headerCache[workId] = value }
-        persistHeader(workId, value)
+        // 整块翻译与分段降级可能先后落库，空段不要抹掉已经翻好的旧译文
+        val previous = cachedHeader(workId)
+        val merged = TranslatedHeader(
+            title = value.title.ifBlank { previous?.title.orEmpty() },
+            catchphrase = value.catchphrase.ifBlank { previous?.catchphrase.orEmpty() },
+            introduction = value.introduction.ifBlank { previous?.introduction.orEmpty() },
+        )
+        synchronized(headerCache) { headerCache[workId] = merged }
+        persistHeader(workId, merged)
         revision.intValue = revision.intValue + 1
     }
 
@@ -715,6 +722,52 @@ object AutoTranslate {
                 } else {
                     parts[2].trim().ifEmpty { introduction }
                 },
+            ),
+        )
+    }
+
+    /** 头部三段合成一次请求因简介过长失败时的降级：标题与宣传语走短文本批量，
+     *  简介单独走整段正文通道，各拿一份译文后合成同一个头部缓存，缺的段沿用旧缓存。 */
+    suspend fun translateHeaderInParts(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        workId: String,
+        title: String,
+        catchphrase: String,
+        introduction: String,
+    ): Result<TranslatedHeader> {
+        val titleKey = "header:part:title:" + workId
+        val catchKey = "header:part:catch:" + workId
+        val introKey = "header:part:intro:" + workId
+        val shortItems = buildList {
+            if (title.isNotBlank() && needsShortTranslation(title)) add(titleKey to title.trim())
+            if (catchphrase.isNotBlank() && needsShortTranslation(catchphrase)) {
+                add(catchKey to catchphrase.trim())
+            }
+        }
+        val shortTexts = if (shortItems.isEmpty()) {
+            emptyMap()
+        } else {
+            translateShortTexts(client, settings, shortItems).getOrElse { emptyMap() }
+        }
+        val introTexts = if (introduction.isNotBlank() && needsTranslation(introduction)) {
+            translateLongTexts(client, settings, listOf(introKey to introduction.trim()))
+                .getOrElse { emptyMap() }
+        } else {
+            emptyMap()
+        }
+        val previous = cachedHeader(workId)
+        val translatedTitle = shortTexts[titleKey]?.takeIf { it.isNotBlank() }
+        val translatedCatch = shortTexts[catchKey]?.takeIf { it.isNotBlank() }
+        val translatedIntro = introTexts[introKey]?.takeIf { it.isNotBlank() }
+        if (translatedTitle == null && translatedCatch == null && translatedIntro == null) {
+            return Result.failure(TranslateException("头部降级翻译也没有拿到译文"))
+        }
+        return Result.success(
+            TranslatedHeader(
+                title = translatedTitle ?: previous?.title.orEmpty(),
+                catchphrase = translatedCatch ?: previous?.catchphrase.orEmpty(),
+                introduction = translatedIntro ?: previous?.introduction.orEmpty(),
             ),
         )
     }

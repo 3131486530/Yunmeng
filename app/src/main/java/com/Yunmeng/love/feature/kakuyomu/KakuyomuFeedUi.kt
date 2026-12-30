@@ -53,6 +53,10 @@ internal fun FeedBody(
     }
     val listState = rememberLazyListState()
     val visible = state.visible
+    // 当前这一屏的标题与作者名一次批量翻完：卡片里不再逐条发请求，
+    // 一屏只占一次额度，第一名也不会因为多张卡抢额度而漏翻或排在后面。
+    val feedStart = listState.firstVisibleItemIndex.coerceIn(0, (visible.size - 1).coerceAtLeast(0))
+    CardTextPrefetcher(workFeedCardTexts(visible.drop(feedStart).take(10)))
     PullToRefreshBox(
         isRefreshing = state.loading && state.works.isNotEmpty(),
         onRefresh = onRefresh,

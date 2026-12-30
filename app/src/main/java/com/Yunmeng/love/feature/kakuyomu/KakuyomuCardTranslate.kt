@@ -80,6 +80,13 @@ internal fun contestDepartmentDescKey(slug: String, number: Int): String =
 /** 出版物卡片标题的缓存键。 */
 internal fun publicationTitleKey(id: String): String = PUBLICATION_KEY_PREFIX + "title:" + id
 
+/** 书籍化全部作品列表作者行的缓存键：多作者拼成一行，按作品 id 建键。 */
+internal fun publicationAuthorsTextKey(id: String): String = PUBLICATION_KEY_PREFIX + "authors:" + id
+
+/** 榜单与搜索结果卡片标题的缓存键：与作品页头部译文分开存，
+ *  免得只翻标题时把作品页的宣传语、简介一起盖成空。 */
+internal fun workListTitleKey(workId: String): String = "workcard:title:" + workId
+
 /** 作品目录里卷名/章分组标题的缓存键。 */
 internal fun chapterTitleKey(workId: String, title: String): String =
     "chapter:" + workId + ":" + title.trim()
@@ -182,6 +189,35 @@ internal fun rememberCardText(key: String, source: String): String {
  * 一次页面只花一次请求额度；和正文翻译共用同一个每分钟限额，超了由 TranslateClient 排队等待。
  * 译文落地后 revision 自增，卡片自己换字，这里不需要再持有结果。
  */
+/**
+ * 只预取、不渲染任何界面的批量翻译：榜单这类由卡片各自排版的地方用它，
+ * 把当前一屏的标题与作者名合成一次请求，避免每张卡各发一次把榜首挤到后面。
+ */
+@Composable
+internal fun CardTextPrefetcher(items: List<Pair<String, String>>) {
+    if (items.isEmpty()) return
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settingsFlow = remember(application) {
+        application.container.translatePreferences.settings.map<TranslateSettings, TranslateSettings?> { it }
+    }
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = null)
+    val signature = remember(items) {
+        items.joinToString(separator = "\u0001") { (key, source) -> "$key=$source" }
+    }
+    LaunchedEffect(signature, settings?.configured) {
+        val ready = settings ?: return@LaunchedEffect
+        if (!ready.configured) return@LaunchedEffect
+        AutoTranslate.preloadShortTexts(items.map { it.first })
+        items.chunked(SHORT_BATCH_SIZE).forEach { chunk ->
+            AutoTranslate.translateShortTexts(
+                client = application.container.translateClient,
+                settings = ready,
+                items = chunk,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun CardTextTranslator(items: List<Pair<String, String>>) {
     val application = LocalContext.current.applicationContext as YunmengApplication
@@ -310,6 +346,23 @@ internal fun publicationCardTexts(publications: List<KakuyomuPublication>): List
             }
             if (publication.releaseStateLabel.isNotBlank()) {
                 add(publicationStateKey(publication.id) to publication.releaseStateLabel.trim())
+            }
+            if (publication.authorsText.isNotBlank()) {
+                add(publicationAuthorsTextKey(publication.id) to publication.authorsText.trim())
+            }
+        }
+    }
+
+/** 榜单与搜索结果卡片的文本：首页那一屏的标题、作者名一次批量翻完，
+ *  卡片里不再各自发请求抢限流额度，第一条也不会被挤到后面。 */
+internal fun workFeedCardTexts(works: List<KakuyomuWork>): List<Pair<String, String>> =
+    buildList {
+        works.forEach { work ->
+            if (work.title.isNotBlank()) {
+                add(workListTitleKey(work.id) to work.title.trim())
+            }
+            if (work.author.isNotBlank()) {
+                add(workAuthorNameKey(work.id) to work.author.trim())
             }
         }
     }

@@ -91,7 +91,10 @@ internal fun WallTile(publication: KakuyomuPublication, onClick: () -> Unit) {
         )
         if (publication.authorsText.isNotBlank()) {
             Text(
-                text = publication.authorsText,
+                text = rememberCardText(
+                    publicationAuthorsTextKey(publication.id),
+                    publication.authorsText,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -149,7 +152,10 @@ internal fun CompactRow(publication: KakuyomuPublication, onClick: () -> Unit) {
             )
             if (publication.authorsText.isNotBlank()) {
                 Text(
-                    text = publication.authorsText,
+                    text = rememberCardText(
+                        publicationAuthorsTextKey(publication.id),
+                        publication.authorsText,
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
