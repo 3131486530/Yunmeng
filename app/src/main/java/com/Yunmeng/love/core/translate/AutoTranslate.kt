@@ -75,8 +75,14 @@ object AutoTranslate {
     /** 短文本热层的字符预算：一条短文本几十字，这个预算放得下上万条。 */
     private const val HOT_SHORT_CHARS = 1_000_000L
 
-    /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。界面层按同一口径切批。 */
-    internal const val MAX_SHORT_BATCH = 48
+    /**
+     * 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。界面层按同一口径切批。
+     *
+     * 从 48 提到 96：一屏榜单的标题、作者名、卷名加起来常常七八十条，48 条的口径会让一屏
+     * 拆成两次请求；短文本一条才几十字，96 条的合计字数和一屏简介差不多，写成一批不会
+     * 明显拉长单次耗时，却能把额度从两次压到一次。
+     */
+    internal const val MAX_SHORT_BATCH = 96
 
     /**
      * 整段正文热层的条数上限。
@@ -127,7 +133,7 @@ object AutoTranslate {
     /**
      * 每分钟额度低于这个数就算「额度紧张」。
      *
-     * 9 次/分时一拍就是 6.7 秒：一次失败如果按「整批 → 拆半 → 逐条」连环重试，
+     * 一整窗只有九个名额：一次失败如果按「整批 → 拆半 → 逐条」连环重试，
      * 会一口气烧掉三四个名额，用户这一屏反而更慢，还容易被服务端判超频。
      * 这种情况下失败就认，等失败冷却过后按界面请求重来，把额度留给首屏。
      */
@@ -813,9 +819,9 @@ object AutoTranslate {
                 preloadShortTexts(wanted.map { it.first })
                 // 同一段原文可能在别的页面用别的键翻过，只按键查会漏，这里按原文再查一遍
                 preloadBySource(wanted.map { it.second })
-                // 排在最前面的几条是用户正盯着的那一段（作品页头部标题、赛事名），
-                // 它们不等冷却、单独先发一批：以前和目录、卡片一起排在队尾，
-                // 一屏几十条时最该翻的那一条反而最后才轮到，顶栏就一直停在日文。
+                // 排在最前面的几条是用户正盯着的那一段（作品页头部标题、赛事名）：
+                // 以前和目录、卡片一起排在队尾，一屏几十条时最该翻的那一条反而最后才轮到，
+                // 顶栏就一直停在日文。现在它们排在批首，并且所在那一批标成高优先级去抢名额。
                 val head = mutableListOf<Pair<String, String>>()
                 val tail = mutableListOf<Pair<String, String>>()
                 wanted.forEachIndexed { index, pair ->
@@ -834,19 +840,21 @@ object AutoTranslate {
                 }
                 // 滚动会让同一屏反复提交，这里只让第一次排进队列
                 val freshHead = synchronized(queuedShortKeys) { head.filter { queuedShortKeys.add(it.first) } }
-                if (freshHead.isNotEmpty()) {
-                    queued += freshHead
+                val fresh = synchronized(queuedShortKeys) { tail.filter { queuedShortKeys.add(it.first) } }
+                queued += freshHead
+                queued += fresh
+                // 名额比速度更稀缺：head 与 tail 不再各发一次请求。
+                // 以前 head（首屏那 1~4 条）单独一批、tail 再一批，一屏固定烧两次额度；
+                // 而 head 单独发只让那几条早回几百毫秒，整屏却要多等一整个来回。
+                // 现在按顺序切块：第一块天然含首屏条目并标成高优先级去抢名额，
+                // 一屏装得进一块就只花一次请求。
+                (freshHead + fresh).chunked(MAX_SHORT_BATCH).forEachIndexed { index, chunk ->
                     translateShortTexts(
                         client = client,
                         settings = settings,
-                        items = freshHead,
-                        priority = true,
+                        items = chunk,
+                        priority = index == 0 && freshHead.isNotEmpty(),
                     )
-                }
-                val fresh = synchronized(queuedShortKeys) { tail.filter { queuedShortKeys.add(it.first) } }
-                queued += fresh
-                fresh.chunked(MAX_SHORT_BATCH).forEach { chunk ->
-                    translateShortTexts(client = client, settings = settings, items = chunk)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -887,21 +895,17 @@ object AutoTranslate {
                         needsTranslation(source)
                 }
                 queued += synchronized(queuedBodyKeys) { fresh.filter { queuedBodyKeys.add(it.first) } }
-                // 首屏那几条先走一批，剩下的再排：别让用户第一眼盯着的正文跟队尾一起等
-                val headSize = priorityCount.coerceIn(0, queued.size)
-                val head = queued.take(headSize)
-                val tail = queued.drop(headSize)
-                if (head.isNotEmpty()) {
-                    translateLongTexts(
-                        client = client,
-                        settings = settings,
-                        items = head,
-                        priority = true,
-                    )
-                }
-                if (tail.isNotEmpty()) {
-                    translateLongTexts(client = client, settings = settings, items = tail)
-                }
+                // 名额比速度更稀缺：首屏那几条不再单独发一批。
+                // 以前 head（常常只有 1 条简介）先发一次、tail 再发一次，一屏正文固定烧两次额度，
+                // 而 head 单独发只让它早回一点，剩下的仍要再等一个来回。
+                // 现在整屏一次交给 translateLongTexts：它内部按条数与字数切块，
+                // 第一块天然含首屏条目并由 priority 标成高优先级，一屏装得下就只花一次请求。
+                translateLongTexts(
+                    client = client,
+                    settings = settings,
+                    items = queued,
+                    priority = priorityCount > 0,
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -1063,8 +1067,9 @@ object AutoTranslate {
         // 分批之后每一批各自兜底：某一批对不齐不会连累其它批，已经翻好的段落照样上屏
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
-        parts.forEach { part ->
-            runBodyWithFallback(client, settings, part, priority)
+        parts.forEachIndexed { index, part ->
+            // 只有第一块算「用户正盯着的那一屏」，后面的高优先级会让队尾预取白占名额
+            runBodyWithFallback(client, settings, part, priority && index == 0)
                 .onSuccess { merged.putAll(it) }
                 .onFailure { lastError = it }
         }
