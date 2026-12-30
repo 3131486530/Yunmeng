@@ -93,9 +93,12 @@ internal fun UserEventCard(event: KakuyomuUserEvent, onClick: () -> Unit) {
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val title = rememberCardText(userEventTitleKey(event.id), event.title)
+            val deadlineNote = rememberCardText(userEventDeadlineKey(event.id), event.deadlineNote)
+            val briefDescription = rememberCardText(userEventBriefKey(event.id), event.briefDescription)
             Row(verticalAlignment = Alignment.Top) {
                 Text(
-                    text = event.title,
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -125,7 +128,7 @@ internal fun UserEventCard(event: KakuyomuUserEvent, onClick: () -> Unit) {
                     Text(
                         text = stringResource(
                             R.string.kakuyomu_user_event_deadline,
-                            event.deadlineNote,
+                            deadlineNote,
                         ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
@@ -136,7 +139,7 @@ internal fun UserEventCard(event: KakuyomuUserEvent, onClick: () -> Unit) {
             }
             if (event.hasDescription) {
                 Text(
-                    text = event.briefDescription,
+                    text = briefDescription,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = EVENT_DESCRIPTION_LINES,
@@ -159,8 +162,13 @@ internal fun UserEventHeadCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val title = rememberCardText(userEventTitleKey(event?.id.orEmpty()), event?.title.orEmpty())
+            val deadlineNote = rememberCardText(
+                userEventDeadlineKey(event?.id.orEmpty()),
+                event?.deadlineNote.orEmpty(),
+            )
             Text(
-                text = event?.title.orEmpty(),
+                text = title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -191,7 +199,7 @@ internal fun UserEventHeadCard(
             }
             if (event != null && event.hasDeadline) {
                 Text(
-                    text = stringResource(R.string.kakuyomu_user_event_deadline, event.deadlineNote),
+                    text = stringResource(R.string.kakuyomu_user_event_deadline, deadlineNote),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -218,7 +226,7 @@ internal fun UserEventWorkCard(work: KakuyomuUserEventWork, onClick: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = work.title,
+                text = rememberCardText(userEventWorkTitleKey(work.workId), work.title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
@@ -244,7 +252,7 @@ internal fun UserEventWorkCard(work: KakuyomuUserEventWork, onClick: () -> Unit)
             }
             if (work.hasIntroduction) {
                 Text(
-                    text = work.briefIntroduction,
+                    text = rememberCardText(userEventWorkIntroKey(work.workId), work.briefIntroduction),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = WORK_INTRODUCTION_LINES,

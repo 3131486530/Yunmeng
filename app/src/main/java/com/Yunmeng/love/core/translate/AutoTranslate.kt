@@ -59,6 +59,12 @@ object AutoTranslate {
     /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。 */
     private const val MAX_SHORT_BATCH = 16
 
+    /** 整段正文缓存条数：一段几千字，只留最近几屏。 */
+    private const val MAX_BODY_ENTRIES = 12
+
+    /** 一次请求最多带几段正文：企划说明、参加方法、注意事项合起来通常不超过这个数。 */
+    private const val MAX_BODY_BATCH = 6
+
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
         "這個們來時說為對麼樣國學實現發覺開關會過還進讓從見聽問題語讀書頁東車門長應與點種動當後經頭給帶話詞無變親錢麗兩"
@@ -89,6 +95,13 @@ object AutoTranslate {
         ): Boolean = size > MAX_SHORT_ENTRIES
     }
 
+    /** 企划说明这类整段正文单独存：一段几千字，不能和短文本挤同一个缓存。 */
+    private val bodyTextCache = object : LinkedHashMap<String, String>(8, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, String>,
+        ): Boolean = size > MAX_BODY_ENTRIES
+    }
+
     /**
      * 译文版本号：有译文落缓存就自增。
      *
@@ -107,6 +120,7 @@ object AutoTranslate {
     private const val KIND_HEADER = "work_header"
     private const val KIND_WORK_TITLE = "work_title"
     private const val KIND_SHORT = "short_text"
+    private const val KIND_EVENT_BODY = "event_body"
 
     /** 正文切片长度：远离 SQLite 单行 2MB 上限，又不会碎得太厉害。 */
     private const val BODY_CHUNK = 12_000
@@ -251,6 +265,67 @@ object AutoTranslate {
             keyedBySource[source]?.forEach { key ->
                 synchronized(shortTextCache) { shortTextCache[key] = text }
                 persistShort(key, text)
+                result[key] = text
+            }
+        }
+        if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
+        return Result.success(result)
+    }
+
+    /** 一段整段正文的译名：翻过就用译文，没翻过就是站点原文。 */
+    fun bodyText(key: String, fallback: String): String = cachedBodyText(key) ?: fallback
+
+    /** 已经翻好的整段正文；还没有译文时返回 null。 */
+    fun cachedBodyText(key: String): String? {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return null
+        return synchronized(bodyTextCache) { bodyTextCache[trimmed] }?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 企划说明这类整段正文合成一次请求：说明、参加方法、注意事项一屏翻一次。
+     *
+     * 只翻还没有译文、并且确实不是简体的那些；条数对不上就整批放弃，正文继续显示原文。
+     * 一次调用只花一次请求额度，和正文、短文本翻译共用同一个每分钟限额，超了由 TranslateClient 排队。
+     */
+    suspend fun translateLongTexts(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        items: List<Pair<String, String>>,
+    ): Result<Map<String, String>> {
+        val pending = items
+            .map { (key, source) -> key.trim() to source.trim() }
+            .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
+            .filter { (key, _) -> cachedBodyText(key) == null }
+            .filter { (_, source) -> needsTranslation(source) }
+            .distinctBy { it.first }
+        if (pending.isEmpty()) return Result.success(emptyMap())
+        val keyedBySource = LinkedHashMap<String, MutableList<String>>()
+        pending.forEach { (key, source) ->
+            keyedBySource.getOrPut(source) { mutableListOf() }.add(key)
+        }
+        val sources = keyedBySource.keys.take(MAX_BODY_BATCH)
+        val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        val instruction = "输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 段彼此独立的正文，" +
+            "每段是活动企划的说明、参加方法或注意事项。请按同样的顺序、同样的分隔行输出 ${sources.size} 段译文，" +
+            "保留每段内部的换行与项目符号，只保留 ${sources.size - 1} 个分隔行，" +
+            "不要合并、拆分或改写分隔行，也不要添加序号、引号与解释。"
+        val translated = client.translate(
+            settings = settings,
+            text = combined,
+            instruction = instruction,
+        ).getOrElse { error -> return Result.failure(error) }
+        val parts = splitSections(translated)
+        if (parts.size != sources.size) {
+            return Result.failure(TranslateException("译文分段没有对齐"))
+        }
+        val result = LinkedHashMap<String, String>()
+        sources.forEachIndexed { index, source ->
+            val text = parts[index].trim()
+            if (text.isEmpty() || text == source) return@forEachIndexed
+            keyedBySource[source]?.forEach { key ->
+                synchronized(bodyTextCache) { bodyTextCache[key] = text }
+                persistLong(key, text)
                 result[key] = text
             }
         }
@@ -557,6 +632,30 @@ object AutoTranslate {
         }
     }
 
+    /** 整段正文落库：一条文本一行，来源用 event:键 标出来，清缓存时一起清。 */
+    private fun persistLong(key: String, text: String) {
+        val dao = cacheDao ?: return
+        val origin = "event:$key"
+        val now = System.currentTimeMillis()
+        ioScope.launch {
+            runCatching {
+                dao.upsertAll(
+                    listOf(
+                        TranslationCacheEntity(
+                            cacheKey = "$KIND_EVENT_BODY:$key",
+                            kind = KIND_EVENT_BODY,
+                            origin = origin,
+                            translated = text,
+                            charCount = text.length,
+                            createdAt = now,
+                            accessedAt = now,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
     /** 打开一话之前调用：把库里的译文灌进内存，界面照旧同步取。 */
     suspend fun preloadEpisode(episodeId: String) {
         val dao = cacheDao ?: return
@@ -620,6 +719,24 @@ object AutoTranslate {
         if (loaded) revision.intValue = revision.intValue + 1
     }
 
+    /** 打开企划详情之前调用：把库里已经翻好的整段正文灌进内存，不发任何请求。 */
+    suspend fun preloadLongTexts(keys: List<String>) {
+        val dao = cacheDao ?: return
+        var loaded = false
+        keys.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { key ->
+                if (cachedBodyText(key) != null) return@forEach
+                val rows = runCatching { dao.findByOrigin("event:$key") }.getOrNull().orEmpty()
+                val text = rows.firstOrNull { it.kind == KIND_EVENT_BODY }?.translated?.trim().orEmpty()
+                if (text.isEmpty()) return@forEach
+                synchronized(bodyTextCache) { bodyTextCache[key] = text }
+                loaded = true
+            }
+        if (loaded) revision.intValue = revision.intValue + 1
+    }
+
     /** 缓存占用（字符数）与条数，供设置页展示。 */
     suspend fun cacheStats(): Pair<Int, Int> {
         val dao = cacheDao ?: return 0 to 0
@@ -634,6 +751,7 @@ object AutoTranslate {
         synchronized(episodeTitleCache) { episodeTitleCache.clear() }
         synchronized(headerCache) { headerCache.clear() }
         synchronized(shortTextCache) { shortTextCache.clear() }
+        synchronized(bodyTextCache) { bodyTextCache.clear() }
         revision.intValue = revision.intValue + 1
     }
 

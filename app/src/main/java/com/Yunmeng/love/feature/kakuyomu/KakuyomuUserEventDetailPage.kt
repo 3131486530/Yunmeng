@@ -15,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.translate.AutoTranslate
 
 /** 詳細页：头部给企划状态与主办，正文只放企划说明，参加作品按站点顺序列。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,6 +40,23 @@ fun KakuyomuUserEventDetailScreen(
         factory = KakuyomuUserEventDetailViewModelFactory(id = id, initialTitle = initialTitle),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val detail = state.detail
+    val eventId = detail?.id.orEmpty()
+    val revision = AutoTranslate.revision.intValue
+    val descriptionText = remember(detail, revision) {
+        userEventBodyText(eventId, "desc", detail?.description.orEmpty())
+    }
+    val howToApplyText = remember(detail, revision) {
+        userEventBodyText(eventId, "how", detail?.howToApply.orEmpty())
+    }
+    val noticeTexts = remember(detail, revision) {
+        detail?.notices.orEmpty().mapIndexed { index, notice ->
+            userEventBodyText(eventId, "notice$index", notice)
+        }
+    }
+    // 企划正文一屏翻一次；参加作品的卡片短文本另算一次，两者都走同一个每分钟限额
+    BodyTextTranslator(userEventBodyTexts(detail))
+    CardTextTranslator(userEventDetailCardTexts(state.event, state.works))
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -81,7 +100,7 @@ fun KakuyomuUserEventDetailScreen(
                                 createdNote = state.detail?.createdNote.orEmpty(),
                             )
                         }
-                        val description = state.detail?.description.orEmpty()
+                        val description = descriptionText
                         if (description.isNotEmpty()) {
                             item {
                                 UserEventTextSection(
@@ -90,7 +109,7 @@ fun KakuyomuUserEventDetailScreen(
                                 )
                             }
                         }
-                        val howToApply = state.detail?.howToApply.orEmpty()
+                        val howToApply = howToApplyText
                         if (howToApply.isNotEmpty()) {
                             item {
                                 UserEventTextSection(
@@ -99,12 +118,11 @@ fun KakuyomuUserEventDetailScreen(
                                 )
                             }
                         }
-                        val notices = state.detail?.notices.orEmpty()
-                        if (notices.isNotEmpty()) {
+                        if (noticeTexts.isNotEmpty()) {
                             item {
                                 UserEventNoticesSection(
                                     title = stringResource(R.string.kakuyomu_user_event_detail_notices),
-                                    notices = notices,
+                                    notices = noticeTexts,
                                 )
                             }
                         }
