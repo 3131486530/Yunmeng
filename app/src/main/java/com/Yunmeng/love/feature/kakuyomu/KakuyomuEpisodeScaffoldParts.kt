@@ -140,7 +140,7 @@ internal fun EpisodeCatalogSheet(
     ) {
         CatalogContent(
             episodes = episodes,
-            currentId = episodeId,
+            currentId = currentId,
             onOpen = onOpen,
         )
     }
