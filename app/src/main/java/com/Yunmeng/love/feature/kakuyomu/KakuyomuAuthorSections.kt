@@ -32,6 +32,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthorWork
 import com.Yunmeng.love.core.kakuyomu.formatKakuyomuDate
+import com.Yunmeng.love.core.translate.AutoTranslate
 import com.Yunmeng.love.core.kakuyomu.kakuyomuSerialStatusTextOf
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,6 +52,9 @@ internal fun AuthorContent(
         if (currentWorkId.isBlank()) author.works else author.works.filterNot { it.id == currentWorkId }
     }
     val hiddenCurrent = visibleWorks.size < author.works.size
+
+    CardTextTranslator(authorCardTexts(author))
+    BodyTextTranslator(authorBodyTexts(author))
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -176,9 +180,13 @@ private fun AuthorHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (author.profile.isNotBlank()) {
+            val revision = AutoTranslate.revision.intValue
+            val shownProfile = remember(author.screenName, author.profile, revision) {
+                bodyTextOf(authorProfileKey(author.screenName), author.profile)
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = author.profile,
+                text = shownProfile,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 4,
@@ -201,7 +209,10 @@ private fun AuthorWorkRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Text(
-            text = work.title,
+            text = AutoTranslate.workTitle(
+                work.id,
+                rememberCardText(authorWorkTitleKey(work.id), work.title),
+            ),
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -224,7 +235,7 @@ private fun AuthorWorkRow(
         if (work.catchphrase.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = work.catchphrase,
+                text = rememberCardText(authorWorkCatchphraseKey(work.id), work.catchphrase),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationDetail
@@ -61,6 +62,15 @@ internal fun publicationAuthorRoleKey(id: String, index: Int): String =
 
 /** 出版物简介整段正文的缓存键。 */
 internal fun publicationIntroKey(slug: String): String = PUBLICATION_KEY_PREFIX + "intro:" + slug
+
+/** 作者主页简介整段正文的缓存键。 */
+internal fun authorProfileKey(screenName: String): String = "author:profile:" + screenName
+
+/** 作者主页作品标题的缓存键。 */
+internal fun authorWorkTitleKey(workId: String): String = "authorwork:title:" + workId
+
+/** 作者主页作品宣传语的缓存键。 */
+internal fun authorWorkCatchphraseKey(workId: String): String = "authorwork:catch:" + workId
 
 /** 通用整段正文读取：缓存里有译文就用译文，否则用站点原文。 */
 internal fun bodyTextOf(key: String, source: String): String = AutoTranslate.bodyText(key, source)
@@ -240,3 +250,24 @@ internal fun publicationDetailTexts(detail: KakuyomuPublicationDetail?): List<Pa
     }
     return items
 }
+
+
+/** 作者主页作品列表的文本：作品标题与宣传语。 */
+internal fun authorCardTexts(author: KakuyomuAuthor): List<Pair<String, String>> = buildList {
+    author.works.forEach { work ->
+        if (work.title.isNotBlank()) {
+            add(authorWorkTitleKey(work.id) to work.title.trim())
+        }
+        if (work.catchphrase.isNotBlank()) {
+            add(authorWorkCatchphraseKey(work.id) to work.catchphrase.trim())
+        }
+    }
+}
+
+/** 作者主页简介整段正文。 */
+internal fun authorBodyTexts(author: KakuyomuAuthor): List<Pair<String, String>> =
+    if (author.profile.isBlank()) {
+        emptyList()
+    } else {
+        listOf(authorProfileKey(author.screenName) to author.profile)
+    }
