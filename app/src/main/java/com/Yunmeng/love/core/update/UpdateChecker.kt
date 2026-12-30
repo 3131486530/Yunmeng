@@ -59,6 +59,7 @@ class UpdateChecker(
                         versionName = remoteVersion,
                         downloadUrl = proxyDownloadUrl(apkAsset.downloadUrl),
                         releaseNotes = release.body,
+                        size = apkAsset.size,
                     )
                 } else {
                     UpdateResult.UpToDate(remoteVersion)
@@ -123,6 +124,13 @@ class UpdateChecker(
             else -> "$GH_PROXY/$url"
         }
 
+        /** 代理失败时退回直连地址：代理丢包、限速时直连往往还能把整包拿下来。 */
+        fun directDownloadUrl(url: String): String = when {
+            url.isBlank() -> ""
+            url.startsWith("$GH_PROXY/") -> url.removePrefix("$GH_PROXY/")
+            else -> ""
+        }
+
         private val VERSION_IN_ASSET = Regex("""(\d+(?:\.\d+){1,3})""")
 
         fun compareVersions(left: String, right: String): Int {
@@ -144,6 +152,8 @@ sealed interface UpdateResult {
         val versionName: String,
         val downloadUrl: String,
         val releaseNotes: String,
+        /** 发布页上的资产字节数：代理不回 Content-Length 时用它核对下载是否完整，0 表示未知。 */
+        val size: Long = 0L,
     ) : UpdateResult
 
     data class UpToDate(val versionName: String) : UpdateResult
@@ -164,4 +174,5 @@ private data class ReleaseDto(
 private data class AssetDto(
     val name: String = "",
     @SerialName("browser_download_url") val downloadUrl: String = "",
+    val size: Long = 0L,
 )

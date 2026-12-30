@@ -618,6 +618,38 @@ internal fun BodyTextTranslator(items: List<Pair<String, String>>, priorityCount
     }
 }
 
+/**
+ * 单张卡片正文的兜底翻译：这一条的简介还没有译文，就单独补一个请求。
+ *
+ * 一屏简介是合成一批发的，模型漏一个分隔行整批就退回来重发，重发又受额度与逐条补翻上限约束，
+ * 榜尾那几张于是长期停在日文。卡片自己再兜一次，只要它在屏幕上就一定轮得到；
+ * 已经在缓存里的键不会再发请求（命中即跳过），同一键在排队中也只会有一份。
+ */
+@Composable
+internal fun CardBodyTranslator(key: String, source: String) {
+    val trimmed = source.trim()
+    if (key.isBlank() || trimmed.isEmpty()) return
+    val application = LocalContext.current.applicationContext as YunmengApplication
+    val settings by application.container.translatePreferences.settings
+        .collectAsStateWithLifecycle(initialValue = TranslateSettings())
+    val revision = AutoTranslate.revision.intValue
+    val missing = remember(key, trimmed, revision) {
+        AutoTranslate.cachedBodyText(key) == null &&
+            AutoTranslate.cachedBodyTextBySource(trimmed) == null &&
+            AutoTranslate.cachedShortTextBySource(trimmed) == null &&
+            AutoTranslate.needsTranslation(trimmed)
+    }
+    LaunchedEffect(key, trimmed, revision, settings.configured, missing) {
+        if (!missing || !settings.configured) return@LaunchedEffect
+        AutoTranslate.requestBodyTexts(
+            client = application.container.translateClient,
+            settings = settings,
+            items = listOf(key to trimmed),
+            priorityCount = 1,
+        )
+    }
+}
+
 
 /** 目录里的卷名/章分组标题，加上当前这一屏的话标题，一批合成一次短文本请求。 */
 internal fun chapterTexts(

@@ -49,10 +49,13 @@ fun WorkCard(work: KakuyomuWork, read: Boolean, onClick: () -> Unit) {
         rememberCardText(workListTitleKey(work.id), work.title),
     )
     // 简介优先用旧的整块头部译文，其次用正文通道的译文（榜单预取走的就是这条），最后回退原文
+    val introSource = work.introduction.trim()
     val introduction = AutoTranslate.workIntroduction(
         work.id,
         rememberBodyCardText(workIntroBodyKey(work.id), work.introduction),
     )
+    // 卡上就该是中文：批量请求里漏掉的那几条，由这张卡自己单独补发一次，别一直挂日文
+    CardBodyTranslator(workIntroBodyKey(work.id), introSource)
     val status = work.serialStatusLabel
     val hasStatus = status.isNotBlank() && status != "状態不明" && status != "状态不明"
     val episodeMeta = if (work.episodeCount > 0) {

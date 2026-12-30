@@ -23,9 +23,9 @@ data class TranslateSettings(
     /**
      * 翻译风格要求，用户可在设置页可视化编辑。
      *
-     * 只影响语气、术语、称呼这类软要求；分行、段数、只输出译文这些结构约束由客户端固定拼装，
-     * 用户改不到，批量翻译的解析口径不会被改坏。默认直接带上 [DEFAULT_STYLE_PROMPT] 的正文，
-     * 设置页打开就是有内容的，用户在这个基础上改，不用自己去写。
+     * 默认是一条完整的日本轻小说翻译口径（分段换行、对话口语化、人称与专名统一、不加不减、只出简体中文），
+     * 设置页打开就有内容，用户在这个基础上改，不用自己写。分行、段数、只输出译文这些硬结构约束
+     * 另由客户端固定拼装，用户改不到这段也改不坏批量翻译的解析口径。
      */
     val stylePrompt: String = DEFAULT_STYLE_PROMPT,
     /**
@@ -68,6 +68,18 @@ data class TranslateSettings(
          * 只包含语气、断句、人名一致这类软要求，结构约束另由 [TranslateClient] 固定拼装。
          */
         const val DEFAULT_STYLE_PROMPT =
+            "以日本轻小说的风格进行翻译：保留原文的段落划分与换行，不合并段落、不拆分句子。" +
+                "对话部分保持口语化，体现角色性格和语气差异（如傲娇、冷淡、元气等）。" +
+                "内心独白和吐槽保持轻快、短促的节奏感。联系上下文正确使用人称代词，不擅自添加原文没有的代词。" +
+                "人名与专有名词前后统一。不添加原文没有的内容，不省略原文信息，不做总结或解释。" +
+                "只输出简体中文，不要附加任何说明。"
+
+        /**
+         * 旧版内置风格要求：老用户 DataStore 里存的还是这一句，读到就换成新的默认值。
+         *
+         * 不换的话，改默认提示词只对全新安装生效，升级上来的用户编辑框里还是旧内容。
+         */
+        const val LEGACY_STYLE_PROMPT =
             "要求：保留原文的段落划分与换行，保留语气与断句，人名与专有名词前后一致。"
     }
 }
@@ -88,7 +100,8 @@ class TranslatePreferences(private val context: Context) {
             requestsPerMinute = preferences[KEY_REQUESTS_PER_MINUTE]
                 ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
             stylePrompt = preferences[KEY_STYLE_PROMPT]
-                ?.takeIf { it.isNotBlank() }
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != TranslateSettings.LEGACY_STYLE_PROMPT }
                 ?: TranslateSettings.DEFAULT_STYLE_PROMPT,
             failureCooldownSeconds = preferences[KEY_FAILURE_COOLDOWN_SECONDS]
                 ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS,

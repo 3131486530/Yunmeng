@@ -796,9 +796,11 @@ object AutoTranslate {
                     bodyStatus.end(keys)
                 }
             }
-            // 拆半还错对齐：干脆逐条补翻，一条出问题不连累整屏（榜单简介退回原文就卡在这一步）
-            if (merged.isEmpty() && pending.size <= MAX_SINGLE_RETRY) {
-                pending.forEach { item ->
+            // 拆半还错对齐：把没翻到的逐条补翻，一条出问题不连累整屏（榜单简介退回原文就卡在这一步）。
+            // 以前只在「一条都没成」时才逐条补：拆半里成了一半的那批，剩下几条就永远留在日文了。
+            val missing = pending.filter { merged[it.first] == null }
+            if (missing.isNotEmpty() && missing.size <= MAX_SINGLE_RETRY) {
+                missing.forEach { item ->
                     val keys = listOf(item.first)
                     bodyStatus.begin(keys)
                     try {
@@ -884,7 +886,11 @@ object AutoTranslate {
             }
         }
         if (result.isNotEmpty()) revision.intValue = revision.intValue + 1
-        bodyStatus.succeed(pendingKeys)
+        // 只把真正翻到的键记为成功：一条请求里成了一半时，剩下的那些仍算失败，
+        // 上层才能把漏掉的几条挑出来重发，而不是整批记成功让它们继续挂原文
+        bodyStatus.succeed(result.keys.toList())
+        val untouched = pendingKeys.filter { key -> result[key] == null }
+        if (untouched.isNotEmpty()) bodyStatus.fail(untouched)
         return Result.success(result)
     }
 
