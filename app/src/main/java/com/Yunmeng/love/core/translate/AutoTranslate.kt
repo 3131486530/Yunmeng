@@ -217,10 +217,22 @@ object AutoTranslate {
      * 短文本一条几十字、正文一条上千字，块数太多模型容易数错分隔行；
      * 数错一个分隔行整批就退回来重发，在九个名额的一窗里等于白扔一个。
      */
-    private const val MAX_MERGED_SECTIONS = 96
+    private const val MAX_MERGED_SECTIONS = 48
 
-    /** 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。 */
-    private const val MERGED_BATCH_CHARS = 9_000
+    /**
+     * 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。
+     *
+     * 从九千降到四千二：实机日志里一屏四十六段六千多字整批被模型直接拒绝生成，
+     * 同一屏四千多字的两块却都成功。四千二是「能过」的实测区间，块小一点被拒也只废一块，
+     * 不会把同批几十条短文本一起拖进冷却。块数多了靠并发发出去，总时长不跟着涨。
+     */
+    private const val MERGED_BATCH_CHARS = 4_200
+
+    /** 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。 */
+    private const val MERGED_SEND_PARALLEL = 2
+
+    /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
+    private const val REFUSED_BODY_CHARS = 3_000
 
     /**
      * 合批失败过的原文记多少条。
@@ -1110,8 +1122,13 @@ object AutoTranslate {
             shorts.forEach { (key, source) -> mergeShorts[key] = key to source }
             bodies.forEach { (key, source) -> mergeBodies[key] = key to source }
             if (priority) mergePriority = true
-            // 兜底来源比页面批次更值得标出来：它意味着页面批次没能一次翻完
-            if (origin != MERGE_ORIGIN_PAGE) mergeOrigin = origin
+            // 兜底来源只在「这一批就它自己」时才标兜底：兜底提交常常顺带把页面批没发走的
+            // 短文本、简介一起装进同一个请求，整批标成单卡兜底，日志就把整页的账记到一张卡头上了
+            if (origin != MERGE_ORIGIN_PAGE &&
+                mergeShorts.isEmpty() && mergeBodies.isEmpty()
+            ) {
+                mergeOrigin = origin
+            }
             // 首屏条数按批首位置记：两路各自的首屏条目都在自己那段的最前面
             if (headShorts > 0) mergeHeadShorts = headShorts.coerceAtMost(mergeShorts.size)
             if (headBodies > 0) mergeHeadBodies = headBodies.coerceAtMost(mergeBodies.size)
@@ -1290,9 +1307,10 @@ object AutoTranslate {
         val parts = chunkMergedParts(restShorts, restBodies) +
             chunkMergedParts(blockedShorts, emptyList()) +
             chunkMergedParts(emptyList(), blockedBodies)
-        // 首屏那一块先发、标高优先级去抢名额：它最小，回来最快，顶栏先亮
+        // 首屏那一块排在队首、标高优先级去抢名额：它最小，回来最快，顶栏先亮
+        val sendables = mutableListOf<Triple<MergedPart, Boolean, String>>()
         if (quickShorts.isNotEmpty() || quickBodies.isNotEmpty()) {
-            sendMergedPart(client, settings, MergedPart(quickShorts, quickBodies), true, "合批·首屏块/$origin")
+            sendables += Triple(MergedPart(quickShorts, quickBodies), true, "合批·首屏块/$origin")
         }
         parts.forEachIndexed { index, part ->
             // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
@@ -1301,7 +1319,25 @@ object AutoTranslate {
             } else {
                 "合批·$origin 块${index + 1}/${parts.size}"
             }
-            sendMergedPart(client, settings, part, priority && index == 0, tag)
+            sendables += Triple(part, priority && index == 0, tag)
+        }
+        // 各块并发发：串行发的时候第二块要等第一块生成完才动，一屏六七千字就拖成三十多秒；
+        // 一分钟九个名额本来就够几条同时在飞，并发两条既压掉一半的等，也不至于把窗口占满
+        val gate = Semaphore(MERGED_SEND_PARALLEL)
+        coroutineScope {
+            sendables.map { (part, isPriority, tag) ->
+                async {
+                    gate.withPermit {
+                        // 一块发不出去不能把同屏其它块一起中断：失败已在 sendMergedPart 里记过账
+                        try {
+                            sendMergedPart(client, settings, part, isPriority, tag)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -1408,7 +1444,14 @@ object AutoTranslate {
             if (parts != null && part.shorts.isNotEmpty() && part.bodies.isNotEmpty()) {
                 blockFromMerge(part.shorts.map { it.second } + part.bodies.map { it.second })
             }
-            retryMergedPart(client, settings, part, priority)
+            retryMergedPart(
+                client = client,
+                settings = settings,
+                part = part,
+                priority = priority,
+                error = translated.exceptionOrNull(),
+                misaligned = parts != null,
+            )
             return
         }
         val shortDone = mutableListOf<String>()
@@ -1460,20 +1503,70 @@ object AutoTranslate {
         settings: TranslateSettings,
         part: MergedPart,
         priority: Boolean,
+        /** 上一次失败的原因：模型直接拒绝生成和网络报错要用完全不同的退路。 */
+        error: Throwable? = null,
+        /** 是不是「拿到输出却对不齐」：那批内容确实挤不进一个请求，下次让它们各走各的。 */
+        misaligned: Boolean = false,
     ) {
-        if (tightQuota(settings)) {
-            val shortKeys = part.shorts.map { it.first }
-            val bodyKeys = part.bodies.map { it.first }
+        val shortKeys = part.shorts.map { it.first }
+        val bodyKeys = part.bodies.map { it.first }
+        // 模型拒绝生成（「无法生成该内容」）不是额度问题，等冷却重来还是会被拒：
+        // 把整批原文记进隔离集合，让它们下次各自单独走，再按通道拆开发一次。
+        // 实机日志里四十六段六千字整批被拒，同屏四十条短文本跟着一起退成原文；
+        // 拆开以后短文本一批、正文按三千字一批，多半能过，这比整批扔掉等冷却便宜。
+        val refused = !misaligned && isContentRefusal(error)
+        if (!refused && tightQuota(settings)) {
             if (shortKeys.isNotEmpty()) shortStatus.fail(shortKeys)
             if (bodyKeys.isNotEmpty()) bodyStatus.fail(bodyKeys)
             return
+        }
+        if (refused) {
+            blockFromMerge(part.shorts.map { it.second } + part.bodies.map { it.second })
         }
         if (part.shorts.isNotEmpty()) {
             runCatching { translateShortTexts(client, settings, part.shorts, priority) }
         }
         if (part.bodies.isNotEmpty()) {
-            runCatching { translateLongTexts(client, settings, part.bodies, priority) }
+            val chunks = if (refused) {
+                chunkBodiesByChars(part.bodies, REFUSED_BODY_CHARS)
+            } else {
+                listOf(part.bodies)
+            }
+            chunks.forEach { chunk ->
+                runCatching { translateLongTexts(client, settings, chunk, priority) }
+            }
         }
+    }
+
+    /** 模型是不是直接拒绝生成这一批内容。 */
+    private fun isContentRefusal(error: Throwable?): Boolean {
+        val message = error?.message.orEmpty()
+        return message.contains("无法生成") ||
+            message.contains("拒绝生成") ||
+            message.contains("内容不合规") ||
+            message.contains("敏感")
+    }
+
+    /** 按字数把正文切成若干小批：只用在被拒之后的重发上，正常路径仍按大块走。 */
+    private fun chunkBodiesByChars(
+        bodies: List<Pair<String, String>>,
+        limit: Int,
+    ): List<List<Pair<String, String>>> {
+        if (bodies.isEmpty()) return emptyList()
+        val parts = mutableListOf<List<Pair<String, String>>>()
+        var current = mutableListOf<Pair<String, String>>()
+        var chars = 0
+        bodies.forEach { item ->
+            if (current.isNotEmpty() && chars + item.second.length > limit) {
+                parts += current
+                current = mutableListOf()
+                chars = 0
+            }
+            current += item
+            chars += item.second.length
+        }
+        if (current.isNotEmpty()) parts += current
+        return parts
     }
 
     /**

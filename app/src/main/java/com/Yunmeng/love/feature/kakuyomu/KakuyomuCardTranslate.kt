@@ -663,7 +663,9 @@ internal fun CardBodyTranslator(key: String, source: String) {
             client = application.container.translateClient,
             settings = settings,
             items = listOf(key to trimmed),
-            priorityCount = 1,
+            // 兜底这一条不是首屏内容：以前这里按首屏提交，一屏就多切出一个「首屏块」单独发，
+            // 额度日志里那行 355 字两次请求就是这么来的——那张卡本来排在整批里，一起发根本不多花名额
+            priorityCount = 0,
             // 单卡兜底走独立预算：页面批次已经提交过就先让它回，别让一屏十几张卡各兜一次把额度吃光
             fallback = true,
         )
