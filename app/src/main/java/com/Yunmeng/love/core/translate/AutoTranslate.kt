@@ -794,6 +794,8 @@ object AutoTranslate {
             try {
                 // 先把库里翻好的读回内存：翻过的条目不再排队，也不为它再花一次额度
                 preloadShortTexts(wanted.map { it.first })
+                // 同一段原文可能在别的页面用别的键翻过，只按键查会漏，这里按原文再查一遍
+                preloadBySource(wanted.map { it.second })
                 // 排在最前面的几条是用户正盯着的那一段（作品页头部标题、赛事名），
                 // 它们不等冷却、单独先发一批：以前和目录、卡片一起排在队尾，
                 // 一屏几十条时最该翻的那一条反而最后才轮到，顶栏就一直停在日文。
@@ -852,6 +854,8 @@ object AutoTranslate {
             val queued = mutableListOf<Pair<String, String>>()
             try {
                 preloadLongTexts(wanted.map { it.first })
+                // 榜单、详情、书架的简介键不同，按原文查一次才不会重复翻同一段日文
+                preloadBySource(wanted.map { it.second })
                 val fresh = wanted.filter { (key, source) ->
                     cachedBodyText(key) == null &&
                         cachedBodyTextBySource(source) == null &&
@@ -879,6 +883,26 @@ object AutoTranslate {
                 synchronized(queuedBodyKeys) { queued.forEach { queuedBodyKeys.remove(it.first) } }
             }
         }
+    }
+
+    /**
+     * 按原文批量查库：同一段原文可能是在别的页面、用别的键翻过的。
+     *
+     * 只按键查库在缓存很大时命中率很低——库里几百万条，键千差万别，原文却大量重复。
+     * 这里用落库的原文指纹做两次索引查询（短文本索引、正文索引），命中直接进内存热层，
+     * 换页面、冷启动都不用再翻一遍，也不占每分钟额度。
+     */
+    private suspend fun preloadBySource(sources: List<String>) {
+        val dao = cacheDao ?: return
+        val cleaned = sources.mapNotNull { normalizeText(it) }.distinct()
+        if (cleaned.isEmpty()) return
+        val shortHit = runCatching {
+            hydrateSourceIndex(dao, cleaned, KIND_SHORT, shortSourceCache)
+        }.getOrDefault(false)
+        val bodyHit = runCatching {
+            hydrateSourceIndex(dao, cleaned, KIND_EVENT_BODY, bodySourceCache)
+        }.getOrDefault(false)
+        if (shortHit || bodyHit) bumpRevision()
     }
 
     /** 短文本超过单批上限时的分批兜底：按上限切块逐批发，失败的那批不影响其它批。 */
