@@ -6,11 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.Yunmeng.love.core.kakuyomu.KakuyomuFavorite
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
 import com.Yunmeng.love.core.kakuyomu.KakuyomuProgress
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,60 +14,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-/** 收藏排列方式，与旧版一致：最近收藏 / 最近更新 / 按标题 / 最近阅读。 */
-enum class KakuyomuFavoritesSort(val key: String) {
-    SavedDesc("savedDesc"),
-    UpdatedDesc("updatedDesc"),
-    TitleAsc("titleAsc"),
-    ReadDesc("readDesc"),
-    ;
-
-    companion object {
-        fun fromKey(raw: String?): KakuyomuFavoritesSort =
-            entries.firstOrNull { it.key == raw } ?: SavedDesc
-    }
-}
-
-/** 收藏页的一行：收藏快照 + 本地进度 + 站点是否有更新。 */
-data class KakuyomuFavoriteEntry(
-    val favorite: KakuyomuFavorite,
-    val progress: KakuyomuProgress?,
-    val updatedAtMillis: Long?,
-    val hasUpdate: Boolean,
-)
-
-data class KakuyomuFavoritesUiState(
-    val loaded: Boolean = false,
-    val refreshing: Boolean = false,
-    val sort: KakuyomuFavoritesSort = KakuyomuFavoritesSort.SavedDesc,
-    val onlyUpdated: Boolean = false,
-    val query: String = "",
-    val entries: List<KakuyomuFavoriteEntry> = emptyList(),
-    val visible: List<KakuyomuFavoriteEntry> = emptyList(),
-    val updateCount: Int = 0,
-) {
-    val total: Int get() = entries.size
-
-    /** 收藏条数够多才值得占一行放搜索框。 */
-    val showSearch: Boolean get() = total >= SEARCH_VISIBLE_THRESHOLD
-
-    /** 搜索框收起时旧关键词不能继续生效，否则列表会莫名其妙变空。 */
-    val effectiveQuery: String get() = if (showSearch) query else ""
-
-    companion object {
-        const val SEARCH_VISIBLE_THRESHOLD = 4
-    }
-}
-
-/** 收藏页的一次性动作结果，交给界面弹提示条。 */
-sealed interface KakuyomuFavoritesEvent {
-    data class Removed(val title: String) : KakuyomuFavoritesEvent
-
-    data class Cleared(val count: Int) : KakuyomuFavoritesEvent
-
-    data object NoReadingHistory : KakuyomuFavoritesEvent
-}
 
 class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewModel() {
 
@@ -234,60 +175,6 @@ class KakuyomuFavoritesViewModel(private val store: KakuyomuLocalStore) : ViewMo
         }
     }
 
-    private fun matches(entry: KakuyomuFavoriteEntry, query: String): Boolean {
-        val favorite = entry.favorite
-        return favorite.title.lowercase().contains(query) ||
-            favorite.authorName.lowercase().contains(query) ||
-            favorite.workId.contains(query)
-    }
-
-    private fun sortEntries(
-        entries: List<KakuyomuFavoriteEntry>,
-        sort: KakuyomuFavoritesSort,
-    ): List<KakuyomuFavoriteEntry> = when (sort) {
-        KakuyomuFavoritesSort.SavedDesc ->
-            entries.sortedByDescending { it.favorite.savedAt }
-
-        KakuyomuFavoritesSort.UpdatedDesc ->
-            entries.sortedWith(
-                compareBy<KakuyomuFavoriteEntry> { it.updatedAtMillis == null }
-                    .thenByDescending { it.updatedAtMillis ?: 0L }
-                    .thenByDescending { it.favorite.savedAt },
-            )
-
-        KakuyomuFavoritesSort.TitleAsc ->
-            entries.sortedWith(
-                compareBy<KakuyomuFavoriteEntry> { it.favorite.title.lowercase() }
-                    .thenByDescending { it.favorite.savedAt },
-            )
-
-        KakuyomuFavoritesSort.ReadDesc ->
-            entries.sortedWith(
-                compareBy<KakuyomuFavoriteEntry> { it.progress == null }
-                    .thenByDescending { it.progress?.readAt ?: 0L }
-                    .thenByDescending { it.favorite.savedAt },
-            )
-    }
-}
-
-/** 列表与提示条上显示的标题，暂时就是站点原文标题（译文链路未接入）。 */
-fun displayTitleOf(favorite: KakuyomuFavorite): String =
-    favorite.title.trim().ifEmpty { favorite.workId }
-
-/** 站点时间字符串转毫秒，认不出来返回 null（不影响其它字段展示）。 */
-fun parseKakuyomuTimestamp(raw: String?): Long? {
-    if (raw.isNullOrBlank()) return null
-    val text = raw.trim()
-    return runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }
-        .recoverCatching { Instant.parse(text).toEpochMilli() }
-        .recoverCatching {
-            LocalDateTime.parse(text).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        }
-        .recoverCatching {
-            LocalDate.parse(text.substringBefore('T')).atStartOfDay(ZoneId.systemDefault())
-                .toInstant().toEpochMilli()
-        }
-        .getOrNull()
 }
 
 class KakuyomuFavoritesViewModelFactory(
