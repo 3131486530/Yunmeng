@@ -54,13 +54,26 @@ fun KakuyomuUserEventDetailScreen(
             userEventBodyText(eventId, "notice$index", notice)
         }
     }
-    // 企划正文一屏翻一次；头部与参加作品的卡片短文本合成同一批，
-    // 进详情页只占两次额度，不用排三次队。
-    BodyTextTranslator(userEventBodyTexts(detail))
+    // 先发头部与参加作品的短文本，再发正文：头部就在标题下面第一眼，
+    // 排在长正文后面会显得「主办、状态、期限最慢」。
     CardTextTranslator(
-        (userEventDetailCardTexts(state.event, state.works) + userEventHeadTexts(state.detail))
+        // 头部的状态、主办、期限排在批首：它就在标题下面第一眼，排在几十条参加作品后面会显得「主办最慢」
+        (userEventHeadTexts(state.detail) + userEventDetailCardTexts(state.event, state.works))
             .distinctBy { it.first },
     )
+    // 企划正文一屏翻一次，和上一批并行发出，不占同一批的位置。
+    BodyTextTranslator(userEventBodyTexts(detail))
+
+    // 列表页已经翻过摘要，正文整段还没到时先用摘要译文顶着，别让用户盯着日文原文等
+    val briefFallback = remember(eventId, revision) {
+        // 短文本通道里存的是列表那次翻的摘要；正文通道还没落库时先拿它占位
+        AutoTranslate.shortText(userEventBriefKey(eventId), "")
+    }
+    val descriptionShown = if (descriptionText == detail?.description.orEmpty() && briefFallback.isNotEmpty()) {
+        briefFallback
+    } else {
+        descriptionText
+    }
 
     // 顶部工具栏的企划标题和卡片标题共用同一个键：进页面时先出原文，译文落库就换字
     val headerEventTitle = rememberCardText(
@@ -112,7 +125,7 @@ fun KakuyomuUserEventDetailScreen(
                                 createdNote = state.detail?.createdNote.orEmpty(),
                             )
                         }
-                        val description = descriptionText
+                        val description = descriptionShown
                         if (description.isNotEmpty()) {
                             item {
                                 UserEventTextSection(

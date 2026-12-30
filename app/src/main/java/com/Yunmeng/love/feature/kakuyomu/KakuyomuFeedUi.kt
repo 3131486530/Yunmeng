@@ -56,7 +56,8 @@ internal fun FeedBody(
     // 当前这一屏的标题与作者名一次批量翻完：卡片里不再逐条发请求，
     // 一屏只占一次额度，第一名也不会因为多张卡抢额度而漏翻或排在后面。
     val feedStart = listState.firstVisibleItemIndex.coerceIn(0, (visible.size - 1).coerceAtLeast(0))
-    val feedWindow = visible.drop(feedStart).take(10)
+    // 一屏按窗口取，不再固定 10 条：屏幕高的机器一屏超过 10 本时，多出来的几本会漏翻
+    val feedWindow = translateWindow(visible, feedStart, TRANSLATE_WINDOW + 6)
     CardTextPrefetcher(workFeedCardTexts(feedWindow))
     // 简介是整段正文，单独走正文通道；和标题作者那批并行发出，不等短文本翻完
     BodyTextTranslator(workFeedIntroTexts(feedWindow))

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -37,6 +38,22 @@ internal fun rememberGridFirstVisibleIndex(state: LazyGridState): Int {
         snapshotFlow { state.firstVisibleItemIndex }.collect { index = it }
     }
     return index
+}
+
+/**
+ * 列表当前可见项的 key：按真实可见的卡片收集这一屏要翻的条目。
+ *
+ * 拿项下标去切数据列表时，栏头、年份分组头、加载页脚这些非卡片项会让下标错位，
+ * 换年份、换分栏后错位更明显，屏上的卡片就落不进窗口里；按 key 取就不会错。
+ */
+@Composable
+internal fun rememberListVisibleKeys(state: LazyListState): List<String> {
+    var keys by remember(state) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
+            .collect { keys = it }
+    }
+    return keys
 }
 
 /** 从首个可见项开始切一屏，屏外的条目这轮不排队。 */

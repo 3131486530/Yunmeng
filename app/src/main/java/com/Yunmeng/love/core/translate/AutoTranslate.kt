@@ -63,14 +63,17 @@ object AutoTranslate {
     /** 卡片短文本的容量：一屏赛事或出版物几十条，翻过的留在内存里，滚动回来直接出译文。 */
     private const val MAX_SHORT_ENTRIES = 256
 
-    /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。 */
-    private const val MAX_SHORT_BATCH = 48
+    /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。界面层按同一口径切批。 */
+    internal const val MAX_SHORT_BATCH = 48
 
     /** 整段正文缓存条数：一段几千字，只留最近几屏。 */
     private const val MAX_BODY_ENTRIES = 12
 
-    /** 一次请求最多带几段正文：企划说明、参加方法、注意事项合起来通常不超过这个数。 */
-    private const val MAX_BODY_BATCH = 10
+    /** 一次请求最多带几段正文：榜单简介这种短段落一屏几十条也能一次发完。 */
+    private const val MAX_BODY_BATCH = 24
+
+    /** 一批正文合计字数上限：条数不是关键，一屏几百字的简介和一屏几千字的说明，耗时差一个量级。 */
+    private const val BODY_BATCH_CHARS = 8000
 
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
@@ -518,8 +521,10 @@ object AutoTranslate {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         return try {
-            if (pending.size > MAX_BODY_BATCH) {
-                return runBodyBatches(client, settings, pending)
+            // 条数和字数两个口径一起看：一屏简介是 20 来条小段落，一屏企划说明是几条长文
+            val parts = chunkBodyByChars(pending)
+            if (parts.size > 1) {
+                return runBodyBatches(client, settings, parts)
             }
             val whole = runBodyBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
@@ -545,15 +550,15 @@ object AutoTranslate {
         }
     }
 
-    /** 整段正文超过单批上限时的分批兜底。 */
+    /** 整段正文超限时的分批兜底：按字数预算切，短段落一屏一批，长说明照旧逐段。 */
     private suspend fun runBodyBatches(
         client: TranslateClient,
         settings: TranslateSettings,
-        pending: List<Pair<String, String>>,
+        parts: List<List<Pair<String, String>>>,
     ): Result<Map<String, String>> {
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
-        pending.chunked(MAX_BODY_BATCH).forEach { part ->
+        parts.forEach { part ->
             val keys = part.map { it.first }
             bodyStatus.begin(keys)
             try {
@@ -566,6 +571,29 @@ object AutoTranslate {
         }
         if (merged.isEmpty()) return Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
         return Result.success(merged)
+    }
+
+    /** 按「条数 + 字数」双口径切正文批。 */
+    private fun chunkBodyByChars(
+        pending: List<Pair<String, String>>,
+    ): List<List<Pair<String, String>>> {
+        if (pending.isEmpty()) return emptyList()
+        val parts = mutableListOf<List<Pair<String, String>>>()
+        var current = mutableListOf<Pair<String, String>>()
+        var chars = 0
+        pending.forEach { item ->
+            val size = item.second.length
+            val full = current.size >= MAX_BODY_BATCH || chars + size > BODY_BATCH_CHARS
+            if (current.isNotEmpty() && full) {
+                parts += current
+                current = mutableListOf()
+                chars = 0
+            }
+            current += item
+            chars += size
+        }
+        if (current.isNotEmpty()) parts += current
+        return parts
     }
 
     /** 整段正文批量的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、写缓存。 */
@@ -1126,36 +1154,48 @@ object AutoTranslate {
      */
     suspend fun preloadShortTexts(keys: List<String>) {
         val dao = cacheDao ?: return
-        var loaded = false
-        keys.map { it.trim() }
+        val wanted = keys.map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .forEach { key ->
-                if (cachedShortText(key) != null) return@forEach
-                val rows = runCatching { dao.findByOrigin("text:$key") }.getOrNull().orEmpty()
-                val text = rows.firstOrNull { it.kind == KIND_SHORT }?.translated?.trim().orEmpty()
-                if (text.isEmpty()) return@forEach
-                synchronized(shortTextCache) { shortTextCache[key] = text }
-                loaded = true
-            }
+            .filter { cachedShortText(it) == null }
+        if (wanted.isEmpty()) return
+        // 一屏几十条键逐条查库，光是「载入缓存」就要几百毫秒：一次 IN 查完再灌内存
+        val rows = runCatching { dao.findByKeys(wanted.map { "$KIND_SHORT:$it" }) }
+            .getOrNull()
+            .orEmpty()
+        var loaded = false
+        rows.forEach { row ->
+            if (row.kind != KIND_SHORT) return@forEach
+            val key = row.origin.removePrefix("text:")
+            val text = row.translated.trim()
+            if (key.isEmpty() || text.isEmpty()) return@forEach
+            synchronized(shortTextCache) { shortTextCache[key] = text }
+            loaded = true
+        }
         if (loaded) revision.intValue = revision.intValue + 1
     }
 
     /** 打开企划详情之前调用：把库里已经翻好的整段正文灌进内存，不发任何请求。 */
     suspend fun preloadLongTexts(keys: List<String>) {
         val dao = cacheDao ?: return
-        var loaded = false
-        keys.map { it.trim() }
+        val wanted = keys.map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .forEach { key ->
-                if (cachedBodyText(key) != null) return@forEach
-                val rows = runCatching { dao.findByOrigin("event:$key") }.getOrNull().orEmpty()
-                val text = rows.firstOrNull { it.kind == KIND_EVENT_BODY }?.translated?.trim().orEmpty()
-                if (text.isEmpty()) return@forEach
-                synchronized(bodyTextCache) { bodyTextCache[key] = text }
-                loaded = true
-            }
+            .filter { cachedBodyText(it) == null }
+        if (wanted.isEmpty()) return
+        // 同短文本：一次 IN 查回来，不再逐键各发一条 SQL
+        val rows = runCatching { dao.findByKeys(wanted.map { "$KIND_EVENT_BODY:$it" }) }
+            .getOrNull()
+            .orEmpty()
+        var loaded = false
+        rows.forEach { row ->
+            if (row.kind != KIND_EVENT_BODY) return@forEach
+            val key = row.origin.removePrefix("event:")
+            val text = row.translated.trim()
+            if (key.isEmpty() || text.isEmpty()) return@forEach
+            synchronized(bodyTextCache) { bodyTextCache[key] = text }
+            loaded = true
+        }
         if (loaded) revision.intValue = revision.intValue + 1
     }
 

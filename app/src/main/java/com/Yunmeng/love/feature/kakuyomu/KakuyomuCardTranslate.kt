@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.kakuyomu.KakuyomuAuthor
+import com.Yunmeng.love.core.kakuyomu.KakuyomuContest
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestDetail
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestWork
 import com.Yunmeng.love.core.kakuyomu.KakuyomuEpisodeComment
@@ -41,11 +42,14 @@ private const val CONTEST_WORK_KEY_PREFIX = "contestwork:"
 private const val PUBLICATION_KEY_PREFIX = "publication:"
 private const val FAVORITE_KEY_PREFIX = "favorite:"
 
-/** 单次短文本请求最多带几条，与 AutoTranslate 里的批量上限对齐。 */
-private const val SHORT_BATCH_SIZE = 16
+/** 单次短文本请求最多带几条，与 AutoTranslate 里的批量上限对齐：一屏一次发完，不再在界面层多切几批。 */
+private const val SHORT_BATCH_SIZE = AutoTranslate.MAX_SHORT_BATCH
 
 /** 滚动中每挪一屏都会换一批待翻内容，停稳这么久再发，免得中途的请求白占额度。 */
 private const val PREFETCH_SETTLE_MILLIS = 300L
+
+/** 年份筛选后一次补翻这一年多少场赛事：整组翻完，往下滑不用再等下一批。 */
+private const val CLOSED_YEAR_PREFETCH = 24
 
 /** 赛事卡片标题的缓存键。 */
 internal fun contestTitleKey(slug: String): String = CONTEST_KEY_PREFIX + "title:" + slug
@@ -200,6 +204,19 @@ internal fun rememberCardText(key: String, source: String): String {
 }
 
 /**
+ * 卡片上的一段整段正文：读的是正文通道的缓存。
+ *
+ * 简介、企划说明这类文本是走正文通道（整段）翻的，用短文本通道去读永远命中不到，
+ * 表现就是「明明翻过，卡片还是原文」——榜单的作品简介就是栽在这里。
+ */
+@Composable
+internal fun rememberBodyCardText(key: String, source: String): String {
+    if (key.isBlank() || source.isBlank()) return source
+    val revision = AutoTranslate.revision.intValue
+    return remember(key, source, revision) { AutoTranslate.bodyText(key, source) }
+}
+
+/**
  * 一屏卡片的短文本合成一次请求：进来先把库里翻好的读回内存，再补齐还没翻过的。
  *
  * 一次页面只花一次请求额度；和正文翻译共用同一个每分钟限额，超了由 TranslateClient 排队等待。
@@ -343,22 +360,45 @@ internal fun contestDetailCardTexts(detail: KakuyomuContestDetail?): List<Pair<S
 internal fun contestCardTexts(
     state: KakuyomuContestsState,
     firstVisible: Int = 0,
+    visibleKeys: List<String> = emptyList(),
 ): List<Pair<String, String>> = buildList {
     val contests = state.visibleOpen + state.closedGroups.flatMap { it.contests }
-    // 只送当前一屏：整页赛事一起排队会把一分钟的额度全花在开头几张卡上
-    translateWindow(contests, firstVisible, TRANSLATE_WINDOW + 6).forEach { contest ->
+    val picked = mutableListOf<KakuyomuContest>()
+    // 先按屏幕上真实可见的卡片取：Lazy 项 key 就是赛事 slug，栏头与年份分组头不参与，换年份也不会错位
+    val slugs = visibleKeys.mapNotNull { key ->
+        when {
+            key.startsWith("open-") -> key.removePrefix("open-")
+            key.startsWith("closed-") -> key.removePrefix("closed-")
+            else -> null
+        }
+    }.toSet()
+    if (slugs.isNotEmpty()) {
+        val indexes = contests.mapIndexedNotNull { index, item -> if (item.slug in slugs) index else null }
+        if (indexes.isNotEmpty()) {
+            picked += contests.subList(indexes.first(), indexes.last() + 1)
+        }
+    }
+    // 选了年份就把这一年的前若干场一起补上：切换年份后整组都翻，往下滑不用再等
+    if (state.year != 0) {
+        picked += state.closedGroups.firstOrNull()?.contests.orEmpty().take(CLOSED_YEAR_PREFETCH)
+    }
+    // 没有可用的可见项（首帧、无 key 的调用点）时退回按下标切窗口
+    if (picked.isEmpty()) picked += translateWindow(contests, firstVisible, TRANSLATE_WINDOW + 6)
+    picked.distinctBy { it.slug }.forEach { contest ->
         add(contestTitleKey(contest.slug) to contest.title.trim())
         if (contest.hasCatchphrase) add(contestCatchphraseKey(contest.slug) to contest.catchphrase.trim())
     }
 }
 
-/** 参赛作品榜的卡片文本：作品名、奖项与宣传语。 */
+/** 参赛作品榜的卡片文本：作品名、作者、奖项与宣传语。 */
 internal fun contestWorkCardTexts(
     works: List<KakuyomuContestWork>,
     firstVisible: Int = 0,
 ): List<Pair<String, String>> = buildList {
     translateWindow(works, firstVisible, TRANSLATE_WINDOW + 6).forEach { work ->
         add(contestWorkTitleKey(work.workId) to work.titleLabel.trim())
+        // 作者名和标题同一批送：卡片上三行文字，只有标题翻、作者不翻看着像漏翻
+        if (work.authorName.isNotBlank()) add(workAuthorNameKey(work.workId) to work.authorName.trim())
         if (work.hasAward) add(contestWorkAwardKey(work.workId) to work.awardLabel.trim())
         if (work.hasCatchphrase) add(contestWorkCatchphraseKey(work.workId) to work.catchphrase.trim())
     }
@@ -440,9 +480,17 @@ internal fun userEventBodyKey(id: String, section: String): String =
 internal fun userEventCardTexts(
     state: KakuyomuUserEventsState,
     firstVisible: Int = 0,
+    visibleIds: List<String> = emptyList(),
 ): List<Pair<String, String>> = buildList {
     val events = state.visibleOpened + state.visibleClosed
-    translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6).forEach { event ->
+    val window = if (visibleIds.isEmpty()) {
+        translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6)
+    } else {
+        // 可见项 id 直连卡片：切栏后下标对不上也不会漏翻
+        val picked = visibleIds.mapNotNull { id -> events.firstOrNull { it.id == id } }
+        if (picked.isEmpty()) translateWindow(events, firstVisible, TRANSLATE_WINDOW + 6) else picked
+    }
+    window.distinctBy { it.id }.forEach { event ->
         add(userEventTitleKey(event.id) to event.title.trim())
         // 详情页已经整段翻过说明的，摘要直接复用那段译文，列表不再为同一段文本花额度
         if (event.hasDescription && AutoTranslate.cachedBodyText(userEventBodyKey(event.id, "desc")) == null) {

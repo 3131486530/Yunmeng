@@ -16,8 +16,8 @@ import kotlinx.coroutines.delay
 /** 等预翻译落缓存的轮询间隔。 */
 internal const val PREFETCH_WAIT_MILLIS = 300L
 
-/** 最多等多久（约 18 秒），超时后自己发请求。 */
-internal const val PREFETCH_WAIT_TICKS = 60
+/** 最多等多久（约 8 秒）：上一话预取还没落缓存时先等一下，超时立刻自己发请求，不让读者干等。 */
+internal const val PREFETCH_WAIT_TICKS = 27
 
 /** 一话的展示文本：译文优先，没有译文就是原文。 */
 data class EpisodeDisplay(

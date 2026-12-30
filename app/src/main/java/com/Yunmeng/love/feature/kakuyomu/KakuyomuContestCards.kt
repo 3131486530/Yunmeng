@@ -138,7 +138,7 @@ internal fun ContestWorkCard(
                     )
                 }
                 val meta = listOf(
-                    work.authorName,
+                    rememberCardText(workAuthorNameKey(work.workId), work.authorName),
                     kakuyomuGenreTextOf(work.genreLabel),
                     kakuyomuSerialStatusTextOf(work.serialStatusLabel),
                     work.episodeLabel,
