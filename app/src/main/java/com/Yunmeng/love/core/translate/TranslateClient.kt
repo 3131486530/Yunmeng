@@ -92,6 +92,9 @@ class TranslateClient(
                 return Result.failure(gateError)
             }
             val slotAt = SystemClock.elapsedRealtime()
+            // 名额序号必须在这一刻取准：两条并发请求的完成时刻可能相差好几秒，
+            // 事后读快照会把它们记成同一个已用数，日志里就核对不出一屏到底花了几次
+            val usedAtSlot = TranslateQuotaMonitor.state.value.used
             val outcome = withContext(Dispatchers.IO) { executeOnce(settings, source, instruction) }
             val finishedAt = SystemClock.elapsedRealtime()
             // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
@@ -106,6 +109,7 @@ class TranslateClient(
                 ok = outcome.isSuccess,
                 detail = outcome.exceptionOrNull()?.message,
                 settings = settings,
+                usedOverride = usedAtSlot,
             )
             if (outcome.isSuccess) return outcome
             val error = outcome.exceptionOrNull()
@@ -129,6 +133,8 @@ class TranslateClient(
         ok: Boolean,
         detail: String?,
         settings: TranslateSettings,
+        /** 过闸门那一刻占到的名额序号：并发时以它为准，取不到才退回当前快照。 */
+        usedOverride: Int? = null,
     ) {
         if (!settings.rateLimited) return
         // 用顶栏那份已发布的快照取「已用/上限」：它就在这次过闸门时更新过，和用户看到的一致
@@ -143,7 +149,7 @@ class TranslateClient(
             attempt = attempt,
             ok = ok,
             detail = detail.orEmpty().replace('\n', ' ').take(80),
-            used = quota.used,
+            used = usedOverride ?: quota.used,
             limit = quota.limit,
         )
     }

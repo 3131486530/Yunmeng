@@ -229,7 +229,7 @@ object AutoTranslate {
     private const val MERGED_BATCH_CHARS = 4_200
 
     /** 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。 */
-    private const val MERGED_SEND_PARALLEL = 2
+    private const val MERGED_SEND_PARALLEL = 3
 
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
@@ -873,6 +873,8 @@ object AutoTranslate {
         items: List<Pair<String, String>>,
         /** 首屏那几条（顶部标题、赛事名）标记成高优先级，额度紧张时能插队先发。 */
         priority: Boolean = false,
+        /** 写进额度日志的来源标注：补救重发要能和自己单独区分开。 */
+        label: String = "短文本批",
     ): Result<Map<String, String>> {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
@@ -891,9 +893,9 @@ object AutoTranslate {
         return try {
             // 一屏条目数超过单批上限时分批继续翻，别把后半屏一直留在原文
             if (pending.size > MAX_SHORT_BATCH) {
-                return runShortBatches(client, settings, pending, priority)
+                return runShortBatches(client, settings, pending, priority, label)
             }
-            val whole = runShortBatch(client, settings, pending, pendingKeys, priority)
+            val whole = runShortBatch(client, settings, pending, pendingKeys, priority, label)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 额度很紧：拆半 + 逐条要再吃两三个名额，还不如这次认输、等冷却后重来
             if (tightQuota(settings)) return whole
@@ -905,7 +907,7 @@ object AutoTranslate {
                 val keys = part.map { it.first }
                 shortStatus.begin(keys)
                 try {
-                    runShortBatch(client, settings, part, keys, priority)
+                    runShortBatch(client, settings, part, keys, priority, label)
                         .onSuccess { merged.putAll(it) }
                         .onFailure { lastError = it }
                 } finally {
@@ -1322,7 +1324,8 @@ object AutoTranslate {
             sendables += Triple(part, priority && index == 0, tag)
         }
         // 各块并发发：串行发的时候第二块要等第一块生成完才动，一屏六七千字就拖成三十多秒；
-        // 一分钟九个名额本来就够几条同时在飞，并发两条既压掉一半的等，也不至于把窗口占满
+        // 一分钟九个名额本来就够几条同时在飞。实测并发两条时，一屏四块加两次补救要 28.6 秒，
+        // 其中两条一直在等别人腾槽位；放到三条，四块加补救能在 18 秒内走完，窗口也没被占满
         val gate = Semaphore(MERGED_SEND_PARALLEL)
         coroutineScope {
             sendables.map { (part, isPriority, tag) ->
@@ -1510,21 +1513,20 @@ object AutoTranslate {
     ) {
         val shortKeys = part.shorts.map { it.first }
         val bodyKeys = part.bodies.map { it.first }
-        // 模型拒绝生成（「无法生成该内容」）不是额度问题，等冷却重来还是会被拒：
-        // 把整批原文记进隔离集合，让它们下次各自单独走，再按通道拆开发一次。
-        // 实机日志里四十六段六千字整批被拒，同屏四十条短文本跟着一起退成原文；
-        // 拆开以后短文本一批、正文按三千字一批，多半能过，这比整批扔掉等冷却便宜。
+        // 模型拒绝生成（「无法生成该内容」）不是额度问题，等冷却重来还是会被拒，
+        // 所以按通道拆开发一次：实机日志里七段三千九百字整批被拒，拆成两千二百字与一千七百字两批都过了。
+        // 但拒答不往隔离集合里记：隔离的语义是「这批内容挤不进一个请求、必须各走各的」，
+        // 被拒的这批原文在拆发成功后已经写进缓存，再记一遍只会让它们以后永远被踢出合批、多花名额。
         val refused = !misaligned && isContentRefusal(error)
         if (!refused && tightQuota(settings)) {
             if (shortKeys.isNotEmpty()) shortStatus.fail(shortKeys)
             if (bodyKeys.isNotEmpty()) bodyStatus.fail(bodyKeys)
             return
         }
-        if (refused) {
-            blockFromMerge(part.shorts.map { it.second } + part.bodies.map { it.second })
-        }
         if (part.shorts.isNotEmpty()) {
-            runCatching { translateShortTexts(client, settings, part.shorts, priority) }
+            runCatching {
+                translateShortTexts(client, settings, part.shorts, priority, "补救·短文本批")
+            }
         }
         if (part.bodies.isNotEmpty()) {
             val chunks = if (refused) {
@@ -1533,7 +1535,9 @@ object AutoTranslate {
                 listOf(part.bodies)
             }
             chunks.forEach { chunk ->
-                runCatching { translateLongTexts(client, settings, chunk, priority) }
+                runCatching {
+                    translateLongTexts(client, settings, chunk, priority, "补救·正文批")
+                }
             }
         }
     }
@@ -1595,6 +1599,7 @@ object AutoTranslate {
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
         priority: Boolean = false,
+        label: String = "短文本批",
     ): Result<Map<String, String>> {
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
@@ -1602,7 +1607,7 @@ object AutoTranslate {
             val keys = part.map { it.first }
             shortStatus.begin(keys)
             try {
-                runShortBatch(client, settings, part, keys, priority)
+                runShortBatch(client, settings, part, keys, priority, label)
                     .onSuccess { merged.putAll(it) }
                     .onFailure { lastError = it }
             } finally {
@@ -1620,6 +1625,7 @@ object AutoTranslate {
         pending: List<Pair<String, String>>,
         pendingKeys: List<String>,
         priority: Boolean = false,
+        label: String = "短文本批",
     ): Result<Map<String, String>> {
         // 同一段文本只翻一次：标题为空时用宣传语顶位这类情况，两处共用一个键的译文
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
@@ -1636,7 +1642,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
-            label = "短文本批",
+            label = label,
             sections = sources.size,
         ).getOrElse { error ->
             shortStatus.fail(pendingKeys)
@@ -1703,6 +1709,8 @@ object AutoTranslate {
         items: List<Pair<String, String>>,
         /** 首屏正文标记成高优先级，和短文本一起抢名额时排前面。 */
         priority: Boolean = false,
+        /** 写进额度日志的来源标注：补救重发要能和自己单独区分开。 */
+        label: String = "正文批",
     ): Result<Map<String, String>> {
         val pending = items
             .map { (key, source) -> key.trim() to source.trim() }
@@ -1718,13 +1726,13 @@ object AutoTranslate {
         if (pending.isEmpty()) return Result.success(emptyMap())
         // 条数和字数两个口径一起看：一屏简介是 20 来条小段落，一屏企划说明是几条长文
         val parts = chunkBodyByChars(pending)
-        if (parts.size <= 1) return runBodyWithFallback(client, settings, pending, priority)
+        if (parts.size <= 1) return runBodyWithFallback(client, settings, pending, priority, label)
         // 分批之后每一批各自兜底：某一批对不齐不会连累其它批，已经翻好的段落照样上屏
         val merged = LinkedHashMap<String, String>()
         var lastError: Throwable? = null
         parts.forEachIndexed { index, part ->
             // 只有第一块算「用户正盯着的那一屏」，后面的高优先级会让队尾预取白占名额
-            runBodyWithFallback(client, settings, part, priority && index == 0)
+            runBodyWithFallback(client, settings, part, priority && index == 0, label)
                 .onSuccess { merged.putAll(it) }
                 .onFailure { lastError = it }
         }
@@ -1746,11 +1754,12 @@ object AutoTranslate {
         settings: TranslateSettings,
         pending: List<Pair<String, String>>,
         priority: Boolean = false,
+        label: String = "正文批",
     ): Result<Map<String, String>> {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         return try {
-            val whole = runBodyBatch(client, settings, pending, pendingKeys, priority)
+            val whole = runBodyBatch(client, settings, pending, pendingKeys, priority, label)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 额度很紧：拆半与逐条补翻都要再花名额，先认这次失败，冷却过后由界面重来
             if (tightQuota(settings)) return whole
@@ -1761,7 +1770,7 @@ object AutoTranslate {
                 val keys = part.map { it.first }
                 bodyStatus.begin(keys)
                 try {
-                    runBodyBatch(client, settings, part, keys, priority)
+                    runBodyBatch(client, settings, part, keys, priority, label)
                         .onSuccess { merged.putAll(it) }
                         .onFailure { lastError = it }
                 } finally {
@@ -1776,7 +1785,7 @@ object AutoTranslate {
                     val keys = listOf(item.first)
                     bodyStatus.begin(keys)
                     try {
-                        runBodyBatch(client, settings, listOf(item), keys, priority)
+                        runBodyBatch(client, settings, listOf(item), keys, priority, label)
                             .onSuccess { merged.putAll(it) }
                             .onFailure { lastError = it }
                     } finally {
@@ -1821,6 +1830,7 @@ object AutoTranslate {
         pending: List<Pair<String, String>>,
         pendingKeys: List<String>,
         priority: Boolean = false,
+        label: String = "正文批",
     ): Result<Map<String, String>> {
         val keyedBySource = LinkedHashMap<String, MutableList<String>>()
         pending.forEach { (key, source) ->
@@ -1838,7 +1848,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
-            label = "正文批",
+            label = label,
             sections = sources.size,
         ).getOrElse { error ->
             bodyStatus.fail(pendingKeys)
