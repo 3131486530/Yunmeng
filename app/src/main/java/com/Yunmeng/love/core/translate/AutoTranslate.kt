@@ -4,8 +4,14 @@ import android.os.SystemClock
 import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.database.dao.TranslationCacheDao
 import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
@@ -58,13 +64,13 @@ object AutoTranslate {
     private const val MAX_SHORT_ENTRIES = 256
 
     /** 一批短文本最多几条：卡住单次请求的体量，一屏翻一次就够。 */
-    private const val MAX_SHORT_BATCH = 16
+    private const val MAX_SHORT_BATCH = 48
 
     /** 整段正文缓存条数：一段几千字，只留最近几屏。 */
     private const val MAX_BODY_ENTRIES = 12
 
     /** 一次请求最多带几段正文：企划说明、参加方法、注意事项合起来通常不超过这个数。 */
-    private const val MAX_BODY_BATCH = 6
+    private const val MAX_BODY_BATCH = 10
 
     /** 常见繁体字特征集，用来把繁体正文和简体正文区分开。 */
     private const val TRADITIONAL_MARKS =
@@ -250,6 +256,15 @@ object AutoTranslate {
     /** 正文切片长度：远离 SQLite 单行 2MB 上限，又不会碎得太厉害。 */
     private const val BODY_CHUNK = 12_000
 
+    /** 阅读页正文分块尺寸：一次请求只让模型生成这么多字，几十秒的等待就压到几秒。 */
+    private const val EPISODE_CHUNK_CHARS = 4_000
+
+    /** 一话最多切几块：块越多越吃每分钟额度，三块是速度与额度的平衡点。 */
+    private const val EPISODE_MAX_CHUNKS = 3
+
+    /** 同一话的几块同时发，等最慢的一块，而不是一块接一块排队。 */
+    private const val EPISODE_PARALLEL = 3
+
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** DAO 的提供方：由 Application 注入容器的取法，注入本身不碰数据库。 */
@@ -375,6 +390,10 @@ object AutoTranslate {
         val pendingKeys = pending.map { it.first }
         shortStatus.begin(pendingKeys)
         return try {
+            // 一屏条目数超过单批上限时分批继续翻，别把后半屏一直留在原文
+            if (pending.size > MAX_SHORT_BATCH) {
+                return runShortBatches(client, settings, pending)
+            }
             val whole = runShortBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 整批失败通常是模型少给或并了分隔行：拆成两半各发一次，别让一条坏文本废掉一整屏
@@ -397,6 +416,29 @@ object AutoTranslate {
         } finally {
             shortStatus.end(pendingKeys)
         }
+    }
+
+    /** 短文本超过单批上限时的分批兜底：按上限切块逐批发，失败的那批不影响其它批。 */
+    private suspend fun runShortBatches(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        pending: List<Pair<String, String>>,
+    ): Result<Map<String, String>> {
+        val merged = LinkedHashMap<String, String>()
+        var lastError: Throwable? = null
+        pending.chunked(MAX_SHORT_BATCH).forEach { part ->
+            val keys = part.map { it.first }
+            shortStatus.begin(keys)
+            try {
+                runShortBatch(client, settings, part, keys)
+                    .onSuccess { merged.putAll(it) }
+                    .onFailure { lastError = it }
+            } finally {
+                shortStatus.end(keys)
+            }
+        }
+        if (merged.isEmpty()) return Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
+        return Result.success(merged)
     }
 
     /** 短文本批量的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、写缓存。 */
@@ -476,6 +518,9 @@ object AutoTranslate {
         val pendingKeys = pending.map { it.first }
         bodyStatus.begin(pendingKeys)
         return try {
+            if (pending.size > MAX_BODY_BATCH) {
+                return runBodyBatches(client, settings, pending)
+            }
             val whole = runBodyBatch(client, settings, pending, pendingKeys)
             if (whole.isSuccess || pending.size <= 1) return whole
             // 正文同样是分段没对齐就拆半重发，两段一起失败才算这一页失败
@@ -498,6 +543,29 @@ object AutoTranslate {
         } finally {
             bodyStatus.end(pendingKeys)
         }
+    }
+
+    /** 整段正文超过单批上限时的分批兜底。 */
+    private suspend fun runBodyBatches(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        pending: List<Pair<String, String>>,
+    ): Result<Map<String, String>> {
+        val merged = LinkedHashMap<String, String>()
+        var lastError: Throwable? = null
+        pending.chunked(MAX_BODY_BATCH).forEach { part ->
+            val keys = part.map { it.first }
+            bodyStatus.begin(keys)
+            try {
+                runBodyBatch(client, settings, part, keys)
+                    .onSuccess { merged.putAll(it) }
+                    .onFailure { lastError = it }
+            } finally {
+                bodyStatus.end(keys)
+            }
+        }
+        if (merged.isEmpty()) return Result.failure(lastError ?: TranslateException("译文分段没有对齐"))
+        return Result.success(merged)
     }
 
     /** 整段正文批量的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、写缓存。 */
@@ -615,8 +683,24 @@ object AutoTranslate {
         val body = source.trim()
         if (body.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
         val head = title.trim()
-        // 需要翻译的评论按站点顺序排在正文之后，用固定分隔行隔开，跟正文同一个请求翻完。
         val commentSources = comments.map { it.trim() }.filter { it.isNotEmpty() }
+        // 长正文一次请求要从头生成到尾，几千字就要等十几秒：切成几块同时发，
+        // 等最慢的一块就够了，体感与只翻标题的排行榜拉平。
+        val chunks = splitEpisodeChunks(body)
+        if (chunks.size <= 1 && commentSources.isEmpty()) {
+            return translateEpisodeSingle(client, settings, title, body, head)
+        }
+        return translateEpisodePieces(client, settings, title, head, chunks, commentSources)
+    }
+
+    /** 正文不分块时的原始路径：标题与正文一个请求翻完。 */
+    private suspend fun translateEpisodeSingle(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        title: String,
+        body: String,
+        head: String,
+    ): Result<TranslatedEpisode> {
         val combined = buildString {
             if (head.isNotEmpty()) {
                 append(head)
@@ -624,43 +708,119 @@ object AutoTranslate {
                 append('\n')
             }
             append(body)
-            commentSources.forEach { comment ->
-                append("\n$SECTION_SEPARATOR\n")
-                append(comment)
-            }
         }
-        val instructionText = buildString {
-            if (head.isNotEmpty()) {
-                append("输入的第一行是一话的标题，空一行之后才是正文。")
-                append("请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。")
-            }
-            if (commentSources.isNotEmpty()) {
-                append("正文之后，用单独一行 $SECTION_SEPARATOR 分隔本话读者评论，一条评论一段。")
-                append("评论译文按原顺序输出，段数与分隔行都不要增删或改写。")
-            }
+        val instruction = if (head.isEmpty()) {
+            null
+        } else {
+            "输入的第一行是一话的标题，空一行之后才是正文。" +
+                "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
         }
-        val instruction = if (instructionText.isEmpty()) null else instructionText
         val translated = client.translate(
             settings = settings,
             text = combined,
             instruction = instruction,
         ).getOrElse { error -> return Result.failure(error) }
-        if (commentSources.isNotEmpty()) {
-            val parts = splitSections(translated)
-            if (parts.size == commentSources.size + 1) {
-                val main = parseEpisodeBody(text = parts[0], head = head, rawTitle = title) ?: return Result.failure(
-                    TranslateException("译文为空"),
-                )
-                val translatedComments = commentSources.mapIndexed { index, comment ->
-                    TranslatedComment(source = comment, text = parts[index + 1].trim())
-                }.filter { it.text.isNotEmpty() }
-                return Result.success(main.copy(comments = translatedComments))
-            }
-            // 评论段数对不上：评论译文作废，界面继续显示原文评论，正文照常。
-        }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
         return Result.success(main)
+    }
+
+    /** 分块路径：正文各块并行翻，评论单独一批同时发，最后按原顺序拼回整话。 */
+    private suspend fun translateEpisodePieces(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        title: String,
+        head: String,
+        chunks: List<String>,
+        commentSources: List<String>,
+    ): Result<TranslatedEpisode> {
+        val headInstruction = "输入的第一行是一话的标题，空一行之后才是正文。" +
+            "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
+        val pieces = try {
+            coroutineScope {
+                val gate = Semaphore(EPISODE_PARALLEL)
+                val bodyJobs = chunks.mapIndexed { index, chunk ->
+                    async {
+                        gate.withPermit {
+                            val withTitle = index == 0 && head.isNotEmpty()
+                            val source = if (withTitle) head + "\n\n" + chunk else chunk
+                            client.translate(
+                                settings = settings,
+                                text = source,
+                                instruction = if (withTitle) headInstruction else null,
+                            ).getOrThrow()
+                        }
+                    }
+                }
+                val commentJob = if (commentSources.isEmpty()) {
+                    null
+                } else {
+                    async {
+                        gate.withPermit {
+                            client.translate(
+                                settings = settings,
+                                text = commentSources.joinToString(separator = "\n$SECTION_SEPARATOR\n"),
+                                instruction = buildString {
+                                    append("输入用单独一行 $SECTION_SEPARATOR 分成 ${commentSources.size} 条彼此独立的读者评论，")
+                                    append("请按同样的顺序、同样的分隔行输出 ${commentSources.size} 条译文，")
+                                    append("只保留 ${commentSources.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
+                                },
+                            ).getOrThrow()
+                        }
+                    }
+                }
+                bodyJobs.awaitAll() to commentJob?.await()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return Result.failure(error as? TranslateException ?: TranslateException("译文请求失败"))
+        }
+        val head0 = pieces.first.firstOrNull().orEmpty()
+        val first = parseEpisodeBody(text = head0, head = head, rawTitle = title)
+            ?: return Result.failure(TranslateException("译文为空"))
+        val rest = pieces.first.drop(1).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+        val bodyText = if (rest.isEmpty()) first.text else first.text + "\n\n" + rest
+        val parts = pieces.second?.let { splitSections(it) }
+        val translatedComments = if (parts != null && parts.size == commentSources.size) {
+            commentSources.mapIndexed { index, comment ->
+                TranslatedComment(source = comment, text = parts[index].trim())
+            }.filter { it.text.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+        return Result.success(first.copy(text = bodyText, comments = translatedComments))
+    }
+
+    /** 正文按段落切块：优先在换行处断开，单行过长时硬切；块数有上限，多余的并进最后一块。 */
+    private fun splitEpisodeChunks(body: String): List<String> {
+        if (body.length <= EPISODE_CHUNK_CHARS * 3 / 2) return listOf(body)
+        val chunks = mutableListOf<String>()
+        val builder = StringBuilder()
+        body.lines().forEach { line ->
+            var rest = line
+            while (rest.length > EPISODE_CHUNK_CHARS) {
+                if (builder.isNotEmpty()) {
+                    chunks += builder.toString()
+                    builder.clear()
+                }
+                chunks += rest.take(EPISODE_CHUNK_CHARS)
+                rest = rest.drop(EPISODE_CHUNK_CHARS)
+            }
+            if (builder.isNotEmpty() && builder.length + rest.length + 1 > EPISODE_CHUNK_CHARS) {
+                chunks += builder.toString()
+                builder.clear()
+            }
+            if (builder.isNotEmpty()) builder.append('\n')
+            builder.append(rest)
+        }
+        if (builder.isNotEmpty()) chunks += builder.toString()
+        if (chunks.size > EPISODE_MAX_CHUNKS) {
+            val keep = chunks.take(EPISODE_MAX_CHUNKS - 1)
+            val tail = chunks.drop(EPISODE_MAX_CHUNKS - 1).joinToString("\n")
+            return keep + tail
+        }
+        return chunks
     }
 
     /**

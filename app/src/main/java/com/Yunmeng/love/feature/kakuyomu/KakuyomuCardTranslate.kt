@@ -394,6 +394,17 @@ internal fun workFeedCardTexts(works: List<KakuyomuWork>): List<Pair<String, Str
         }
     }
 
+/** 榜单卡片的作品简介：和标题一起进页面就翻，走正文通道，与短文本批并行发出。
+ *  简介不翻时卡片只显示日文原文，看起来像「排行榜没翻」。 */
+internal fun workFeedIntroTexts(works: List<KakuyomuWork>): List<Pair<String, String>> =
+    buildList {
+        works.forEach { work ->
+            if (work.introduction.isNotBlank()) {
+                add(workIntroBodyKey(work.id) to work.introduction.trim())
+            }
+        }
+    }
+
 /** 自主企划卡片的文本键：标题、简介、受付截止原文各自独立，都按企划 id 拼。 */
 private const val USER_EVENT_KEY_PREFIX = "userevent:"
 
