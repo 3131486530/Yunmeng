@@ -664,6 +664,8 @@ internal fun CardBodyTranslator(key: String, source: String) {
             settings = settings,
             items = listOf(key to trimmed),
             priorityCount = 1,
+            // 单卡兜底走独立预算：页面批次已经提交过就先让它回，别让一屏十几张卡各兜一次把额度吃光
+            fallback = true,
         )
     }
 }

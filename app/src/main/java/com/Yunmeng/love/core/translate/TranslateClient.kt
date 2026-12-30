@@ -69,6 +69,10 @@ class TranslateClient(
         instruction: String? = null,
         /** 首屏内容（顶部标题、用户正盯着的正文）标记成高优先级，可以插队抢名额。 */
         priority: Boolean = false,
+        /** 这次请求是谁发起的：写进额度日志，长按顶栏额度牌复制出来就能看清前因后果。 */
+        label: String = "",
+        /** 这次请求装了几段内容。 */
+        sections: Int = 1,
     ): Result<String> {
         val source = text.trim()
         if (source.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
@@ -77,11 +81,32 @@ class TranslateClient(
                 TranslateException("翻译未配置：请先在设置里填接口地址、模型名与 API Key"),
             )
         }
+        val tag = label.trim().ifEmpty { "未标注" }
         var attempt = 0
         while (true) {
+            // 等名额与发请求分开计时：日志里要能分辨这一屏是「排队等额度」还是「模型生成慢」
+            val requestedAt = SystemClock.elapsedRealtime()
             val gateError = awaitSlot(settings, priority, onQueued)
-            if (gateError != null) return Result.failure(gateError)
+            if (gateError != null) {
+                logUsage(tag, sections, source.length, priority, 0L, 0L, attempt + 1, false, gateError.message, settings)
+                return Result.failure(gateError)
+            }
+            val slotAt = SystemClock.elapsedRealtime()
             val outcome = withContext(Dispatchers.IO) { executeOnce(settings, source, instruction) }
+            val finishedAt = SystemClock.elapsedRealtime()
+            // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
+            logUsage(
+                label = tag,
+                sections = sections,
+                chars = source.length,
+                priority = priority,
+                waitMillis = slotAt - requestedAt,
+                costMillis = finishedAt - slotAt,
+                attempt = attempt + 1,
+                ok = outcome.isSuccess,
+                detail = outcome.exceptionOrNull()?.message,
+                settings = settings,
+            )
             if (outcome.isSuccess) return outcome
             val error = outcome.exceptionOrNull()
             if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) return outcome
@@ -90,6 +115,37 @@ class TranslateClient(
             // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，和正常请求一样排队。
             if (isRateLimitError(error)) penalize(settings)
         }
+    }
+
+    /** 记一条额度日志：每条真实发出的请求都留一行，长按顶栏额度牌能整份复制出来。 */
+    private fun logUsage(
+        label: String,
+        sections: Int,
+        chars: Int,
+        priority: Boolean,
+        waitMillis: Long,
+        costMillis: Long,
+        attempt: Int,
+        ok: Boolean,
+        detail: String?,
+        settings: TranslateSettings,
+    ) {
+        if (!settings.rateLimited) return
+        // 用顶栏那份已发布的快照取「已用/上限」：它就在这次过闸门时更新过，和用户看到的一致
+        val quota = TranslateQuotaMonitor.state.value
+        TranslateUsageLog.record(
+            label = label,
+            sections = sections,
+            chars = chars,
+            priority = priority,
+            waitMillis = waitMillis,
+            costMillis = costMillis,
+            attempt = attempt,
+            ok = ok,
+            detail = detail.orEmpty().replace('\n', ' ').take(80),
+            used = quota.used,
+            limit = quota.limit,
+        )
     }
 
     /** 发出一次翻译请求，不重试；结果交给 translate 决定是否再来一次。 */

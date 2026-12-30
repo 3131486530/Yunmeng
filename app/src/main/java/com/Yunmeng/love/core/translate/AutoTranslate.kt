@@ -193,6 +193,24 @@ object AutoTranslate {
      */
     private const val FAST_HEAD_BODY_CHARS = 400
 
+    /** 额度日志里的来源标注：页面级的正常提交。 */
+    private const val MERGE_ORIGIN_PAGE = "页面"
+
+    /** 额度日志里的来源标注：单张卡片自己兜底补翻。 */
+    private const val MERGE_ORIGIN_FALLBACK = "单卡兜底"
+
+    /**
+     * 单卡兜底每个额度窗口最多发几次。
+     *
+     * 一屏十几张卡各兜一次，九个名额的窗口一进页面就被吃光、接着整屏退回原文等冷却，
+     * 这正是「翻不出内容却耗了约五次」最常见的来源。页面批次已经提交过就应该等它回，
+     * 卡片级兜底只留最后一次机会给真漏掉的那一张。
+     */
+    private const val FALLBACK_PER_WINDOW = 1
+
+    /** 页面批次刚提交后这段时间内不接单卡兜底：页面批回来翻好的卡自然就不缺了。 */
+    private const val FALLBACK_GRACE_MILLIS = 6_000L
+
     /**
      * 一次合批最多几块内容。
      *
@@ -282,6 +300,25 @@ object AutoTranslate {
     private var mergeHeadShorts = 0
 
     private var mergeHeadBodies = 0
+
+    /**
+     * 这批内容是谁提交的：页面批次、单卡兜底还是预取。
+     *
+     * 单卡兜底是最容易悄悄多花名额的一条路径（每张卡都可能在页面批次之后单独补一次），
+     * 额度日志里必须能一眼看出这次请求是不是它花的。
+     */
+    private var mergeOrigin = MERGE_ORIGIN_PAGE
+
+    /** 页面级正文批次最近一次提交的时刻：单卡兜底在这之后一小段时间内不插队。 */
+    @Volatile
+    private var pageBodySubmittedAt = 0L
+
+    /** 单卡兜底的窗口计数：每个额度窗口只放一次，把名额留给页面批次。 */
+    private val fallbackLock = Any()
+
+    private var fallbackWindowStart = 0L
+
+    private var fallbackCount = 0
 
     /** 上次有新内容进汇合队列的时刻：静默期从这里起算。 */
     private var mergeTouchedAt = 0L
@@ -957,6 +994,25 @@ object AutoTranslate {
         }
     }
 
+    /**
+     * 单卡兜底能不能发：页面批刚提交不久先不发，本窗口已经兜过一次也不再发。
+     *
+     * 返回 true 才允许插队，这样一屏最多被兜底拿走一个名额，剩下的全给页面批次。
+     */
+    private fun takeFallbackSlot(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (pageBodySubmittedAt > 0 && now - pageBodySubmittedAt < FALLBACK_GRACE_MILLIS) return false
+        synchronized(fallbackLock) {
+            if (fallbackWindowStart == 0L || now - fallbackWindowStart >= TRANSLATE_WINDOW_MILLIS) {
+                fallbackWindowStart = now
+                fallbackCount = 0
+            }
+            if (fallbackCount >= FALLBACK_PER_WINDOW) return false
+            fallbackCount += 1
+            return true
+        }
+    }
+
     /** 界面提交一批整段正文（简介、企划说明）：语义同 [requestShortTexts]，不随界面取消。 */
     fun requestBodyTexts(
         client: TranslateClient,
@@ -964,8 +1020,12 @@ object AutoTranslate {
         items: List<Pair<String, String>>,
         /** 头部这几条排在批首并整批标高优先级：整屏一起等模型回时，首屏正文不会跟着最后一条上桌。 */
         priorityCount: Int = 0,
+        /** 是不是单张卡片自己兜底补翻：兜底名额单独限流，不许把一屏的额度吃光。 */
+        fallback: Boolean = false,
     ) {
         if (items.isEmpty()) return
+        if (fallback && !takeFallbackSlot()) return
+        if (!fallback) pageBodySubmittedAt = SystemClock.elapsedRealtime()
         val wanted = items
             .map { (key, source) -> key.trim() to source.trim() }
             .filter { (key, source) -> key.isNotEmpty() && source.isNotEmpty() }
@@ -996,6 +1056,7 @@ object AutoTranslate {
                     priority = priorityCount > 0,
                     // 首屏那几段正文（作品简介）整页内容多时一起跟着首屏块先发
                     headBodies = priorityCount,
+                    origin = if (fallback) MERGE_ORIGIN_FALLBACK else MERGE_ORIGIN_PAGE,
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -1023,6 +1084,7 @@ object AutoTranslate {
         val headShorts: Int,
         val headBodies: Int,
         val priority: Boolean,
+        val origin: String,
     )
 
     /**
@@ -1040,12 +1102,16 @@ object AutoTranslate {
         priority: Boolean = false,
         headShorts: Int = 0,
         headBodies: Int = 0,
+        /** 这批内容是谁提交的，只用于额度日志里的来源标注。 */
+        origin: String = MERGE_ORIGIN_PAGE,
     ) {
         if (shorts.isEmpty() && bodies.isEmpty()) return
         val start = synchronized(mergeLock) {
             shorts.forEach { (key, source) -> mergeShorts[key] = key to source }
             bodies.forEach { (key, source) -> mergeBodies[key] = key to source }
             if (priority) mergePriority = true
+            // 兜底来源比页面批次更值得标出来：它意味着页面批次没能一次翻完
+            if (origin != MERGE_ORIGIN_PAGE) mergeOrigin = origin
             // 首屏条数按批首位置记：两路各自的首屏条目都在自己那段的最前面
             if (headShorts > 0) mergeHeadShorts = headShorts.coerceAtMost(mergeShorts.size)
             if (headBodies > 0) mergeHeadBodies = headBodies.coerceAtMost(mergeBodies.size)
@@ -1113,12 +1179,14 @@ object AutoTranslate {
                         headShorts = mergeHeadShorts,
                         headBodies = mergeHeadBodies,
                         priority = mergePriority,
+                        origin = mergeOrigin,
                     )
                     mergeShorts.clear()
                     mergeBodies.clear()
                     mergeHeadShorts = 0
                     mergeHeadBodies = 0
                     mergePriority = false
+                    mergeOrigin = MERGE_ORIGIN_PAGE
                     batch
                 }
                 val shorts = drained.shorts
@@ -1136,6 +1204,7 @@ object AutoTranslate {
                         priority = drained.priority,
                         headShorts = drained.headShorts,
                         headBodies = drained.headBodies,
+                        origin = drained.origin,
                     )
                 } catch (error: CancellationException) {
                     throw error
@@ -1171,6 +1240,7 @@ object AutoTranslate {
         priority: Boolean,
         headShorts: Int,
         headBodies: Int,
+        origin: String = MERGE_ORIGIN_PAGE,
     ) {
         // 按原文查库放在这里，而不是在两路各自的入口：
         // 入口先查库的话，一边查完另一边还没入队，汇合窗口白等，一屏照样发两次请求。
@@ -1200,7 +1270,10 @@ object AutoTranslate {
             headBodies.coerceIn(0, mergyBodies.size)
         val totalSections = mergyShorts.size + mergyBodies.size
         val totalChars = mergyShorts.sumOf { it.second.length } + mergyBodies.sumOf { it.second.length }
+        // 首屏块只在「有整段正文陪着」时才有意义：纯短文本一批几秒就回来，再切成两次请求
+        // 等于一屏白花一个名额（榜单页、目录页最常见的就是这种纯短文本屏）。
         val splitHead = headCount > 0 &&
+            mergyBodies.isNotEmpty() &&
             (totalSections > FAST_HEAD_SECTIONS || totalChars > FAST_HEAD_CHARS)
         val quickShorts = if (splitHead) mergyShorts.take(headShorts.coerceIn(0, mergyShorts.size)) else emptyList()
         // 正文只在很短的时候才跟着首屏块走：长简介要十几秒才能生成完，不能拖住顶栏标题
@@ -1219,11 +1292,16 @@ object AutoTranslate {
             chunkMergedParts(emptyList(), blockedBodies)
         // 首屏那一块先发、标高优先级去抢名额：它最小，回来最快，顶栏先亮
         if (quickShorts.isNotEmpty() || quickBodies.isNotEmpty()) {
-            sendMergedPart(client, settings, MergedPart(quickShorts, quickBodies), true)
+            sendMergedPart(client, settings, MergedPart(quickShorts, quickBodies), true, "合批·首屏块/$origin")
         }
         parts.forEachIndexed { index, part ->
             // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
-            sendMergedPart(client, settings, part, priority && index == 0)
+            val tag = if (parts.size == 1) {
+                "合批·$origin"
+            } else {
+                "合批·$origin 块${index + 1}/${parts.size}"
+            }
+            sendMergedPart(client, settings, part, priority && index == 0, tag)
         }
     }
 
@@ -1276,6 +1354,8 @@ object AutoTranslate {
         settings: TranslateSettings,
         part: MergedPart,
         priority: Boolean,
+        /** 写进额度日志的来源标注：谁发起的、第几块。 */
+        tag: String = "合批",
     ) {
         if (part.size == 0) return
         // 同一段原文可能既当短文本、又当正文提交过：只翻一次，译文回写给两个通道各自的键
@@ -1315,6 +1395,8 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
+            label = "$tag 短${part.shorts.size}/正${part.bodies.size}",
+            sections = sources.size,
         )
         val raw = translated.getOrNull()
         val parts = raw?.let { splitSections(it) }
@@ -1461,6 +1543,8 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
+            label = "短文本批",
+            sections = sources.size,
         ).getOrElse { error ->
             shortStatus.fail(pendingKeys)
             return Result.failure(error)
@@ -1661,6 +1745,8 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
+            label = "正文批",
+            sections = sources.size,
         ).getOrElse { error ->
             bodyStatus.fail(pendingKeys)
             return Result.failure(error)
@@ -1804,6 +1890,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
+            label = "话整话正文",
         ).getOrElse { error -> return Result.failure(error) }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
@@ -1835,6 +1922,7 @@ object AutoTranslate {
                                 text = source,
                                 instruction = if (withTitle) headInstruction else null,
                                 priority = priority,
+                                label = "话正文块${index + 1}/${chunks.size}",
                             ).getOrThrow()
                         }
                     }
@@ -1853,6 +1941,8 @@ object AutoTranslate {
                                     append("只保留 ${commentSources.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
                                 },
                                 priority = priority,
+                                label = "话评论",
+                                sections = commentSources.size,
                             ).getOrThrow()
                         }
                     }
@@ -1974,6 +2064,8 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
+            label = "作品头部三段",
+            sections = sections.size,
         ).getOrElse { error -> return Result.failure(error) }
         val parts = splitSections(translated)
         if (parts.size != sections.size) {
