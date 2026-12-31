@@ -65,13 +65,29 @@ object TranslateUsageLog {
     private var seq = 0
 
     /**
-     * 正在飞、还没写进记录的请求条数。
+     * 正在飞、还没写进记录的那几条。
      *
-     * 顶栏写「已用=3」而日志只有两条时，上一版只能让用户猜是不是复制漏了。
-     * 5.13.83 那份日志里第 1 条跑了 33.7 秒，用户是在第 2 条刚落时复制的，第 3 条还在飞。
-     * 这个数把「还没落账」和「复制遗漏」分开，不用再猜。
+     * 顶栏写「已用=3」而日志只有两条时，只报一个数字仍然要人猜：是谁在飞、飞了多久、算在哪个窗口。
+     * 5.13.87 那份日志里「另有在飞1条」就是这样——知道有一条没回来，却不知道是话正文还是评论，
+     * 也不知道它是刚发出去还是已经挂了半分钟。这里按条存下来，日志里连身份与已飞时长一起写出去。
      */
-    private var inflight = 0
+    private val flights = LinkedHashMap<Long, Flight>()
+
+    private var flightSeq = 0L
+
+    /** 一条还在飞的请求：过闸门那一刻记下，落账时撤掉。 */
+    private data class Flight(
+        val id: Long,
+        val label: String,
+        val page: String,
+        val sections: Int,
+        val chars: Int,
+        val priority: Boolean,
+        val windowSerial: Int,
+        val requestedAtMillis: Long,
+        val used: Int,
+        val limit: Int,
+    )
 
     fun record(
         label: String,
@@ -127,12 +143,43 @@ object TranslateUsageLog {
 
     fun size(): Int = synchronized(lock) { entries.size }
 
-    fun beginInflight() {
-        synchronized(lock) { inflight += 1 }
+    /**
+     * 名额刚过闸门：把这条请求按身份挂到在飞表上，返回它的记号。
+     *
+     * 只加一个计数的话，日志只能写「另有在飞1条」；带上标签、页面、段数、字数、窗口与额度序号，
+     * 请求还没回来时日志就能指认它是谁、飞了多久，不用等它落账再回头看。
+     */
+    fun beginInflight(
+        label: String,
+        page: String = TranslatePageTag.UNKNOWN,
+        sections: Int = 0,
+        chars: Int = 0,
+        priority: Boolean = false,
+        windowSerial: Int = -1,
+        requestedAtMillis: Long = System.currentTimeMillis(),
+        used: Int = 0,
+        limit: Int = 0,
+    ): Long = synchronized(lock) {
+        flightSeq += 1
+        val id = flightSeq
+        flights[id] = Flight(
+            id = id,
+            label = label,
+            page = page,
+            sections = sections,
+            chars = chars,
+            priority = priority,
+            windowSerial = windowSerial,
+            requestedAtMillis = requestedAtMillis,
+            used = used,
+            limit = limit,
+        )
+        id
     }
 
-    fun endInflight() {
-        synchronized(lock) { if (inflight > 0) inflight -= 1 }
+    /** 落账了：把记号撤掉。成也罢败也罢取消也罢，只要写了记录就不再算在飞。 */
+    fun endInflight(id: Long) {
+        synchronized(lock) { flights.remove(id) }
     }
 
     /**
@@ -192,7 +239,7 @@ object TranslateUsageLog {
      */
     fun dump(header: String = ""): String {
         val snapshot = synchronized(lock) { entries.toList() }
-        val flying = synchronized(lock) { inflight }
+        val flying = synchronized(lock) { flights.values.toList() }
         val format = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         val builder = StringBuilder()
         if (header.isNotBlank()) {
@@ -211,11 +258,16 @@ object TranslateUsageLog {
                 builder.append(" 满额恢复=").append(secondsOf(remain)).append('s')
             }
             val inWindow = snapshot.count { it.windowSerial == quota.windowSerial }
-            builder.append("；本窗落账=").append(inWindow).append(" 在飞=").append(flying)
-            val gap = usedNow - inWindow - flying
+            builder.append("；本窗落账=").append(inWindow).append(" 在飞=").append(flying.size)
+            // 缺口恒显，0 也写出来：以前只有不为 0 时才写，读的人得自己拿已用减落账减在飞，
+            // 减法做错一次就会把正常当异常、或者把异常当正常。
+            val gap = usedNow - inWindow - flying.size
+            builder.append(" 缺口=").append(gap)
             if (gap > 0) {
-                // 有余量却没有记录：名额花掉之后那一行丢了。把缺口直接写出来，不用让人对着数字猜
-                builder.append(" 缺口=").append(gap).append("（名额已花但没落账，属异常，请连同本日志回传）")
+                // 有余量却没有记录：名额花掉之后那一行丢了
+                builder.append("（名额已花但没落账，属异常，请连同本日志回传）")
+            } else if (gap < 0) {
+                builder.append("（落账比已用多，窗口号串了或重复记账，请连同本日志回传）")
             }
             builder.append('\n')
         }
@@ -234,11 +286,27 @@ object TranslateUsageLog {
                 .append(" 失败").append(failed)
                 .append(" 其中取消").append(cancelled)
                 .append(" 其中补漏").append(refilled).append(" 条")
-            if (flying > 0) {
-                builder.append(" 另有在飞").append(flying).append("条（还没跑完，未计入上面的记录）")
+            if (flying.isNotEmpty()) {
+                builder.append(" 另有在飞").append(flying.size).append("条（还没跑完，未计入上面的记录）")
             }
         }
         builder.append('\n')
+        // 在飞明细：只报条数等于让人猜「是谁在飞」。身份、装了多少、算在哪个窗口、已经飞了多久
+        // 一并写出来——顶栏写「已用 7」而日志只有 6 条时，一眼就能指认第 7 条是谁。
+        val now = System.currentTimeMillis()
+        flying.sortedBy { it.requestedAtMillis }.forEach { flight ->
+            builder.append("[在飞] ")
+                .append(format.format(Date(flight.requestedAtMillis)))
+                .append("发起 已飞").append(tenthsOf(now - flight.requestedAtMillis)).append("s ")
+                .append('[').append(flight.page).append("] ")
+                .append(flight.label)
+                .append(" 段=").append(flight.sections)
+                .append(" 字=").append(flight.chars)
+                .append(if (flight.priority) " 首屏" else " 普通")
+                .append(" 窗=").append(if (flight.windowSerial > 0) flight.windowSerial.toString() else "-")
+                .append(" 额度=").append(flight.used).append('/').append(flight.limit)
+                .append('\n')
+        }
         snapshot.forEach { entry ->
             builder.append('#').append(entry.seq).append(' ')
                 .append(format.format(Date(entry.requestedAtMillis)))
@@ -270,9 +338,50 @@ object TranslateUsageLog {
             }
             builder.append('\n')
         }
+        // 按窗汇总：这一窗花了几个名额、回来多少字，不用再对着逐条记录数
+        val perWindow = snapshot.filter { it.windowSerial > 0 }.groupBy { it.windowSerial }
+        if (perWindow.isNotEmpty()) {
+            builder.append("按窗汇总")
+            perWindow.toSortedMap().forEach { (serial, list) ->
+                val start = list.firstOrNull { it.windowStartAtMillis > 0L }?.windowStartAtMillis
+                val cancelCount = list.count { it.cancelled }
+                val failCount = list.count { !it.ok && !it.cancelled }
+                builder.append(" ｜ 窗=").append(serial)
+                if (start != null) builder.append(" 起").append(format.format(Date(start)))
+                builder.append(" 落账").append(list.size)
+                    .append(" 成功").append(list.size - failCount - cancelCount)
+                    .append(" 失败").append(failCount)
+                    .append(" 取消").append(cancelCount)
+                    .append(" 耗时合计=").append(tenthsOf(list.sumOf { it.costMillis })).append('s')
+                    .append(" 字数合计=").append(list.sumOf { it.chars })
+            }
+            builder.append('\n')
+        }
+        // 按页面汇总：进一屏到底花了几个名额、各自回来多快，是复盘「这一屏贵不贵」的第一眼账
+        val perPage = snapshot.groupBy { it.page }
+        if (perPage.isNotEmpty()) {
+            builder.append("按页面汇总")
+            perPage.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, List<TranslateUsageEntry>>> { it.value.size }
+                        .thenByDescending { it.value.sumOf { entry -> entry.chars } },
+                )
+                .forEach { (page, list) ->
+                    builder.append(" ｜ ").append(page).append(' ').append(list.size).append("次")
+                    val stillFlying = flying.count { it.page == page }
+                    if (stillFlying > 0) builder.append("(另在飞").append(stillFlying).append(')')
+                    builder.append(' ').append(tenthsOf(list.sumOf { it.costMillis })).append('s')
+                        .append(' ').append(list.sumOf { it.chars }).append('字')
+                }
+            builder.append('\n')
+        }
         return builder.toString().trimEnd()
     }
 
     /** 毫秒换成向上取整的秒：倒计时写「还剩 0 秒」看着像已经好了，实际还差几百毫秒。 */
     private fun secondsOf(millis: Long): Long = (millis + 999L) / 1000L
+
+    /** 毫秒换成一位小数的秒：耗时、已飞时长要能看出"五十几秒"和"五十八秒"的差别。 */
+    private fun tenthsOf(millis: Long): String =
+        String.format(Locale.US, "%.1f", millis / 1000.0)
 }

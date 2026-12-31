@@ -147,7 +147,19 @@ class TranslateClient(
             // 名额一过闸门就已经花掉了：用户这时划走页面会取消整个协程，请求半路被掐断，
             // 名额白花、日志还缺一行（5.13.75 日志里两窗各缺一个号的来历）。
             // 这里让请求跑完并照常记账，最坏只是白算一次，不会白花一个名额也查不出花在哪。
-            TranslateUsageLog.beginInflight()
+            // 在飞明细要能指认：标签、页面、段数、字数、窗口与额度序号在过闸门这一刻就记下，
+            // 请求还没回来时日志就能说出是谁在飞、飞了多久。
+            val flightId = TranslateUsageLog.beginInflight(
+                label = tag,
+                page = pageTag,
+                sections = sections,
+                chars = source.length,
+                priority = priority,
+                windowSerial = slot.windowSerial,
+                requestedAtMillis = requestedAtWall,
+                used = usedAtSlot,
+                limit = slot.limit,
+            )
             // 落账就放在这段不可取消的区间里，成败两条路都先记账再往下走。
             // 以前是「先取结果、出了这段区间再补日志」：只要中途有任何一次提前返回或异常往外抛，
             // 那个已经花掉的名额就一行记录都没有——顶栏「已用=6」而日志只有 5 条，缺口就是这么来的。
@@ -182,11 +194,11 @@ class TranslateClient(
                     executeOnce(settings, source, instruction)
                 } catch (cancel: CancellationException) {
                     // 页面被划走：名额已经花了，先记一行再照旧把取消抛回去，不留无名账
-                    TranslateUsageLog.endInflight()
+                    TranslateUsageLog.endInflight(flightId)
                     record(Result.failure(cancel), true)
                     throw cancel
                 }
-                TranslateUsageLog.endInflight()
+                TranslateUsageLog.endInflight(flightId)
                 record(result, result.exceptionOrNull() is CancellationException)
                 result
             }

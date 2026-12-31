@@ -187,16 +187,28 @@ object AutoTranslate {
      * 「短4/正0 段=4 字=40」与「短2/正0 段=2 字=71」照样各花一个名额，两批合计一百一十一字
      * 顶掉一窗里最后两个空位，企划列表块二、块三两块因此整整干等二十七点五秒。
      * 静默期只是「多等一会儿」，页面本来就没有后续内容可等，等满照样单发。
-     * 现在改成口径放宽到一百二十字，并且名额紧张时不再单发、攥着等后面那一批一起走。
+     * 现在口径放宽到两百字、八段，并且名额紧张时不再单发、攥着等后面那一批一起走；
+     * 5.13.87 单话页那条「短5/正0 段=5 字=82」正是被四条段数上限挡在外面单发掉的。
      */
-    private const val MERGE_TINY_CHARS = 120
+    private const val MERGE_TINY_CHARS = 200
+
+    /**
+     * 算作「小微批」的段数上限。
+     *
+     * 以前卡在四条：5.13.87 单话页那条「短5/正0 段=5 字=82」正好五段，落在口径外，
+     * 二百四十毫秒就单发出去，用九分之一的名额换了八十二个字。放到八段，这类滚动加载
+     * 一小截的批才等得起后面的内容。
+     */
+    private const val MERGE_TINY_SECTIONS = 8
 
     /**
      * 极短小批的静默期：比常规静默期长，给同屏后续内容留出赶上来一起走的时间。
      *
-     * 只影响「队列里就一两条几十字以内的短文本」这一种情形，整屏内容照旧两百四十毫秒就发。
+     * 只影响「队列里就几条两百字以内的短文本」这一种情形，整屏内容照旧两百四十毫秒就发。
+     * 5.13.88 起由七百毫秒放到一秒二：单话页滚动加载时一小截一小截地到，
+     * 一秒二足够把相邻两截挨进同一个请求，比各花一个名额便宜得多。
      */
-    private const val MERGE_TINY_QUIET_MILLIS = 700L
+    private const val MERGE_TINY_QUIET_MILLIS = 1_200L
 
     /**
      * 名额紧张时极短小批的持有上限：不再「等一会儿就发」，而是攥着等同一窗口里后来那批一起走。
@@ -1305,11 +1317,14 @@ object AutoTranslate {
      * 队列里是不是只剩几条极短内容：这种批不值得为几十个字单花一个名额。
      *
      * 段数与字数双条件都满足才算——真是一整屏内容时照旧两百四十毫秒就发出去。
-     * 段数上限从两条放到四条：四十个字的小尾巴常是四条短文本，按两条算会漏掉。
+     * 段数上限从两条一路放到八条：四十个字的小尾巴常是四条短文本，
+     * 而滚动加载那一小截常常五到八条一起到，按四条算照样漏在外面。
      */
     private fun tinyBatchPending(): Boolean = synchronized(mergeLock) {
+        // 首屏内容不按小微批拖着：顶栏标题、用户正盯着的那几条晚一秒二上屏，比多花一个名额更难受
+        if (mergePriority) return@synchronized false
         val count = mergeShorts.size + mergeBodies.size
-        if (count == 0 || count > 4) return@synchronized false
+        if (count == 0 || count > MERGE_TINY_SECTIONS) return@synchronized false
         val chars = mergeShorts.values.sumOf { it.second.length } +
             mergeBodies.values.sumOf { it.second.length }
         chars <= MERGE_TINY_CHARS
@@ -1739,6 +1754,16 @@ object AutoTranslate {
             bodies = part.bodies.filterNot { it in doneBodies },
         )
         if (live.size == 0) return
+        // 装批到真正发出之间被同屏别的块翻好、这里跳过没送的条数。
+        // 以前只体现在「短X/正Y」比入队时小，谁也说不清是没提交还是跳过了。
+        val skippedCached = part.size - live.size
+        // 日志标签一处定义、三处复用：标签加了后缀而备注还用旧串，备注就永远挂不到那一行上。
+        val batchLabel = buildString {
+            append(tag).append(" 短").append(live.shorts.size).append("/正").append(live.bodies.size)
+            if (skippedCached > 0) {
+                append(" 跳过").append(skippedCached).append("条已缓存")
+            }
+        }
         // 同一段原文可能既当短文本、又当正文提交过：只翻一次，译文回写给两个通道各自的键
         val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
         live.shorts.forEach { (key, source) ->
@@ -1793,7 +1818,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
-            label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
+            label = batchLabel,
             sections = sources.size,
             onReply = { reason, _ -> finishReason = reason },
         )
@@ -1978,7 +2003,12 @@ object AutoTranslate {
         if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
-        if (missed.isNotEmpty() || sameFormCount > 0) {
+        // 统计行无条件写：以前只在「有未生效」或「有同形免翻」时才输出，5.13.87 作品详情
+        // 那条 20 段全到位、只有章序号免翻 4 条，两个条件都不满足，整行被吞掉，
+        // 日志里既看不出它有没有免翻，也看不出 20 段是不是真的都到位了。
+        // 现在每次成功落账都带一行「译文未生效 X/N（空a 原文回显b）·编号回填·章序号免翻N」，
+        // 零值也照写，让这条请求自己证自己。
+        run {
             // 零星几个字的漏不值得单开一次请求：一窗只有九个名额，为三个字花掉一个是百分之十一，
             // 补回来用户也几乎看不出差别（5.13.78 实机日志：三字、五字的短文本各补漏一次，
             // 三条补漏占掉三个名额）。这类内容不写缓存、也不补，界面下次进来照常重排。
@@ -1990,7 +2020,7 @@ object AutoTranslate {
             // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
             // 还是缓存写对了而界面没读出来（标注全是「未生效」而界面照样有译文，问题就在显示侧）
             TranslateUsageLog.annotate(
-                label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
+                label = batchLabel,
                 sections = sources.size,
                 extra = buildString {
                     append("译文未生效 ").append(missed.size).append('/').append(sources.size)
@@ -2046,7 +2076,7 @@ object AutoTranslate {
                 )
                 if (refillNote.isNotBlank()) {
                     TranslateUsageLog.annotate(
-                        label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
+                        label = batchLabel,
                         sections = sources.size,
                         extra = "补漏实况 $refillNote",
                     )
@@ -2799,6 +2829,20 @@ object AutoTranslate {
     }
 
     /**
+     * 这一话在日志里的短标识：取标题前八个字，标题空时退回正文开头。
+     *
+     * 5.13.87 日志里同一话出现两批「话评论 段=10」与「话评论 段=8」，都没有话标识，
+     * 只能靠时间挨得近来猜它们是不是同一话在重复送翻。带上话标识后，同一话多批一眼可辨，
+     * 不同话的批也不必再怀疑是重复劳动。
+     */
+    private fun episodeTagOf(title: String, body: String): String {
+        val raw = if (title.isNotBlank()) title else body
+        val flat = raw.replace('\n', ' ').replace('\u3000', ' ').trim()
+        if (flat.isEmpty()) return ""
+        return "·" + flat.take(8)
+    }
+
+    /**
      * 整章一次翻完：标题作为输入第一行，正文紧随其后，一个请求拿回标题译文与整章译文。
      *
      * 模型没按格式给出标题时退回站点原标题，正文不丢。
@@ -2819,10 +2863,20 @@ object AutoTranslate {
         // 长正文一次请求要从头生成到尾，几千字就要等十几秒：切成几块同时发，
         // 等最慢的一块就够了，体感与只翻标题的排行榜拉平。
         val chunks = splitEpisodeChunks(body)
+        val episodeTag = episodeTagOf(title = head, body = body)
         if (chunks.size <= 1 && commentSources.isEmpty()) {
-            return translateEpisodeSingle(client, settings, title, body, head, priority)
+            return translateEpisodeSingle(client, settings, title, body, head, priority, episodeTag)
         }
-        return translateEpisodePieces(client, settings, title, head, chunks, commentSources, priority)
+        return translateEpisodePieces(
+            client = client,
+            settings = settings,
+            title = title,
+            head = head,
+            chunks = chunks,
+            commentSources = commentSources,
+            priority = priority,
+            episodeTag = episodeTag,
+        )
     }
 
     /** 正文不分块时的原始路径：标题与正文一个请求翻完。 */
@@ -2833,6 +2887,8 @@ object AutoTranslate {
         body: String,
         head: String,
         priority: Boolean = true,
+        /** 这一话的短标识：只用于额度日志，分清同一话的几批与不同话的批。 */
+        episodeTag: String = "",
     ): Result<TranslatedEpisode> {
         val combined = buildString {
             if (head.isNotEmpty()) {
@@ -2853,7 +2909,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
-            label = "话整话正文",
+            label = "话整话正文${episodeTag}",
         ).getOrElse { error -> return Result.failure(error) }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
@@ -2869,6 +2925,8 @@ object AutoTranslate {
         chunks: List<String>,
         commentSources: List<String>,
         priority: Boolean = true,
+        /** 这一话的短标识：只用于额度日志。 */
+        episodeTag: String = "",
     ): Result<TranslatedEpisode> {
         val headInstruction = "输入的第一行是一话的标题，空一行之后才是正文。" +
             "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
@@ -2894,7 +2952,7 @@ object AutoTranslate {
                                 text = source,
                                 instruction = if (withTitle) headInstruction else null,
                                 priority = priority,
-                                label = "话正文块${index + 1}/${chunks.size}",
+                                label = "话正文块${index + 1}/${chunks.size}${episodeTag}",
                             ).getOrThrow()
                         }
                     }
@@ -2913,7 +2971,7 @@ object AutoTranslate {
                                     append("只保留 ${pendingComments.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
                                 },
                                 priority = priority,
-                                label = "话评论",
+                                label = "话评论${episodeTag}",
                                 sections = pendingComments.size,
                             ).getOrThrow()
                         }
@@ -2939,7 +2997,7 @@ object AutoTranslate {
         val freshAligned = parts != null && parts.size == pendingComments.size
         if (skippedDuplicates > 0 && pendingComments.isNotEmpty()) {
             TranslateUsageLog.annotate(
-                label = "话评论",
+                label = "话评论${episodeTag}",
                 sections = pendingComments.size,
                 extra = "并发重复跳过 ${skippedDuplicates} 条（同一话的评论在别处正在翻，这批没重复花名额）",
             )
