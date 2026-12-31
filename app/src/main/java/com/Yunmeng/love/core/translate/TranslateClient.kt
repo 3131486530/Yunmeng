@@ -24,6 +24,18 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
+ * 一次请求要求服务端最多输出多少 token。
+ *
+ * 以前不传这个字段，服务端就按自己的默认走。5.13.83 实机日志给出了确证的默认值：
+ * 「完成原因=length 输出=4096token」，13,818 字的整屏一刀正好在 4,096 处断掉。
+ * 所以整屏一刀从来不是模型装不下，而是客户端没开口要更多输出。
+ * 按那份日志的量纲（48 段约 11,242 字用掉 4,096 token，约 2.7 字一个 token），
+ * 一万三千字整屏约需 5,100 token，8,192 装得下还有余量，又不至于大到容易被网关拒。
+ * 服务端不认这个参数时，[maxTokensRejected] 会把它整个撤掉，不会让翻译直接失败。
+ */
+private const val MAX_OUTPUT_TOKENS = 8_192
+
+/**
  * 走大模型接口的翻译客户端，只认 OpenAI 兼容的 /chat/completions。
  *
  * 不内置任何 Key，全部由用户在设置里填；不联网就无法翻译，符合「不做离线翻译」的取舍。
@@ -58,6 +70,14 @@ class TranslateClient(
     private val waitingHigh = AtomicInteger(0)
 
     /**
+     * 服务端明确拒绝过 max_tokens 参数：本进程内不再带这个字段。
+     *
+     * 只有报文点名该参数时才置位，别的 400（模型名、地址写错）不会被误判成参数问题。
+     */
+    @Volatile
+    private var maxTokensRejected = false
+
+    /**
      * 翻译一段文字。
      *
      * 超过每分钟上限时不报错，先排队等窗口重置，再用 [onQueued] 告知还要等多少毫秒。
@@ -66,6 +86,8 @@ class TranslateClient(
         settings: TranslateSettings,
         text: String,
         onQueued: (suspend (waitMillis: Long) -> Unit)? = null,
+        /** 成功时把服务端给的完成原因与输出 token 数交回调用方：length 就是输出被上限截断，缺的必然在尾部。 */
+        onReply: ((finishReason: String, outTokens: Int) -> Unit)? = null,
         /** 附加在系统提示词后面的本次请求专用格式要求，例如标题与正文的分行口径。 */
         instruction: String? = null,
         /** 首屏内容（顶部标题、用户正盯着的正文）标记成高优先级，可以插队抢名额。 */
@@ -102,8 +124,13 @@ class TranslateClient(
             // 名额一过闸门就已经花掉了：用户这时划走页面会取消整个协程，请求半路被掐断，
             // 名额白花、日志还缺一行（5.13.75 日志里两窗各缺一个号的来历）。
             // 这里让请求跑完并照常记账，最坏只是白算一次，不会白花一个名额也查不出花在哪。
+            TranslateUsageLog.beginInflight()
             val outcome = withContext(Dispatchers.IO + NonCancellable) {
-                executeOnce(settings, source, instruction)
+                try {
+                    executeOnce(settings, source, instruction)
+                } finally {
+                    TranslateUsageLog.endInflight()
+                }
             }
             val finishedAt = SystemClock.elapsedRealtime()
             val reply = outcome.getOrNull()
@@ -125,7 +152,10 @@ class TranslateClient(
                 settings = settings,
                 usedOverride = usedAtSlot,
             )
-            if (reply != null) return Result.success(reply.content)
+            if (reply != null) {
+                onReply?.invoke(reply.finishReason, reply.outTokens)
+                return Result.success(reply.content)
+            }
             val error = outcome.exceptionOrNull()
             if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) {
                 // 失败分支只能交回失败：成功早就在上面按 Reply.content 返回了
@@ -186,11 +216,14 @@ class TranslateClient(
         val content: String,
         val finishReason: String,
         val outTokens: Int,
+        /** 这次请求实际要的输出上限：0 表示服务端不认这个参数、已经撤掉。 */
+        val maxTokens: Int,
     ) {
         /** 写进额度日志的一句话：完成原因与输出规模。 */
         fun summary(): String = buildString {
             append("完成原因=").append(finishReason.ifEmpty { "未提供" })
             if (outTokens > 0) append(" 输出=").append(outTokens).append("token")
+            append(" 上限=").append(if (maxTokens > 0) maxTokens.toString() else "未设")
         }
     }
 
@@ -200,18 +233,39 @@ class TranslateClient(
         source: String,
         instruction: String?,
     ): Result<Reply> = runCatching {
+        sendOnce(settings, source, instruction, withMaxTokens = !maxTokensRejected)
+    }.recoverCatching { error ->
+        // 有的兼容网关不认 max_tokens：带上就 400，整版翻译会一起挂掉。
+        // 报文明确点了这个参数名时，本进程内撤掉它，并在这一次立刻重发——
+        // 最多多花一次请求，好过让所有内容都翻不出来。
+        if (maxTokensRejected || !mentionsMaxTokensParam(error)) throw error
+        maxTokensRejected = true
+        sendOnce(settings, source, instruction, withMaxTokens = false).getOrThrow()
+    }
+
+    private fun mentionsMaxTokensParam(error: Throwable?): Boolean {
+        val message = error?.message.orEmpty()
+        return message.contains("max_tokens") || message.contains("max_output_tokens")
+    }
+
+    private fun sendOnce(
+        settings: TranslateSettings,
+        source: String,
+        instruction: String?,
+        withMaxTokens: Boolean,
+    ): Reply {
         val request = Request.Builder()
             .url(chatCompletionsUrl(settings.endpoint))
             .header("Authorization", "Bearer ${settings.apiKey.trim()}")
             .header("Content-Type", "application/json")
-            .post(payload(settings, source, instruction).toRequestBody(JSON_MEDIA_TYPE))
+            .post(payload(settings, source, instruction, withMaxTokens).toRequestBody(JSON_MEDIA_TYPE))
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
                 throw TranslateException(describe(response.code, body))
             }
-            parseReply(body)
+            return parseReply(body)
         }
     }
 
@@ -331,7 +385,12 @@ class TranslateClient(
 
 
 
-    private fun payload(settings: TranslateSettings, source: String, instruction: String? = null): String {
+    private fun payload(
+        settings: TranslateSettings,
+        source: String,
+        instruction: String? = null,
+        withMaxTokens: Boolean = true,
+    ): String {
         val systemPrompt = buildString {
             append("你是专业文学翻译，把用户给出的小说正文翻译成")
             append(settings.targetLanguage.ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE })
@@ -349,6 +408,10 @@ class TranslateClient(
         return buildJsonObject {
             put("model", normalizeModel(settings.model))
             put("temperature", 0)
+            // 以前完全没要过输出上限，服务端就按自己的默认值 4,096 截：5.13.83 日志里
+            // 整屏一刀 59 段 13,818 字，回来的是「完成原因=length 输出=4096token」，
+            // 后十段连着一整截没有译文——不是模型跳号，是写到一半被截掉。
+            if (withMaxTokens) put("max_tokens", MAX_OUTPUT_TOKENS)
             put(
                 "messages",
                 buildJsonArray {
@@ -393,7 +456,12 @@ class TranslateClient(
             root?.get("usage")?.jsonObject?.get("completion_tokens")?.jsonPrimitive?.content
                 ?.toIntOrNull()
         }.getOrNull() ?: 0
-        return Reply(content.trim(), finish, outTokens)
+        return Reply(
+            content = content.trim(),
+            finishReason = finish,
+            outTokens = outTokens,
+            maxTokens = if (maxTokensRejected) 0 else MAX_OUTPUT_TOKENS,
+        )
     }
 
     private fun describe(code: Int, body: String): String {

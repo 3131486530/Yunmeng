@@ -328,7 +328,14 @@ object AutoTranslate {
      * 首屏那几条标题仍然单独先发，顶栏不至于陪着等四十秒。
      * 整屏被拒或对不齐，就退到七千两块（见 bigLevel 第二档），再过硬才退回四千二。
      */
-    private const val HUGE_FIRST_CHARS = 14_000
+    private const val HUGE_FIRST_CHARS = 18_000
+
+    /**
+     * 输出去上限被服务端按 4,096 截时的整屏字数。
+     *
+     * 按 5.13.83 日志的量纲（4,096 token 换来 48 段约 11,242 字）反推，九千字留有余量。
+     */
+    private const val HUGE_FIRST_CHARS_TRUNCATED = 9_000
     private const val HUGE_FIRST_SECTIONS = 200
 
     /**
@@ -358,6 +365,17 @@ object AutoTranslate {
     private var hugeChunkBanned = false
 
     /**
+     * 整屏一刀当前允许的字数：正常是 [HUGE_FIRST_CHARS]。
+     *
+     * 5.13.84 起请求会显式要 8,192 token 输出，一万三千字整屏应当一次装得下。
+     * 若某次仍然回来「完成原因=length」，说明服务端没按客户端要的上限给、自己按 4,096 截了，
+     * 那就降到 [HUGE_FIRST_CHARS_TRUNCATED]（按 4,096 token 反推约九千字）——
+     * 与其每次整屏白丢一整截尾部再靠补漏去追，不如一开始就按能装下的量切。
+     */
+    @Volatile
+    private var hugeCharsLimit = HUGE_FIRST_CHARS
+
+    /**
      * 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。
      *
      * 从三条提到四条：实机日志里轻小说首页一屏五十九段、一万三千三百九十字切成四块，
@@ -368,6 +386,9 @@ object AutoTranslate {
 
     /** 漏掉的内容少于这个字数、又只有一两条时，不单开补漏请求：几个字不值得占一窗一个名额。 */
     private const val REFILL_MIN_CHARS = 120
+
+    /** 单条漏段至少要这么长才进补漏批：五个字的片段补不回也看不出差别，不该占掉一个窗口名额。 */
+    private const val MIN_REFILL_CHARS = 12
 
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
@@ -1482,7 +1503,7 @@ object AutoTranslate {
             else -> 0
         }
         val tryBig = bigLevel > 0
-        val bigChars = if (bigLevel >= 2) HUGE_FIRST_CHARS else BIG_FIRST_CHARS
+        val bigChars = if (bigLevel >= 2) hugeCharsLimit else BIG_FIRST_CHARS
         val bigSections = if (bigLevel >= 2) HUGE_FIRST_SECTIONS else BIG_FIRST_SECTIONS
         val parts = chunkMergedParts(
             restShorts,
@@ -1743,6 +1764,8 @@ object AutoTranslate {
             if (sources.size > 1) append("与编号")
             append("，也不要添加其它序号、引号与解释。")
         }
+        // 记下服务端为什么停：length 说明输出撞上限被截，漏的必然是尾部一整截
+        var finishReason = ""
         val translated = client.translate(
             settings = settings,
             text = combined,
@@ -1750,7 +1773,15 @@ object AutoTranslate {
             priority = priority,
             label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
             sections = sources.size,
+            onReply = { reason, _ -> finishReason = reason },
         )
+        val truncated = finishReason.equals("length", ignoreCase = true)
+        // 要了 8,192 还是被截，说明服务端不按这个上限给：把整屏降到它能装下的量，别让尾部每次都白丢
+        var lowered = false
+        if (truncated && bigLevel >= 2 && hugeCharsLimit > HUGE_FIRST_CHARS_TRUNCATED) {
+            hugeCharsLimit = HUGE_FIRST_CHARS_TRUNCATED
+            lowered = true
+        }
         val raw = translated.getOrNull()
         // 先按编号回填，编号认不出来再退回按分隔行顺序对齐
         val parsed = raw?.let { mapSections(it, sources.size) }
@@ -1873,6 +1904,10 @@ object AutoTranslate {
                     append("译文未生效 ").append(missed.size).append('/').append(sources.size)
                     append("（空").append(emptyCount).append(" 原文回显").append(echoCount).append('）')
                     if (filledById) append("·编号回填")
+                    if (truncated) {
+                        append("·输出截断")
+                        if (lowered) append("·下次整屏降").append(HUGE_FIRST_CHARS_TRUNCATED)
+                    }
                     if (exemptCount > 0) append("·免翻").append(exemptCount)
                     if (worthRefill) append("·补漏") else append("·零星未补")
                     // 缺号：漏的是哪几段，一眼看出是尾部一截还是中间跳号
@@ -1899,6 +1934,7 @@ object AutoTranslate {
                     part = live,
                     missed = missed,
                     priority = priority,
+                    truncated = truncated,
                 )
             }
         }
@@ -1918,6 +1954,8 @@ object AutoTranslate {
         part: MergedPart,
         missed: List<String>,
         priority: Boolean,
+        /** 这次漏段是不是因为输出被截断（finish_reason=length）：是就只补尾部，放宽到两块正文。 */
+        truncated: Boolean = false,
     ) {
         val missedSet = missed.toHashSet()
         val missedShorts = part.shorts.filter { it.second in missedSet }
@@ -1930,25 +1968,46 @@ object AutoTranslate {
         // 在补漏这一步被静默扔掉——不发请求、不写缓存、日志里也不留一行。
         // 5.13.82 日志里「未生效 10 段只补了 1 段 5 字」就是这么来的，账对不上还查不出原因。
         // 补漏改成直接按 missed 原文发小批，不经过任何语言需求过滤，补了几条、剩几条都写进日志。
-        var requests = 0
-        missedShorts.chunked(REFUSED_SHORT_SECTIONS).take(2).forEach { chunk ->
-            val fresh = chunk.filter { cachedShortText(it.first) == null }
-            if (fresh.isEmpty()) return@forEach
-            requests++
-            sendRefillBatch(client, settings, fresh, emptyList(), priority, "补漏·短文本批")
+        // 先把要发什么算清楚，再发：这样「候选几条、实发几条、跳过几条」能跟着每一批日志一起落下来。
+        // 5.13.83 日志里漏 11 段只发出去 1 条 5 字的短文本，事后谁也说不出那 10 条去哪了。
+        val shortPlans = missedShorts.chunked(REFUSED_SHORT_SECTIONS)
+            .take(if (truncated) 3 else 2)
+            .map { chunk ->
+                // 零星几字的漏段不搭进补漏：日志里那条「段=1 字=5」花掉一个窗口名额，
+                // 回来仍是「补回 0/1·仍空1」——这种内容补不回来，也不值得补。
+                chunk.filter { it.second.trim().length >= MIN_REFILL_CHARS }
+                    .filter { cachedShortText(it.first) == null }
+            }
+        // 截断时漏的是一整截尾部，正文可能不止一块，放宽到两块；平时仍然是原来的一块。
+        val bodyPlans = chunkBodiesByChars(missedBodies, REFUSED_BODY_CHARS)
+            .take(if (truncated) 2 else 1)
+            .map { chunk -> chunk.filter { cachedBodyText(it.first) == null } }
+        val sentShorts = shortPlans.fold(0) { acc, plan -> acc + plan.size }
+        val sentBodies = bodyPlans.fold(0) { acc, plan -> acc + plan.size }
+        val skipped = missedShorts.size + missedBodies.size - sentShorts - sentBodies
+        val note = buildString {
+            append("候选 短").append(missedShorts.size).append("/正").append(missedBodies.size)
+            append(" 实发 短").append(sentShorts).append("/正").append(sentBodies)
+            if (skipped > 0) append(" 跳过").append(skipped)
+            if (truncated) append("·截断补尾")
         }
-        chunkBodiesByChars(missedBodies, REFUSED_BODY_CHARS).take(1).forEach { chunk ->
-            val fresh = chunk.filter { cachedBodyText(it.first) == null }
+        var requests = 0
+        shortPlans.forEach { fresh ->
             if (fresh.isEmpty()) return@forEach
             requests++
-            sendRefillBatch(client, settings, emptyList(), fresh, priority, "补漏·正文批")
+            sendRefillBatch(client, settings, fresh, emptyList(), priority, "补漏·短文本批", note)
+        }
+        bodyPlans.forEach { fresh ->
+            if (fresh.isEmpty()) return@forEach
+            requests++
+            sendRefillBatch(client, settings, emptyList(), fresh, priority, "补漏·正文批", note)
         }
         if (requests == 0) {
             // 一条都没发得出去也要留证据：否则日志里只有「未生效」，看不到补漏这一步发生过什么
             TranslateUsageLog.annotate(
                 label = "补漏 短${missedShorts.size}/正${missedBodies.size}",
                 sections = missedShorts.size + missedBodies.size,
-                extra = "补漏未发请求（原文已在缓存或无可发内容）",
+                extra = "补漏未发请求（$note）",
             )
         }
     }
@@ -1966,6 +2025,8 @@ object AutoTranslate {
         bodies: List<Pair<String, String>>,
         priority: Boolean,
         tag: String,
+        /** 这一轮补漏的总账（候选/实发/跳过）：挂到每一批的结论后面，日志自己就能对上账。 */
+        note: String = "",
     ): Int {
         val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
         shorts.forEach { (key, source) -> targets.getOrPut(source) { mutableListOf() } += key to false }
@@ -2033,7 +2094,9 @@ object AutoTranslate {
         TranslateUsageLog.annotate(
             label = label,
             sections = sources.size,
-            extra = "补回 $done/${sources.size}" + if (stillEmpty > 0) "·仍空$stillEmpty" else "",
+            extra = "补回 $done/${sources.size}" +
+                (if (stillEmpty > 0) "·仍空$stillEmpty" else "") +
+                (if (note.isNotBlank()) "·$note" else ""),
         )
         return done
     }

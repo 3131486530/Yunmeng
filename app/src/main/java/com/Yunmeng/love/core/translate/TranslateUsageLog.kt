@@ -56,6 +56,15 @@ object TranslateUsageLog {
 
     private var seq = 0
 
+    /**
+     * 正在飞、还没写进记录的请求条数。
+     *
+     * 顶栏写「已用=3」而日志只有两条时，上一版只能让用户猜是不是复制漏了。
+     * 5.13.83 那份日志里第 1 条跑了 33.7 秒，用户是在第 2 条刚落时复制的，第 3 条还在飞。
+     * 这个数把「还没落账」和「复制遗漏」分开，不用再猜。
+     */
+    private var inflight = 0
+
     fun record(
         label: String,
         page: String = TranslatePageTag.UNKNOWN,
@@ -97,6 +106,14 @@ object TranslateUsageLog {
     }
 
     fun size(): Int = synchronized(lock) { entries.size }
+
+    fun beginInflight() {
+        synchronized(lock) { inflight += 1 }
+    }
+
+    fun endInflight() {
+        synchronized(lock) { if (inflight > 0) inflight -= 1 }
+    }
 
     /**
      * 给刚刚那条请求补一句备注，不新增记录、不占额度。
@@ -151,6 +168,10 @@ object TranslateUsageLog {
             builder.append(" 成功").append(snapshot.size - failed)
                 .append(" 失败").append(failed)
                 .append(" 其中补漏").append(refilled).append(" 条")
+            val flying = synchronized(lock) { inflight }
+            if (flying > 0) {
+                builder.append(" 另有在飞").append(flying).append("条（还没跑完，未计入上面的记录）")
+            }
         }
         builder.append('\n')
         snapshot.forEach { entry ->
