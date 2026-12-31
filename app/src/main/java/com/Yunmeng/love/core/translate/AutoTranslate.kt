@@ -176,12 +176,16 @@ object AutoTranslate {
     private const val MERGE_TICK_MILLIS = 40L
 
     /**
-     * 队列里只剩一两条极短内容时的字数口径：低于这个字数不算「一屏」，值得多等一会儿。
+     * 队列里只剩几条极短内容时的字数口径：不超过这个字数不算「一屏」，值得多等一会儿。
      *
      * 实机日志里单话正文页最后一条「短1/正0 段=1 字=7」单独花掉一个名额、五百八十一毫秒
      * 就回来了：一条七个字的短文本占掉九分之一的名额，比多等半秒贵得多。
+     * 二十四字的上限放得太低，5.13.74 日志里还有「短4/正0 段=4 字=40」与
+     * 「短2/正0 段=2 字=24」两批照发，四十字与二十四字各占一个名额；
+     * 上面那窗九个名额正好被这两批顶满，企划列表第四块因此干等二十八秒才发出。
+     * 提到六十个字，四条以内的小尾巴一起等，等不到再发。
      */
-    private const val MERGE_TINY_CHARS = 24
+    private const val MERGE_TINY_CHARS = 60
 
     /**
      * 极短小批的静默期：比常规静默期长，给同屏后续内容留出赶上来一起走的时间。
@@ -1223,16 +1227,17 @@ object AutoTranslate {
     }
 
     /**
-     * 队列里是不是只剩一两条极短内容：这种批不值得为一屏里的七个字单花一个名额。
+     * 队列里是不是只剩几条极短内容：这种批不值得为几十个字单花一个名额。
      *
      * 段数与字数双条件都满足才算——真是一整屏内容时照旧两百四十毫秒就发出去。
+     * 段数上限从两条放到四条：四十个字的小尾巴常是四条短文本，按两条算会漏掉。
      */
     private fun tinyBatchPending(): Boolean = synchronized(mergeLock) {
         val count = mergeShorts.size + mergeBodies.size
-        if (count == 0 || count > 2) return@synchronized false
+        if (count == 0 || count > 4) return@synchronized false
         val chars = mergeShorts.values.sumOf { it.second.length } +
             mergeBodies.values.sumOf { it.second.length }
-        chars < MERGE_TINY_CHARS
+        chars <= MERGE_TINY_CHARS
     }
 
     /** 这段原文上次合批时把整批带歪过：不再跟别的内容挤一个请求。 */
@@ -1710,8 +1715,21 @@ object AutoTranslate {
                 listOf(part.bodies)
             }
             chunks.forEach { chunk ->
-                runCatching {
+                val result = runCatching {
                     translateLongTexts(client, settings, chunk, priority, "补救·正文批")
+                }.getOrNull()
+                // 补救这一批还是被拒：三千字这个尺寸要再折一半才过得去。
+                // 5.13.74 日志里三千九百五十二字整批被拒，补救拆成两千二百七十四字与一千六百七十字，
+                // 小的那批过了、两千二百七十四字那批又被拒；那批内容没进冷却，界面下一窗整块重发
+                // 才成功，用户白等八十八秒。就地再折一半，同窗内就能把这段正文补上。
+                val stillRefused = refused && chunk.size > 1 &&
+                    result?.exceptionOrNull()?.let { isContentRefusal(it) } == true
+                if (stillRefused) {
+                    chunkBodiesByChars(chunk, REFUSED_BODY_CHARS / 2).forEach { finer ->
+                        runCatching {
+                            translateLongTexts(client, settings, finer, priority, "补救·正文细批")
+                        }
+                    }
                 }
             }
         }
