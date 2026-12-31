@@ -129,6 +129,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -358,8 +359,14 @@ internal fun ColumnScope.EditorBodyArea(
     // 活动块的最大高度：块比一屏高时，块内改成自己滚动。LazyColumn 表达不了「块内负偏移」，
     // 块高一旦超过视口，它把光标露出来的能力就到头了（块顶对齐是它能给出的极限），
     // 只能把这一步交给块内的滚动容器——那里能滚任意偏移，光标一定看得见
+    // 列表还没量到高度的那一帧，用窗口高度兜底。
+    // LazyColumn 给每一项的最大高度约束是无穷大，块内那个 Modifier.verticalScroll
+    // 只要从上层拿到无穷大最大高度就会直接抛
+    // IllegalStateException: Vertically scrollable component was measured with an
+    // infinity maximum height constraints（5.13.108 实机崩溃即此）
+    val windowHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val listHeightDp = with(LocalDensity.current) { listHeightPx.value.toDp() }
-    val activeMaxHeight = if (listHeightPx.value > 0) listHeightDp else Dp.Unspecified
+    val activeMaxHeight = if (listHeightPx.value > 0) listHeightDp else windowHeightDp
 
     // 换块时清掉上一块的光标位置与块内滚动量：新块的落点从块顶开始，
     // 残留的旧滚动量会把新块摆到中间去
@@ -865,6 +872,13 @@ private fun ActiveBlock(
     // 这里绝不能再手写一套 scrollTo——两套目标偏移量不同，一边动画一边瞬移，
     // 实机就是光标跟着字一上一下地抖。5.13.107 手写的那段块内跟随因此整体删除，
     // 连带只为它服务的显示坐标插入点表也一起删掉
+    // 块内滚动容器的最大高度必须是有限值：上层一旦给无穷大，Compose 的
+    // verticalScroll 在测量阶段就会抛异常。这里再兜一层，未指定或无穷大时退回窗口高度
+    val boundedMaxHeight = if (maxHeight.value.isFinite() && maxHeight.value > 0f) {
+        maxHeight
+    } else {
+        LocalConfiguration.current.screenHeightDp.dp
+    }
     // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理
     val focusRange by remember(visuals) {
         derivedStateOf {
@@ -911,7 +925,7 @@ private fun ActiveBlock(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = maxHeight),
+            .heightIn(max = boundedMaxHeight),
     ) {
         Box(
             modifier = Modifier

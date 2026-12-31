@@ -164,8 +164,14 @@ data class EditorStyle(
         const val MAX_HORIZONTAL_PADDING = 48
         const val HORIZONTAL_PADDING_STEP = 4
 
-        /** 底边距是正文末尾的额外滚动留白，让最后一行能停在键盘上方。 */
-        const val DEFAULT_BOTTOM_PADDING = 20
+        /**
+         * 底边距是正文末尾的额外滚动留白。
+         *
+         * 默认 0：章末滚底由编辑器自己的章末信号负责，最后一行本来就停在列表底部、
+         * 位于底部工具栏之上，再加一段固定留白只会在文末凭空多出一块空白。
+         * 需要多留空间时仍在排版设置里往上调。
+         */
+        const val DEFAULT_BOTTOM_PADDING = 0
         const val MIN_BOTTOM_PADDING = 0
         const val MAX_BOTTOM_PADDING = 320
         const val BOTTOM_PADDING_STEP = 20
