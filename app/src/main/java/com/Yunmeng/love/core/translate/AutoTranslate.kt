@@ -306,12 +306,38 @@ object AutoTranslate {
      * 这笔账首先就来自切块：内容量除以块上限，块数只可能这么来。
      * 四千二不是模型给的上限，是从「六千零八十九字整批被拒」倒推回来的保守值，
      * 而同一屏四千四百七十五字、四千一百七十字都过了，说明四千二到六千这段其实没人试过。
-     * 这里把第一刀放到七千：一万三千三字一屏只需两块，两块并发等最慢那块；
-     * 输出七千字仍在常见输出上限之内，不会一出去就被截断。
+     * 这里把第一刀放到七千：一万三千三字一屏只需两块，两块并发等最慢那块，
+     * 一屏二十七秒左右回来，比一块四十多秒快。
+     * 七千不是输出能力的上限——模型的输出上限是 65,536 token，七千字连两成都用不到，
+     * 这个数字是拿「一屏切成几块」和「一块生成多久」折出来的。
      * 万一被拒或对不齐，立刻按四千二重切（见 retryBigChunk），并把大块口径关掉，不反复试探。
      */
     private const val BIG_FIRST_CHARS = 7_000
     private const val BIG_FIRST_SECTIONS = 96
+
+    /**
+     * 额度见底时的第一刀：整屏一刀发出去，一屏内容基本都装得下，只花一个名额。
+     *
+     * 模型给的口径是上下文 512K、单次输出 65,536 token。一万三千字中文约一万八千 token，
+     * 占输出上限三成不到，一段装得下，不会因为输出被截断而对不齐。
+     * 这条以前是被误解卡住的：四千二、七千都是从「六千零八十九字整批被拒」倒推回来的长度，
+     * 而拒答跟长度没有严格分界（同一屏四千四百七十五字、四千二百多字都过了），
+     * 是内容被拒、不是输出不够长。既然装得下，额度紧的时候就别切成两块。
+     * 代价是时间：一万三千字一块要生成四十多秒，比切两块的二十七秒慢一倍。
+     * 这一版按用户的口径取舍——额度比那二十秒更值钱，默认就走整屏一刀；
+     * 首屏那几条标题仍然单独先发，顶栏不至于陪着等四十秒。
+     * 整屏被拒或对不齐，就退到七千两块（见 bigLevel 第二档），再过硬才退回四千二。
+     */
+    private const val HUGE_FIRST_CHARS = 14_000
+    private const val HUGE_FIRST_SECTIONS = 200
+
+    /**
+     * 窗口还剩几个名额就算紧张：少于这个数就整屏一刀，也不再为首屏单开一次请求。
+     *
+     * 一窗九个名额，剩下不到四个的时候，一次请求能翻完就别切两块：
+     * 切两块要两个名额，后面滚进来的卡片就得干等下一个窗口。
+     */
+    private const val TIGHT_MERGE_REMAINING = 4
 
     /**
      * 整屏大块被模型拒过或对不齐，就在本进程内关掉这条通道。
@@ -321,6 +347,15 @@ object AutoTranslate {
      */
     @Volatile
     private var bigChunkBanned = false
+
+    /**
+     * 整屏一刀那一档是不是也被拒过。
+     *
+     * 两档分开记：一万三千字被拒说明整屏这块挤不进一个请求，不等于七千也过不去；
+     * 合成一个开关的话，整屏被拒会把七千一起关掉，之后每屏退回四千二切四块，比原来还费额度。
+     */
+    @Volatile
+    private var hugeChunkBanned = false
 
     /**
      * 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。
@@ -1160,7 +1195,8 @@ object AutoTranslate {
         val part: MergedPart,
         val priority: Boolean,
         val tag: String,
-        val big: Boolean,
+        /** 大块档位：0 标准口径、1 七千字、2 整屏一刀。被拒时只关掉自己那一档。 */
+        val level: Int,
     )
 
     /** 汇合队列取出来的内容：两路条目、首屏条数、要不要抢名额。 */
@@ -1412,7 +1448,11 @@ object AutoTranslate {
         val totalChars = mergyShorts.sumOf { it.second.length } + mergyBodies.sumOf { it.second.length }
         // 首屏块只在「有整段正文陪着」时才有意义：纯短文本一批几秒就回来，再切成两次请求
         // 等于一屏白花一个名额（榜单页、目录页最常见的就是这种纯短文本屏）。
-        val wantSplit = headCount > 0 &&
+        // 额度见底时连首屏块也不拆：块首那几条标题本来就排在最前面、最先回来，
+        // 为它单开一次请求要占掉本窗最后几个名额之一，比标题早几秒到不值。
+        // 额度宽裕时照旧拆：整屏一刀要四十多秒才回来，顶着「整屏生成中」的顶栏等四十秒更难受。
+        val tightQuota = quotaRemaining() <= TIGHT_MERGE_REMAINING
+        val wantSplit = !tightQuota && headCount > 0 &&
             mergyBodies.isNotEmpty() &&
             (totalSections > FAST_HEAD_SECTIONS || totalChars > FAST_HEAD_CHARS)
         // 正文只在很短的时候才跟着首屏块走：长简介要十几秒才能生成完，不能拖住顶栏标题
@@ -1432,12 +1472,28 @@ object AutoTranslate {
         val headPartBodies = if (splitHead) quickBodies else emptyList()
         val restShorts = if (splitHead) mergyShorts.drop(headParts.size) else mergyShorts
         val restBodies = if (splitHead) mergyBodies.drop(headPartBodies.size) else mergyBodies
-        // 先试整屏一块：内容装得下就一个名额解决，装不下才按标准口径切
-        val tryBig = !bigChunkBanned
-        val parts = chunkMergedParts(restShorts, restBodies, big = tryBig) +
+        // 先试整屏一刀：一屏内容装得下就一个名额解决，这是额度的最省法。
+        // 模型输出上限 65,536 token，一万三千字中文约一万八千 token，离上限还远，不会被截断；
+        // 代价是这一块生成要四十多秒，所以首屏那几条标题仍然单独先发，顶栏不至于陪着等。
+        // 整屏被拒过就退到七千两块并发，再被拒才退到四千二。
+        val bigLevel = when {
+            !hugeChunkBanned -> 2
+            !bigChunkBanned -> 1
+            else -> 0
+        }
+        val tryBig = bigLevel > 0
+        val bigChars = if (bigLevel >= 2) HUGE_FIRST_CHARS else BIG_FIRST_CHARS
+        val bigSections = if (bigLevel >= 2) HUGE_FIRST_SECTIONS else BIG_FIRST_SECTIONS
+        val parts = chunkMergedParts(
+            restShorts,
+            restBodies,
+            big = tryBig,
+            bigChars = bigChars,
+            bigSections = bigSections,
+        ) +
             chunkMergedParts(blockedShorts, emptyList()) +
             chunkMergedParts(emptyList(), blockedBodies)
-        // 第一刀按大块口径切出来、且装到了内容，首块就算大块：它被拒就说明七千这个尺寸过不去
+        // 第一刀按大块口径切出来、且装到了内容，首块就算大块：它被拒就说明这个尺寸过不去
         val restSections = restShorts.size + restBodies.size
         val bigChunk = tryBig && restSections > 0 && parts.isNotEmpty()
         // 首屏那一块排在队首、标高优先级去抢名额：它最小，回来最快，顶栏先亮
@@ -1447,30 +1503,31 @@ object AutoTranslate {
                 MergedPart(headParts, headPartBodies),
                 true,
                 "合批·首屏块/$origin",
-                false,
+                0,
             )
         }
         parts.forEachIndexed { index, part ->
             // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
-            val big = bigChunk && index == 0
+            val level = if (bigChunk && index == 0) bigLevel else 0
             val tag = when {
-                big -> "合批·$origin 整屏"
+                level >= 2 -> "合批·$origin 整屏"
+                level == 1 -> "合批·$origin 大块"
                 parts.size == 1 -> "合批·$origin"
                 else -> "合批·$origin 块${index + 1}/${parts.size}"
             }
-            sendables += MergedSend(part, priority && index == 0, tag, big)
+            sendables += MergedSend(part, priority && index == 0, tag, level)
         }
         // 各块并发发：串行发的时候第二块要等第一块生成完才动，一屏六七千字就拖成三十多秒；
         // 一分钟九个名额本来就够几条同时在飞。实测并发两条时，一屏四块加两次补救要 28.6 秒，
         // 其中两条一直在等别人腾槽位；放到三条，四块加补救能在 18 秒内走完，窗口也没被占满
         val gate = Semaphore(MERGED_SEND_PARALLEL)
         coroutineScope {
-            sendables.map { (part, isPriority, tag, big) ->
+            sendables.map { (part, isPriority, tag, level) ->
                 async {
                     gate.withPermit {
                         // 一块发不出去不能把同屏其它块一起中断：失败已在 sendMergedPart 里记过账
                         try {
-                            sendMergedPart(client, settings, part, isPriority, tag, big)
+                            sendMergedPart(client, settings, part, isPriority, tag, level)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {
@@ -1502,14 +1559,19 @@ object AutoTranslate {
     /**
      * 按「条数 + 字数」双口径切合批内容：短文本与正文各守自己的段数上限，同种内容连在一起。
      *
-     * 短文本在前、正文在后：同种内容挤在一起，模型数分隔行时不容易串行；
-     * 字数超限宁可多花一次请求，也不要让模型把一长段输出截断——截一处整批都对不齐。
+     * 短文本在前、正文在后：同种内容挤在一起，模型数分隔行时不容易串行。
+     * 切块的理由只有两个：一是单块生成太久用户干等，二是段数太多模型容易漏分隔行、整批对不齐。
+     * 跟「输出写不下」无关——模型单次输出上限是 65,536 token，一万三千字中文一万八千 token，
+     * 远没到顶，所以块上限是按耗时与拒答概率定的，不是拿输出长度算的。
      */
     private fun chunkMergedParts(
         shorts: List<Pair<String, String>>,
         bodies: List<Pair<String, String>>,
-        /** 第一刀按大块上限切：一万三千字一屏切成两块而不是四块。 */
+        /** 首轮整屏一块：装得下就不切，装不下才按标准口径切。 */
         big: Boolean = false,
+        /** 大块的字数与段数上限：第一档整屏一刀，第二档七千。 */
+        bigChars: Int = BIG_FIRST_CHARS,
+        bigSections: Int = BIG_FIRST_SECTIONS,
     ): List<MergedPart> {
         if (shorts.isEmpty() && bodies.isEmpty()) return emptyList()
         val parts = mutableListOf<MergedPart>()
@@ -1532,11 +1594,11 @@ object AutoTranslate {
             // 就会把一屏一百四十九条标题劈成四块（实机日志企划详情：48+48+48+尾块）。
             // 一旦正文进了块，后面的段回到四十八段，混批被拒也不会连累太多标题。
             val sectionLimit = when {
-                big -> BIG_FIRST_SECTIONS
+                big -> bigSections
                 currentBodies.isEmpty() -> MAX_MERGED_SHORT_ONLY_SECTIONS
                 else -> MAX_MERGED_SECTIONS
             }
-            val charLimit = if (big) BIG_FIRST_CHARS else MERGED_BATCH_CHARS
+            val charLimit = if (big) bigChars else MERGED_BATCH_CHARS
             val full = sections >= sectionLimit ||
                 chars + item.second.length > charLimit ||
                 (!big && (if (isBody) currentBodies.size >= MAX_BODY_BATCH else currentShorts.size >= MAX_SHORT_BATCH))
@@ -1614,8 +1676,8 @@ object AutoTranslate {
         priority: Boolean,
         /** 写进额度日志的来源标注：谁发起的、第几块。 */
         tag: String = "合批",
-        /** 是不是按整屏上限装成的一整块：失败时不能细拆补救，要退回标准口径重切。 */
-        big: Boolean = false,
+        /** 大块档位：0 标准口径、1 七千字、2 整屏一刀。失败时不能细拆补救，要退回标准口径重切。 */
+        bigLevel: Int = 0,
     ) {
         if (part.size == 0) return
         // 装批到真正发出之间可能隔着十几秒：在闸门里等名额、等前面的块腾出并发槽，都在这一段里。
@@ -1700,11 +1762,12 @@ object AutoTranslate {
             // 只有「模型拒答」与「拿到输出却对不齐」才说明是块太大；网络报错只是这一次不走运，
             // 据此把整屏拆小只是白花名额，保持原样等下一窗重来就好。
             val tooBig = parts != null || isContentRefusal(translated.exceptionOrNull())
-            if (big && tooBig) {
-                // 大块被拒或对不齐：这条通道先关掉，立刻退回标准口径重切重发。
-                // 不走下面的细拆补救——七千字按三百字与十六条细拆，会拆出十几次请求，
-                // 比原来固定切四块还费。降级之后本进程内所有合批都按四千二走。
-                bigChunkBanned = true
+            if (bigLevel > 0 && tooBig) {
+                // 大块被拒或对不齐：这一档先关掉，立刻退回标准口径重切重发。
+                // 不走下面的细拆补救——几千字按三百字与十六条细拆，会拆出十几次请求，
+                // 比原来固定切四块还费。关的是哪一档，另一档还留着：
+                // 整屏那块挤不下，不等于七千也过不去。
+                if (bigLevel >= 2) hugeChunkBanned = true else bigChunkBanned = true
                 retryBigChunk(client, settings, live, priority)
                 return
             }
