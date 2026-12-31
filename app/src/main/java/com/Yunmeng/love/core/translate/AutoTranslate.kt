@@ -220,6 +220,25 @@ object AutoTranslate {
     private const val MAX_MERGED_SECTIONS = 48
 
     /**
+     * 纯短文本合批（批里一条正文都没有）的段数上限。
+     *
+     * 榜单、目录、书籍列表一屏常五六十条标题，四十八段就把一屏劈成两次请求：
+     * 实机日志里书籍列表、赛事作品榜每次进页都是「块1/2 短48 + 块2/2 短12~15」两次。
+     * 短文本一条才几十字，六十四条合起来一两千字，比一屏简介还短，生成并不慢。
+     * 混了正文的批仍守四十八段：正文长，块太大被拒会连累同批标题。
+     */
+    private const val MAX_MERGED_SHORT_ONLY_SECTIONS = 64
+
+    /**
+     * 首屏块自己得够分量才值得单开一次请求：至少这么多字、且至少这么多条。
+     *
+     * 正文超长被挡在首屏块外面时，首屏块往往只剩一条标题。实机日志里出现过为
+     * 「一段三个字」和「一段四十四个字」各开一次请求，两个都瞬间返回，纯属白花名额；
+     * 这点内容并回整批，跟着下一次请求一起回来，用户几乎看不出差别。
+     */
+    private const val MIN_FAST_HEAD_CHARS = 120
+
+    /**
      * 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。
      *
      * 从九千降到四千二：实机日志里一屏四十六段六千多字整批被模型直接拒绝生成，
@@ -233,6 +252,16 @@ object AutoTranslate {
 
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
+
+    /**
+     * 被模型拒绝生成后重发短文本时按多少条、多少字切。
+     *
+     * 短文本被拒以前是原样整批再发一次，等于拿同一份请求再撞一次：实机日志里
+     * 二十九段九百九十七字被拒，补救「短文本批」还是二十九段九百九十七字，六百毫秒后又被拒。
+     * 拆成两小批再发，内容变了才有过关机会；二十九段按十六条切正好两批，不至于把一窗名额烧光。
+     */
+    private const val REFUSED_SHORT_SECTIONS = 16
+    private const val REFUSED_SHORT_CHARS = 600
 
     /**
      * 合批失败过的原文记多少条。
@@ -1291,28 +1320,32 @@ object AutoTranslate {
         val totalChars = mergyShorts.sumOf { it.second.length } + mergyBodies.sumOf { it.second.length }
         // 首屏块只在「有整段正文陪着」时才有意义：纯短文本一批几秒就回来，再切成两次请求
         // 等于一屏白花一个名额（榜单页、目录页最常见的就是这种纯短文本屏）。
-        val splitHead = headCount > 0 &&
+        val wantSplit = headCount > 0 &&
             mergyBodies.isNotEmpty() &&
             (totalSections > FAST_HEAD_SECTIONS || totalChars > FAST_HEAD_CHARS)
-        val quickShorts = if (splitHead) mergyShorts.take(headShorts.coerceIn(0, mergyShorts.size)) else emptyList()
         // 正文只在很短的时候才跟着首屏块走：长简介要十几秒才能生成完，不能拖住顶栏标题
-        val quickBodyCount = if (!splitHead) {
-            0
+        val quickBodies = if (!wantSplit) {
+            emptyList()
         } else {
             mergyBodies.take(headBodies.coerceIn(0, mergyBodies.size))
                 .takeWhile { it.second.length <= FAST_HEAD_BODY_CHARS }
-                .size
         }
-        val quickBodies = if (splitHead) mergyBodies.take(quickBodyCount) else emptyList()
-        val restShorts = if (splitHead) mergyShorts.drop(quickShorts.size) else mergyShorts
-        val restBodies = if (splitHead) mergyBodies.drop(quickBodies.size) else mergyBodies
+        val quickShorts = if (wantSplit) mergyShorts.take(headShorts.coerceIn(0, mergyShorts.size)) else emptyList()
+        // 首屏块自己得够分量才值得单开一次请求：长简介被挡在外面、首屏块只剩一条三五个字的
+        // 标签时，单发一次只是白花名额，并回整批跟着下一次请求回来用户也几乎看不出差别。
+        val splitHead = wantSplit &&
+            (quickBodies.isNotEmpty() || quickShorts.sumOf { it.second.length } >= MIN_FAST_HEAD_CHARS)
+        val headParts = if (splitHead) quickShorts else emptyList()
+        val headPartBodies = if (splitHead) quickBodies else emptyList()
+        val restShorts = if (splitHead) mergyShorts.drop(headParts.size) else mergyShorts
+        val restBodies = if (splitHead) mergyBodies.drop(headPartBodies.size) else mergyBodies
         val parts = chunkMergedParts(restShorts, restBodies) +
             chunkMergedParts(blockedShorts, emptyList()) +
             chunkMergedParts(emptyList(), blockedBodies)
         // 首屏那一块排在队首、标高优先级去抢名额：它最小，回来最快，顶栏先亮
         val sendables = mutableListOf<Triple<MergedPart, Boolean, String>>()
-        if (quickShorts.isNotEmpty() || quickBodies.isNotEmpty()) {
-            sendables += Triple(MergedPart(quickShorts, quickBodies), true, "合批·首屏块/$origin")
+        if (headParts.isNotEmpty() || headPartBodies.isNotEmpty()) {
+            sendables += Triple(MergedPart(headParts, headPartBodies), true, "合批·首屏块/$origin")
         }
         parts.forEachIndexed { index, part ->
             // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
@@ -1369,8 +1402,10 @@ object AutoTranslate {
             sections = 0
         }
         val tagged = shorts.map { it to false } + bodies.map { it to true }
+        // 纯短文本批放宽到六十四条：标题一条几十字，合起来还没一屏简介长，不该为几条标题多花一次请求
+        val maxSections = if (bodies.isEmpty()) MAX_MERGED_SHORT_ONLY_SECTIONS else MAX_MERGED_SECTIONS
         tagged.forEach { (item, isBody) ->
-            val full = sections >= MAX_MERGED_SECTIONS ||
+            val full = sections >= maxSections ||
                 chars + item.second.length > MERGED_BATCH_CHARS ||
                 (if (isBody) currentBodies.size >= MAX_BODY_BATCH else currentShorts.size >= MAX_SHORT_BATCH)
             if (full) flush()
@@ -1524,8 +1559,13 @@ object AutoTranslate {
             return
         }
         if (part.shorts.isNotEmpty()) {
-            runCatching {
-                translateShortTexts(client, settings, part.shorts, priority, "补救·短文本批")
+            // 被拒的短文本不能原样整批再撞一次：同一份请求重发，模型基本照样拒。
+            // 按十六条、六百字拆成两小批，内容变了才有过关机会。
+            val chunks = if (refused) chunkShortsForRefusal(part.shorts) else listOf(part.shorts)
+            chunks.forEach { chunk ->
+                runCatching {
+                    translateShortTexts(client, settings, chunk, priority, "补救·短文本批")
+                }
             }
         }
         if (part.bodies.isNotEmpty()) {
@@ -1549,6 +1589,29 @@ object AutoTranslate {
             message.contains("拒绝生成") ||
             message.contains("内容不合规") ||
             message.contains("敏感")
+    }
+
+    /** 按「条数 + 字数」把被拒的短文本切成若干小批：只用在补救上，正常路径仍按大块走。 */
+    private fun chunkShortsForRefusal(
+        shorts: List<Pair<String, String>>,
+    ): List<List<Pair<String, String>>> {
+        if (shorts.isEmpty()) return emptyList()
+        val parts = mutableListOf<List<Pair<String, String>>>()
+        var current = mutableListOf<Pair<String, String>>()
+        var chars = 0
+        shorts.forEach { item ->
+            val full = current.isNotEmpty() &&
+                (current.size >= REFUSED_SHORT_SECTIONS || chars + item.second.length > REFUSED_SHORT_CHARS)
+            if (full) {
+                parts += current
+                current = mutableListOf()
+                chars = 0
+            }
+            current += item
+            chars += item.second.length
+        }
+        if (current.isNotEmpty()) parts += current
+        return parts
     }
 
     /** 按字数把正文切成若干小批：只用在被拒之后的重发上，正常路径仍按大块走。 */

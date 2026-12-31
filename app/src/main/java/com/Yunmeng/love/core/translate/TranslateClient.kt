@@ -88,15 +88,16 @@ class TranslateClient(
         while (true) {
             // 等名额与发请求分开计时：日志里要能分辨这一屏是「排队等额度」还是「模型生成慢」
             val requestedAt = SystemClock.elapsedRealtime()
-            val gateError = awaitSlot(settings, priority, onQueued)
+            val slot = awaitSlot(settings, priority, onQueued)
+            val gateError = slot.error
             if (gateError != null) {
                 logUsage(tag, pageTag, sections, source.length, priority, 0L, 0L, attempt + 1, false, gateError.message, settings)
                 return Result.failure(gateError)
             }
             val slotAt = SystemClock.elapsedRealtime()
-            // 名额序号必须在这一刻取准：两条并发请求的完成时刻可能相差好几秒，
+            // 名额序号由闸门当场带回来：两条并发请求的完成时刻可能相差好几秒，
             // 事后读快照会把它们记成同一个已用数，日志里就核对不出一屏到底花了几次
-            val usedAtSlot = TranslateQuotaMonitor.state.value.used
+            val usedAtSlot = slot.used
             val outcome = withContext(Dispatchers.IO) { executeOnce(settings, source, instruction) }
             val finishedAt = SystemClock.elapsedRealtime()
             // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
@@ -189,6 +190,18 @@ class TranslateClient(
     }
 
     /**
+     * 过闸门的结果：要么没抢到名额（[error] 非空），要么带着当场占到的名额序号 [used]。
+     *
+     * 序号必须跟着闸门一起返回。事后再读一次发布快照看着一样，但并发时另一条请求
+     * 可能已经过闸门并把快照改掉，日志里就出现两条请求记同一个已用数、序号还会倒序。
+     */
+    private class SlotOutcome(
+        val error: TranslateException?,
+        val used: Int,
+        val limit: Int,
+    )
+
+    /**
      * 抢一个请求名额。
      *
      * 名额够用时立刻返回 null，连续几次调用就连续放行（整窗突发）；名额用完则挂起，
@@ -198,16 +211,17 @@ class TranslateClient(
         settings: TranslateSettings,
         priority: Boolean,
         onQueued: (suspend (waitMillis: Long) -> Unit)?,
-    ): TranslateException? {
+    ): SlotOutcome {
         if (!settings.rateLimited) {
             TranslateQuotaMonitor.publish(TranslateQuota(enabled = false))
-            return null
+            return SlotOutcome(null, 0, 0)
         }
         val limit = settings.requestsPerMinute
         if (priority) waitingHigh.incrementAndGet()
         var notified = false
         try {
             while (true) {
+                var usedAtSlot = 0
                 val waitMillis = gate.withLock {
                     val now = SystemClock.elapsedRealtime()
                     // 固定窗口：起点是本轮第一个请求，满一个窗口整窗重置；惩罚期内不动窗口
@@ -228,11 +242,14 @@ class TranslateClient(
                             0L
                         }
                     }
+                    // 名额序号在锁内当场取：两条并发请求几乎同时过闸门，事后再读快照
+                    // 会把它们记成同一个已用数（实机日志里 #2 与 #3 都记成 2/9）
+                    usedAtSlot = windowCount
                     // 顶栏要显示「还剩几次、还要等多久」，每次过闸门就把最新状态发出去
                     TranslateQuotaMonitor.publish(snapshotOf(limit))
                     wait
                 }
-                if (waitMillis <= 0L) return null
+                if (waitMillis <= 0L) return SlotOutcome(null, usedAtSlot, limit)
                 if (!notified) {
                     notified = true
                     onQueued?.invoke(waitMillis)
