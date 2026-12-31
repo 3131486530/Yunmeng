@@ -16,7 +16,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,8 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.relocation.BringIntoViewResponder
-import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -123,7 +120,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -393,6 +389,10 @@ internal fun ColumnScope.EditorBodyArea(
                 state = listState,
                 modifier = Modifier
                     .padding(innerPadding)
+                    // 底部工具栏的让位必须做成列表自己的高度损失，不能塞进 contentPadding。
+                    // 塞进去的话 LazyList 认为视口一直到屏幕最底，它自带的「把光标露出来」
+                    // 和我们的判定都会把目标算在工具栏下面，光标明明被压住却判成可见
+                    .padding(bottom = toolbarInset)
                     .fillMaxSize()
                     .onGloballyPositioned { coords -> listHeightPx.value = coords.size.height },
                 // 与正文完全同一套内边距：首块与列表顶部对齐，末块留出键盘上方的余量
@@ -400,8 +400,7 @@ internal fun ColumnScope.EditorBodyArea(
                     start = bodyHorizontalPadding,
                     end = bodyHorizontalPadding,
                     top = 4.dp,
-                    // 末块下面多让出底部工具栏的高度：滚到章末时最后一行停在栏上沿，不再被压住
-                    bottom = 16.dp + bodyBottomPadding + toolbarInset,
+                    bottom = 16.dp + bodyBottomPadding,
                 ),
             ) {
                 items(count = blockCount, key = { it }) { index ->
@@ -532,8 +531,6 @@ internal fun ColumnScope.EditorBodyArea(
             caretTick = caretTick,
             enabled = bodyLoaded,
             listHeightPx = listHeightPx,
-            bottomInsetPx = bottomOverlayPx,
-            bottomInsetEnabled = toolBarVisible,
         )
     }
 }
@@ -544,7 +541,6 @@ internal fun ColumnScope.EditorBodyArea(
  * 活动块拿一个 [TextFieldState]，其余块是只读文本；点击非活动块时按点击位置算出块内偏移，
  * 把单活输入框挪过来，光标落在点到的那一个字上。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorBlock(
     index: Int,
@@ -607,20 +603,9 @@ private fun EditorBlock(
 
     // 选区底色按块铺：跨块选区只对齐块边界，一块要么整块在选区内、要么完全在外
     val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = SELECTION_FILL_ALPHA)
-    // 输入框每移动一次光标都会向上要「把光标露出来」。LazyColumn 只认整块，而一块几千字
-    // 比整个视口高得多，它没法只露一行，只能把块顶对齐到视口顶——光标因此被顶到屏幕外，
-    // 而且这一下还会把外层算好的滚动量抵消掉。这里在块这一层把请求截住：父级收不到任何
-    // 区域，光标该不该滚、滚多少全部由外层的 CaretAutoScroll 决定
-    val bringResponder = remember {
-        object : BringIntoViewResponder {
-            override fun calculateRectForParent(localRect: Rect): Rect = Rect.Zero
-            override suspend fun bringChildIntoView(localRect: () -> Rect?) = Unit
-        }
-    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .bringIntoViewResponder(bringResponder)
             .background(if (selected) selectionFill else Color.Transparent),
     ) {
         if (isActive) {
@@ -1054,31 +1039,31 @@ private fun CaretAutoScroll(
     caretBottom: MutableState<Float>,
     caretTick: MutableState<Int>,
     enabled: Boolean,
-    /** 列表视口高度：可视下沿只能按它算，列表自己的 viewportEndOffset 含底部留白。 */
+    /** 列表视口高度：工具栏让位已经做进列表高度，可视下沿就是它。 */
     listHeightPx: MutableState<Int>,
-    /** 底部浮层（工具栏）高度。 */
-    bottomInsetPx: MutableState<Int>,
-    /** 底部浮层是否真的压在正文上。 */
-    bottomInsetEnabled: Boolean,
 ) {
     if (!enabled) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
     // 块内可能有几 dp 内边距没算进光标行的块内坐标，判定时多留一点余量
     val slackPx = with(LocalDensity.current) { CARET_TEXT_SLACK_DP.dp.toPx() }
-    // 常驻协程只起一次，块下标、视口高度、底部浮层是否压着正文都要按最新值读，
-    // 不能把第一次的捕获值用到老
+    // 常驻协程只起一次，块下标与视口高度都要按最新值读，不能把第一次的捕获值用到老
     val latestIndex = rememberUpdatedState(activeIndex)
     val latestLastIndex = rememberUpdatedState(lastIndex)
     val latestIsLast = rememberUpdatedState(isLastBlock)
-    val latestInsetEnabled = rememberUpdatedState(bottomInsetEnabled)
     // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
-    // 视口高度与底部浮层高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
-    // 光标没动却已经被挡住了，也要再校验一次
+    // 信号里带上列表首项位置：输入框自己也会发起「把光标露出来」，列表可能被它滚过，
+    // 首项一挪就重新校验一次，保证最终停在光标上
     LaunchedEffect(listState) {
         snapshotFlow {
-            Triple(caretTick.value, listHeightPx.value, bottomInsetPx.value)
-        }.collect { (tick, height, inset) ->
-            if (tick <= 0) return@collect
+            CaretScrollSignal(
+                tick = caretTick.value,
+                viewportHeight = listHeightPx.value,
+                firstIndex = listState.firstVisibleItemIndex,
+                firstOffset = listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { signal ->
+            if (signal.tick <= 0) return@collect
+            val height = signal.viewportHeight
             // 第一条路：章末光标。光标停在最后一块的块尾时，唯一正确的落点就是列表最底部，
             // 与块多高、滚到哪儿、测量值新不新都无关，因此这里一个坐标都不看，
             // 直接把列表推到「已到最底」。回车换行、末行续写都走这条，必动
@@ -1093,20 +1078,17 @@ private fun CaretAutoScroll(
             // 第二条路：块中间的光标。位置取 LazyListState 自己维护的 layoutInfo：
             // 滚动、换块、内容变高之后它都会同步重算，不会像窗口坐标那样停在旧值上。
             //
-            // 可视下沿必须按「列表本身的高度」算，不能直接用 viewportEndOffset：
-            // 后者把 contentPadding.bottom 一起算进去了（末块让位的 16dp + 正文底部留白 +
-            // 底部工具栏高度），比真正看得见的那条边低出一整条工具栏，于是光标明明被压在
-            // 工具栏下面，这里还判成「在视野里」，一帧都不滚。这是上一版实机不动的直接原因。
-            val visibleBottom = height.toFloat() -
-                (if (latestInsetEnabled.value) inset.toFloat() else 0f)
+            // 可视下沿就用列表自己的高度：底部工具栏的让位已经做成列表的高度损失，
+            // 这条边就是屏幕上真正看得见的那条边
+            val visibleBottom = height.toFloat()
             if (visibleBottom <= 0f) return@collect
             val bottomEdge = visibleBottom - gapPx - slackPx
             val topEdge = gapPx
             repeat(CARET_FOLLOW_PASSES) {
                 val caretInBlock = caretBottom.value
                 if (caretInBlock < 0f) return@collect
-                val info = listState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull { it.index == latestIndex.value }
+                val item = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == latestIndex.value }
                 if (item == null) {
                     // 活动块整块都不在视口里：先把块顶对齐到视口顶，
                     // 光标行位置下一帧再按坐标推进，不再拿块内坐标去做绝对定位
@@ -1125,7 +1107,7 @@ private fun CaretAutoScroll(
                 if (Log.isLoggable(CARET_FOLLOW_TAG, Log.DEBUG)) {
                     Log.d(
                         CARET_FOLLOW_TAG,
-                        "tick=" + tick + " index=" + latestIndex.value +
+                        "tick=" + signal.tick + " index=" + latestIndex.value +
                             " caretInBlock=" + caretInBlock + " itemOffset=" + item.offset +
                             " caretY=" + caretY + " bottomEdge=" + bottomEdge +
                             " visibleBottom=" + visibleBottom + " delta=" + delta,
@@ -1146,6 +1128,15 @@ private fun CaretAutoScroll(
         }
     }
 }
+
+
+/** 光标跟随的触发信号：光标上报、视口高度、列表首项位置，任一变化都要重新校验一次。 */
+private data class CaretScrollSignal(
+    val tick: Int,
+    val viewportHeight: Int,
+    val firstIndex: Int,
+    val firstOffset: Int,
+)
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
 private const val CARET_FOLLOW_GAP_DP = 16
