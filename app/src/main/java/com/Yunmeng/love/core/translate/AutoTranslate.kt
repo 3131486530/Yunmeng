@@ -2129,7 +2129,7 @@ object AutoTranslate {
         return if (requests == 0) {
             "$note·未发请求（过滤后没有可补内容）"
         } else {
-            "$note·已发$requests批"
+            "$note·已发${requests}批"
         }
     }
 
@@ -2941,7 +2941,7 @@ object AutoTranslate {
             TranslateUsageLog.annotate(
                 label = "话评论",
                 sections = pendingComments.size,
-                extra = "并发重复跳过 $skippedDuplicates 条（同话已在别处翻，未重复占名额）",
+                extra = "并发重复跳过 ${skippedDuplicates} 条（同一话的评论在别处正在翻，这批没重复花名额）",
             )
         }
         if (freshAligned) {
