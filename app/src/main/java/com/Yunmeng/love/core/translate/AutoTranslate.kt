@@ -176,6 +176,21 @@ object AutoTranslate {
     private const val MERGE_TICK_MILLIS = 40L
 
     /**
+     * 队列里只剩一两条极短内容时的字数口径：低于这个字数不算「一屏」，值得多等一会儿。
+     *
+     * 实机日志里单话正文页最后一条「短1/正0 段=1 字=7」单独花掉一个名额、五百八十一毫秒
+     * 就回来了：一条七个字的短文本占掉九分之一的名额，比多等半秒贵得多。
+     */
+    private const val MERGE_TINY_CHARS = 24
+
+    /**
+     * 极短小批的静默期：比常规静默期长，给同屏后续内容留出赶上来一起走的时间。
+     *
+     * 只影响「队列里就一两条几十字以内的短文本」这一种情形，整屏内容照旧两百四十毫秒就发。
+     */
+    private const val MERGE_TINY_QUIET_MILLIS = 700L
+
+    /**
      * 整页内容不多时，首屏那几条不必单独发：不值得为几段内容多花一个名额。
      *
      * 超过这两个口径（段数或字数）才把首屏条目切出来先发一次，
@@ -239,18 +254,20 @@ object AutoTranslate {
     private const val MIN_FAST_HEAD_CHARS = 120
 
     /**
-     * 同一页面两次首屏块之间至少隔这么久。
+     * 合批代次：队列见底一次就换一代，首屏块资格按代发（见 [claimFastHead]）。
      *
-     * 首屏块是给「刚进页面、整批还很慢」那一下用的：第一块回来标题就亮了，后面陆续到的内容
-     * 整批发即可，再切一次首屏块只是把同一屏劈成两次请求。实机日志里企划列表一进页面花了
-     * 六次：首屏块一次、三块正文、再一批，随后第二批两千七百字又切出一个二百二十一字的
-     * 首屏块，恰逢窗口九个名额用满，那一块在闸门里干等了十八点五秒才发出——既白花名额，
-     * 又让用户盯着一屏二百字的标题等了小半分钟。
+     * 队列排空说明「这一屏的内容已经发完」，之后新到的是新一屏，该切首屏块就还能切；
+     * 同一代里第一块已经切过，后续块一律整批发。
      */
-    private const val FAST_HEAD_COOLDOWN_MILLIS = 15_000L
+    @Volatile
+    private var mergeGeneration = 0L
 
-    /** 各页面最近一次切首屏块的时刻：同页面冷却期内不再切第二次。 */
-    private val fastHeadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** 最近一次切首屏块时所在的代次与页面：同代同页不再切第二次。 */
+    @Volatile
+    private var fastHeadGeneration = -1L
+
+    @Volatile
+    private var fastHeadPage = ""
 
     /**
      * 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。
@@ -261,8 +278,14 @@ object AutoTranslate {
      */
     private const val MERGED_BATCH_CHARS = 4_200
 
-    /** 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。 */
-    private const val MERGED_SEND_PARALLEL = 3
+    /**
+     * 合批各块同时发几条：名额在一分钟里够用，串行等只会把一屏拖成三四十秒。
+     *
+     * 从三条提到四条：实机日志里轻小说首页一屏五十九段、一万三千三百九十字切成四块，
+     * 前三条占满并发槽后第四块干等了十二秒才动（#4 比 #1 晚十二点二秒发出），
+     * 整屏被拖到二十五秒。一屏四块是最常见的形态，四条一起飞整屏就是最慢那一块的时间。
+     */
+    private const val MERGED_SEND_PARALLEL = 4
 
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
@@ -1199,6 +1222,19 @@ object AutoTranslate {
         mergeShorts.isNotEmpty() && mergeBodies.isNotEmpty()
     }
 
+    /**
+     * 队列里是不是只剩一两条极短内容：这种批不值得为一屏里的七个字单花一个名额。
+     *
+     * 段数与字数双条件都满足才算——真是一整屏内容时照旧两百四十毫秒就发出去。
+     */
+    private fun tinyBatchPending(): Boolean = synchronized(mergeLock) {
+        val count = mergeShorts.size + mergeBodies.size
+        if (count == 0 || count > 2) return@synchronized false
+        val chars = mergeShorts.values.sumOf { it.second.length } +
+            mergeBodies.values.sumOf { it.second.length }
+        chars < MERGE_TINY_CHARS
+    }
+
     /** 这段原文上次合批时把整批带歪过：不再跟别的内容挤一个请求。 */
     private fun mergeBlocked(source: String): Boolean = synchronized(mergeQuarantine) {
         mergeQuarantine.contains(sourceFingerprint(source))
@@ -1230,13 +1266,21 @@ object AutoTranslate {
             while (true) {
                 var waited = 0L
                 // 静默期：两路里只要有新内容进来就重新计时，等到不再有内容进来才发；
-                // 万一一直有新内容，最多等 MERGE_MAX_WINDOW_MILLIS，首屏不能被无限拖住
-                while (waited < MERGE_MAX_WINDOW_MILLIS) {
+                // 万一一直有新内容，最多等 MERGE_MAX_WINDOW_MILLIS，首屏不能被无限拖住。
+                // 队列里只剩一两条几十字的短文本时不算「一屏」，多等一会儿把同屏后续内容带上一起走
+                while (true) {
+                    val quietTarget = if (tinyBatchPending()) MERGE_TINY_QUIET_MILLIS else MERGE_QUIET_MILLIS
+                    val quietLimit = if (quietTarget > MERGE_MAX_WINDOW_MILLIS) {
+                        quietTarget
+                    } else {
+                        MERGE_MAX_WINDOW_MILLIS
+                    }
+                    if (waited >= quietLimit) break
                     if (bothChannelsWaiting()) break
                     val quiet = synchronized(mergeLock) {
                         SystemClock.elapsedRealtime() - mergeTouchedAt
                     }
-                    if (quiet >= MERGE_QUIET_MILLIS) break
+                    if (quiet >= quietTarget) break
                     delay(MERGE_TICK_MILLIS)
                     waited += MERGE_TICK_MILLIS
                 }
@@ -1260,7 +1304,11 @@ object AutoTranslate {
                 val shorts = drained.shorts
                 val bodies = drained.bodies
                 if (shorts.isEmpty() && bodies.isEmpty()) {
-                    synchronized(mergeLock) { mergeRunning = false }
+                    // 队列见底：这一屏发完了，换代后新到的一屏还能再切首屏块
+                    synchronized(mergeLock) {
+                        mergeRunning = false
+                        mergeGeneration += 1
+                    }
                     return
                 }
                 try {
@@ -1286,6 +1334,8 @@ object AutoTranslate {
                 val more = synchronized(mergeLock) {
                     if (mergeShorts.isEmpty() && mergeBodies.isEmpty()) {
                         mergeRunning = false
+                        // 队列见底：换代，下一屏到齐后还能再切首屏块
+                        mergeGeneration += 1
                         false
                     } else {
                         true
@@ -1294,7 +1344,11 @@ object AutoTranslate {
                 if (!more) return
             }
         } catch (error: CancellationException) {
-            synchronized(mergeLock) { mergeRunning = false }
+            // 泵被打断也要换代：代次卡住会让下一屏永远拿不到首屏块资格
+            synchronized(mergeLock) {
+                mergeRunning = false
+                mergeGeneration += 1
+            }
             throw error
         }
     }
@@ -1399,17 +1453,20 @@ object AutoTranslate {
     }
 
     /**
-     * 领一次「这一屏配不配单独切首屏块」的资格：同一页面冷却期内只放行第一块。
+     * 同一屏只切一次首屏块：资格按「合批代次」发放，不按时间。
      *
-     * 页面名取不到（未知页）时一律放行：那时分不清是不是同一屏，宁可多切也不要让首屏标题干等。
+     * 5.13.73 用的是「同一页面十五秒内只切一次」，实机日志显示两头都不对：
+     * 企划列表进页面十五点五秒又为同样九条标题切出第二次首屏块（段=9 字=346 与第一次一字不差），
+     * 白花一个名额；而十七秒后真正该切的两千七百字大批反被冷却挡住，整批发出去，首屏跟着慢慢回来。
+     * 改成一代一发的语义：这一轮装批已经切过一次就不再切，队列排空、换下一轮时重新允许。
+     * 同一屏不会重复切，新到的一屏该切照样能切。
      */
     @Synchronized
     private fun claimFastHead(): Boolean {
         val page = TranslatePageTag.current
-        if (page.isBlank() || page == TranslatePageTag.UNKNOWN) return true
-        val now = System.currentTimeMillis()
-        if (now - (fastHeadAt[page] ?: 0L) < FAST_HEAD_COOLDOWN_MILLIS) return false
-        fastHeadAt[page] = now
+        if (fastHeadGeneration == mergeGeneration && fastHeadPage == page) return false
+        fastHeadGeneration = mergeGeneration
+        fastHeadPage = page
         return true
     }
 
@@ -1461,6 +1518,21 @@ object AutoTranslate {
     }
 
     /**
+     * 这条内容现在是不是已经有译文了：键缓存与原文索引都查，两个通道互认。
+     *
+     * 装批时已经过滤过一遍，这里查的是「装批之后、真正发出之前」这段时间里被同屏别的块
+     * 翻好的内容：在闸门里等名额、等并发槽的那十几秒，正好够另一块把同一批标题翻完写回。
+     */
+    private fun translatedAlready(key: String, source: String, isBody: Boolean): Boolean {
+        if (isBody) {
+            if (cachedBodyText(key) != null) return true
+        } else {
+            if (cachedShortText(key) != null) return true
+        }
+        return cachedShortTextBySource(source) != null || cachedBodyTextBySource(source) != null
+    }
+
+    /**
      * 合批的实际收发：拼批、发一次请求、按分隔行切段、校验对齐、按通道各自回写。
      *
      * 合批只省请求，不改变任何一类内容落在哪一层缓存、进哪个 kind 的库表：
@@ -1475,26 +1547,46 @@ object AutoTranslate {
         tag: String = "合批",
     ) {
         if (part.size == 0) return
+        // 装批到真正发出之间可能隔着十几秒：在闸门里等名额、等前面的块腾出并发槽，都在这一段里。
+        // 这期间同屏别的块可能已经把这批内容翻好写进缓存了。实机日志里企划列表两条
+        // 「短9/正0 段=9 字=346」相隔十五秒各花一个名额，发的是同一屏同一批标题：
+        // 装批时两处都还没有缓存，真正发出去时都已经有了。发出前再核一遍，命中就不再花名额。
+        val doneShorts = part.shorts.filter { (key, source) -> translatedAlready(key, source, isBody = false) }
+        val doneBodies = part.bodies.filter { (key, source) -> translatedAlready(key, source, isBody = true) }
+        if (doneShorts.isNotEmpty() || doneBodies.isNotEmpty()) {
+            // 已经翻好的按成功收尾：界面照缓存渲染，状态不能卡在排队中
+            val doneShortKeys = doneShorts.map { it.first }
+            val doneBodyKeys = doneBodies.map { it.first }
+            shortStatus.succeed(doneShortKeys)
+            shortStatus.end(doneShortKeys)
+            bodyStatus.succeed(doneBodyKeys)
+            bodyStatus.end(doneBodyKeys)
+        }
+        val live = MergedPart(
+            shorts = part.shorts.filterNot { it in doneShorts },
+            bodies = part.bodies.filterNot { it in doneBodies },
+        )
+        if (live.size == 0) return
         // 同一段原文可能既当短文本、又当正文提交过：只翻一次，译文回写给两个通道各自的键
         val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
-        part.shorts.forEach { (key, source) ->
+        live.shorts.forEach { (key, source) ->
             targets.getOrPut(source) { mutableListOf() } += key to false
         }
-        part.bodies.forEach { (key, source) ->
+        live.bodies.forEach { (key, source) ->
             targets.getOrPut(source) { mutableListOf() } += key to true
         }
         val sources = targets.keys.toList()
         if (sources.isEmpty()) return
-        val shortKeys = part.shorts.map { it.first }
-        val bodyKeys = part.bodies.map { it.first }
+        val shortKeys = live.shorts.map { it.first }
+        val bodyKeys = live.bodies.map { it.first }
         shortStatus.begin(shortKeys)
         bodyStatus.begin(bodyKeys)
         val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
         // 合批只有一份 instruction：短文本与正文两类内容混在一起时，把共同要求一次讲全
         val instruction = buildString {
             append("输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 块彼此独立的内容")
-            val hasShort = part.shorts.isNotEmpty()
-            val hasBody = part.bodies.isNotEmpty()
+            val hasShort = live.shorts.isNotEmpty()
+            val hasBody = live.bodies.isNotEmpty()
             when {
                 hasShort && hasBody ->
                     append("，其中既有标题、宣传语这类只有一句话的短文本，也有作品简介、活动企划的说明、参加方法或注意事项这类成段正文。")
@@ -1512,7 +1604,7 @@ object AutoTranslate {
             text = combined,
             instruction = instruction,
             priority = priority,
-            label = "$tag 短${part.shorts.size}/正${part.bodies.size}",
+            label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
             sections = sources.size,
         )
         val raw = translated.getOrNull()
@@ -1522,13 +1614,13 @@ object AutoTranslate {
             bodyStatus.end(bodyKeys)
             // 拿到了输出却对不齐，说明这批内容确实挤不进一个请求：记下来，下次它们各走各的。
             // 网络或接口报错只是这一次不走运，不据此把内容永久踢出合批。
-            if (parts != null && part.shorts.isNotEmpty() && part.bodies.isNotEmpty()) {
-                blockFromMerge(part.shorts.map { it.second } + part.bodies.map { it.second })
+            if (parts != null && live.shorts.isNotEmpty() && live.bodies.isNotEmpty()) {
+                blockFromMerge(live.shorts.map { it.second } + live.bodies.map { it.second })
             }
             retryMergedPart(
                 client = client,
                 settings = settings,
-                part = part,
+                part = live,
                 priority = priority,
                 error = translated.exceptionOrNull(),
                 misaligned = parts != null,
