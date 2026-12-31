@@ -1832,6 +1832,9 @@ object AutoTranslate {
         // 用户看到「10/59」根本分不清是模型真漏了十段，还是其中几段本来就没什么可翻。
         var exemptCount = 0
         val exemptRows = mutableListOf<Triple<String, String, Boolean>>()
+        // 原文一字不差被吐回来的段，先记下标别急着算漏，等整批过完再判
+        val echoPending = mutableListOf<Int>()
+        var sameFormCount = 0
         sources.forEachIndexed { index, source ->
             val trimmedText = parts[index].trim()
             if (looksUntranslated(source, trimmedText)) {
@@ -1851,9 +1854,13 @@ object AutoTranslate {
                     bodySourceCache.put(source, source)
                     return@forEachIndexed
                 }
-                if (trimmedText.isEmpty()) emptyCount++ else echoCount++
-                missed += source
-                missedIds += index + 1
+                if (trimmedText.isEmpty()) {
+                    emptyCount++
+                    missed += source
+                    missedIds += index + 1
+                    return@forEachIndexed
+                }
+                echoPending += index
                 return@forEachIndexed
             }
             val text = trimmedText
@@ -1877,6 +1884,39 @@ object AutoTranslate {
             persistShort(shortRows, source)
             persistLong(bodyRows, source)
         }
+        // 原文回显要分两种。零星一两条、原文里既没有假名谚文也没有繁体特征字，
+        // 说明模型认定这条中日写法一致、本来就不用改：5.13.84 首页 59 段里唯一那条
+        // #19「向原　行人」就是日本作者名，翻出来还是这四个字。
+        // 这种按同形免翻收尾、把原文写进缓存算完成，不再挂在「译文未生效」里空占一个待补位置。
+        // 反过来回显成片出现，就是模型压根没干活，一条都不能放过，全部照旧算漏。
+        val echoLimit = maxOf(2, sources.size / 20)
+        val sameFormIndexes = if (echoPending.size <= echoLimit) {
+            echoPending.filter { isSameFormText(sources[it]) }.toSet()
+        } else {
+            emptySet<Int>()
+        }
+        echoPending.forEach { index ->
+            val source = sources[index]
+            if (index !in sameFormIndexes) {
+                echoCount++
+                missed += source
+                missedIds += index + 1
+                return@forEach
+            }
+            sameFormCount++
+            targets[source].orEmpty().forEach { (key, isBody) ->
+                if (isBody) {
+                    bodyTextCache.put(key, source)
+                    bodyDone += key
+                } else {
+                    shortTextCache.put(key, source)
+                    shortDone += key
+                }
+                exemptRows += Triple(source, key, isBody)
+            }
+            shortSourceCache.put(source, source)
+            bodySourceCache.put(source, source)
+        }
         // 免翻的那几条也要落库：只在内存里写，重启后界面又变回原文，用户会以为白翻了
         exemptRows.groupBy { it.first }.forEach { (source, rows) ->
             val shorts = rows.filterNot { it.third }.map { it.second to source }
@@ -1887,14 +1927,15 @@ object AutoTranslate {
         if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
-        if (missed.isNotEmpty()) {
+        if (missed.isNotEmpty() || sameFormCount > 0) {
             // 零星几个字的漏不值得单开一次请求：一窗只有九个名额，为三个字花掉一个是百分之十一，
             // 补回来用户也几乎看不出差别（5.13.78 实机日志：三字、五字的短文本各补漏一次，
             // 三条补漏占掉三个名额）。这类内容不写缓存、也不补，界面下次进来照常重排。
             val missedScope = missed.toHashSet()
             val missedChars = (live.shorts.filter { it.second in missedScope } +
                 live.bodies.filter { it.second in missedScope }).sumOf { it.second.length }
-            val worthRefill = missed.size >= 3 || missedChars >= REFILL_MIN_CHARS
+            val worthRefill = missed.isNotEmpty() &&
+                (missed.size >= 3 || missedChars >= REFILL_MIN_CHARS)
             // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
             // 还是缓存写对了而界面没读出来（标注全是「未生效」而界面照样有译文，问题就在显示侧）
             TranslateUsageLog.annotate(
@@ -1909,21 +1950,26 @@ object AutoTranslate {
                         if (lowered) append("·下次整屏降").append(HUGE_FIRST_CHARS_TRUNCATED)
                     }
                     if (exemptCount > 0) append("·免翻").append(exemptCount)
-                    if (worthRefill) append("·补漏") else append("·零星未补")
-                    // 缺号：漏的是哪几段，一眼看出是尾部一截还是中间跳号
-                    if (missedIds.isNotEmpty()) {
-                        append("·缺#").append(missedIds.take(12).joinToString(","))
-                        if (missedIds.size > 12) append("…共").append(missedIds.size)
-                        val tail = missedIds.count { it * 10 >= sources.size * 7 }
-                        append("·尾段").append(tail).append('/').append(missedIds.size)
+                    if (sameFormCount > 0) append("·同形免翻").append(sameFormCount)
+                    if (missed.isNotEmpty()) {
+                        if (worthRefill) append("·补漏") else append("·零星未补")
                     }
-                    // 原文性质：全是假名的日文正文和纯英文标题，漏的原因完全不是一回事
-                    append("·原文").append(describeMissedKinds(missed))
-                    val sample = missed.take(2)
-                        .map { it.replace('\n', ' ').take(12) }
-                        .filter { it.isNotBlank() }
-                    if (sample.isNotEmpty()) {
-                        append("·样本「").append(sample.joinToString("、")).append('」')
+                    if (missed.isNotEmpty()) {
+                        // 缺号：漏的是哪几段，一眼看出是尾部一截还是中间跳号
+                        if (missedIds.isNotEmpty()) {
+                            append("·缺#").append(missedIds.sorted().take(12).joinToString(","))
+                            if (missedIds.size > 12) append("…共").append(missedIds.size)
+                            val tail = missedIds.count { it * 10 >= sources.size * 7 }
+                            append("·尾段").append(tail).append('/').append(missedIds.size)
+                        }
+                        // 原文性质：全是假名的日文正文和纯英文标题，漏的原因完全不是一回事
+                        append("·原文").append(describeMissedKinds(missed))
+                        val sample = missed.take(2)
+                            .map { it.replace('\n', ' ').take(12) }
+                            .filter { it.isNotBlank() }
+                        if (sample.isNotEmpty()) {
+                            append("·样本「").append(sample.joinToString("、")).append('」')
+                        }
                     }
                 },
             )
@@ -2213,6 +2259,23 @@ object AutoTranslate {
     /** 假名（含平假名、片假名）与谚文：判断「这是不是还没翻的日文/韩文原文」。 */
     private fun isKana(ch: Char): Boolean =
         ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF'
+
+    /**
+     * 中日同形的短文本：没有假名、谚文，也没有繁体特征字。
+     *
+     * 这类内容模型原样返回是它给的正确答案，不是漏翻：日本作者名「向原　行人」、
+     * 写法一致的汉字词，翻成中文还是这几个字。只有零星几条回显时按免翻收尾，
+     * 免得它永远挂在「译文未生效」里、每次进页面还重算一遍。
+     * 一旦回显成片（超过本批 5%、最少 2 条），说明模型整体没干活，这条近路就不给了。
+     */
+    private fun isSameFormText(source: String): Boolean {
+        if (source.isBlank()) return false
+        for (ch in source) {
+            if (isKana(ch)) return false
+            if (ch in '\u4E00'..'\u9FFF' && ch in TRADITIONAL_MARKS) return false
+        }
+        return true
+    }
 
     /** 模型是不是直接拒绝生成这一批内容。 */
     private fun isContentRefusal(error: Throwable?): Boolean {
