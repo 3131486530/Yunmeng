@@ -106,7 +106,11 @@ class TranslateClient(
                 executeOnce(settings, source, instruction)
             }
             val finishedAt = SystemClock.elapsedRealtime()
-            // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
+            val reply = outcome.getOrNull()
+            // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制。
+            // 成功这一行还要带上完成原因：finish_reason=length 就是输出被服务端的长度上限截断，
+            // 只有它能把「模型自己跳号漏段」和「模型写到一半被截」分开；没有这个字段，
+            // 日志里只会剩一句「译文未生效 10/59」，看的人只能猜。
             logUsage(
                 label = tag,
                 page = pageTag,
@@ -116,14 +120,17 @@ class TranslateClient(
                 waitMillis = slotAt - requestedAt,
                 costMillis = finishedAt - slotAt,
                 attempt = attempt + 1,
-                ok = outcome.isSuccess,
-                detail = outcome.exceptionOrNull()?.message,
+                ok = reply != null,
+                detail = reply?.summary() ?: outcome.exceptionOrNull()?.message,
                 settings = settings,
                 usedOverride = usedAtSlot,
             )
-            if (outcome.isSuccess) return outcome
+            if (reply != null) return Result.success(reply.content)
             val error = outcome.exceptionOrNull()
-            if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) return outcome
+            if (attempt >= MAX_ATTEMPTS - 1 || !shouldRetry(error)) {
+                // 失败分支只能交回失败：成功早就在上面按 Reply.content 返回了
+                return Result.failure(error ?: TranslateException("翻译失败"))
+            }
             attempt++
             // 以前重试是不经闸门直接再发一次：限额 9 次/分的时候，一次重试就把这分钟打穿，
             // 接着 429、接着整批失败回原文。现在重试也要重新抢名额，和正常请求一样排队。
@@ -160,10 +167,31 @@ class TranslateClient(
             costMillis = costMillis,
             attempt = attempt,
             ok = ok,
-            detail = detail.orEmpty().replace('\n', ' ').take(80),
+            // 以前截到 80 字：完成原因加上缺号列表一超就被腰斩，用户看到的日志自然「信息不全」。
+            // 放到 240 字，够放完成原因、缺号、原文性质与两条样本，长按复制出来仍然是一行一条。
+            detail = detail.orEmpty().replace('\n', ' ').take(240),
             used = usedOverride ?: quota.used,
             limit = quota.limit,
         )
+    }
+
+    /**
+     * 一次请求拿回来的东西：译文，加服务端给的两个关键信号。
+     *
+     * [finishReason] 是 stop 还是 length，直接决定「少了几段」该怪模型跳号还是怪输出被截；
+     * [outTokens] 是服务端自己报的输出 token 数，和段数一对照就能看出模型是不是写到一半停了。
+     * 这两个字段以前没读，日志里只有段数字数，等于让用户对着「10/59」自己猜原因。
+     */
+    private class Reply(
+        val content: String,
+        val finishReason: String,
+        val outTokens: Int,
+    ) {
+        /** 写进额度日志的一句话：完成原因与输出规模。 */
+        fun summary(): String = buildString {
+            append("完成原因=").append(finishReason.ifEmpty { "未提供" })
+            if (outTokens > 0) append(" 输出=").append(outTokens).append("token")
+        }
     }
 
     /** 发出一次翻译请求，不重试；结果交给 translate 决定是否再来一次。 */
@@ -171,7 +199,7 @@ class TranslateClient(
         settings: TranslateSettings,
         source: String,
         instruction: String?,
-    ): Result<String> = runCatching {
+    ): Result<Reply> = runCatching {
         val request = Request.Builder()
             .url(chatCompletionsUrl(settings.endpoint))
             .header("Authorization", "Bearer ${settings.apiKey.trim()}")
@@ -183,7 +211,7 @@ class TranslateClient(
             if (!response.isSuccessful) {
                 throw TranslateException(describe(response.code, body))
             }
-            extractContent(body)
+            parseReply(body)
         }
     }
 
@@ -341,23 +369,31 @@ class TranslateClient(
         }.toString()
     }
 
-    private fun extractContent(body: String): String {
+    /**
+     * 解析一次响应：译文，加 finish_reason 与输出 token 数。
+     *
+     * 服务端不保证给这两个字段，缺了就记「未提供」并在日志里如实写出来，
+     * 不能拿段数反推成「一定是截断」——上一轮就是这么把没验证的猜测说成了结论。
+     */
+    private fun parseReply(body: String): Reply {
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+        val choice = runCatching {
+            root?.get("choices")?.jsonArray?.firstOrNull()?.jsonObject
+        }.getOrNull()
         val content = runCatching {
-            Json.parseToJsonElement(body)
-                .jsonObject["choices"]
-                ?.jsonArray
-                ?.firstOrNull()
-                ?.jsonObject
-                ?.get("message")
-                ?.jsonObject
-                ?.get("content")
-                ?.jsonPrimitive
-                ?.content
+            choice?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
         }.getOrNull()
         if (content.isNullOrBlank()) {
             throw TranslateException("接口返回不是 OpenAI 兼容结构（缺少 choices[0].message.content）")
         }
-        return content.trim()
+        val finish = runCatching {
+            choice?.get("finish_reason")?.jsonPrimitive?.content
+        }.getOrNull().orEmpty()
+        val outTokens = runCatching {
+            root?.get("usage")?.jsonObject?.get("completion_tokens")?.jsonPrimitive?.content
+                ?.toIntOrNull()
+        }.getOrNull() ?: 0
+        return Reply(content.trim(), finish, outTokens)
     }
 
     private fun describe(code: Int, body: String): String {

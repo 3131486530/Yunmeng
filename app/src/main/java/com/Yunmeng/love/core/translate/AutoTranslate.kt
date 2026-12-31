@@ -1791,13 +1791,38 @@ object AutoTranslate {
         // 段数对上了但内容没翻：空段与原文回显都不能记成功，否则界面永远读不到译文，
         // 这批内容还会因为「已翻好」再也不会重来一遍，名额就这么白花了
         val missed = mutableListOf<String>()
+        // 缺的是第几段（编号）：日志里带上它，才看得出漏的是尾部一整截还是中间零星跳号
+        val missedIds = mutableListOf<Int>()
         var emptyCount = 0
         var echoCount = 0
+        // 原文本身就不需要翻译的段（英文卷名、数字、符号串、本来就是简体）：
+        // 模型原样吐回来不算「未生效」，直接按原文写进缓存、算这一条已完成，
+        // 不计入未生效数、也不再为它白花一个补漏名额。以前这类会混进未生效里，
+        // 用户看到「10/59」根本分不清是模型真漏了十段，还是其中几段本来就没什么可翻。
+        var exemptCount = 0
+        val exemptRows = mutableListOf<Triple<String, String, Boolean>>()
         sources.forEachIndexed { index, source ->
             val trimmedText = parts[index].trim()
             if (looksUntranslated(source, trimmedText)) {
+                if (!needsTranslation(source) && !needsShortTranslation(source)) {
+                    exemptCount++
+                    targets[source].orEmpty().forEach { (key, isBody) ->
+                        if (isBody) {
+                            bodyTextCache.put(key, source)
+                            bodyDone += key
+                        } else {
+                            shortTextCache.put(key, source)
+                            shortDone += key
+                        }
+                        exemptRows += Triple(source, key, isBody)
+                    }
+                    shortSourceCache.put(source, source)
+                    bodySourceCache.put(source, source)
+                    return@forEachIndexed
+                }
                 if (trimmedText.isEmpty()) emptyCount++ else echoCount++
                 missed += source
+                missedIds += index + 1
                 return@forEachIndexed
             }
             val text = trimmedText
@@ -1821,6 +1846,13 @@ object AutoTranslate {
             persistShort(shortRows, source)
             persistLong(bodyRows, source)
         }
+        // 免翻的那几条也要落库：只在内存里写，重启后界面又变回原文，用户会以为白翻了
+        exemptRows.groupBy { it.first }.forEach { (source, rows) ->
+            val shorts = rows.filterNot { it.third }.map { it.second to source }
+            val bodies = rows.filter { it.third }.map { it.second to source }
+            if (shorts.isNotEmpty()) persistShort(shorts, source)
+            if (bodies.isNotEmpty()) persistLong(bodies, source)
+        }
         if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
@@ -1837,9 +1869,28 @@ object AutoTranslate {
             TranslateUsageLog.annotate(
                 label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
                 sections = sources.size,
-                extra = "译文未生效 ${missed.size}/${sources.size}（空${emptyCount} 原文回显${echoCount}）" +
-                    (if (filledById) "·编号回填" else "") +
-                    if (worthRefill) "" else "·零星未补",
+                extra = buildString {
+                    append("译文未生效 ").append(missed.size).append('/').append(sources.size)
+                    append("（空").append(emptyCount).append(" 原文回显").append(echoCount).append('）')
+                    if (filledById) append("·编号回填")
+                    if (exemptCount > 0) append("·免翻").append(exemptCount)
+                    if (worthRefill) append("·补漏") else append("·零星未补")
+                    // 缺号：漏的是哪几段，一眼看出是尾部一截还是中间跳号
+                    if (missedIds.isNotEmpty()) {
+                        append("·缺#").append(missedIds.take(12).joinToString(","))
+                        if (missedIds.size > 12) append("…共").append(missedIds.size)
+                        val tail = missedIds.count { it * 10 >= sources.size * 7 }
+                        append("·尾段").append(tail).append('/').append(missedIds.size)
+                    }
+                    // 原文性质：全是假名的日文正文和纯英文标题，漏的原因完全不是一回事
+                    append("·原文").append(describeMissedKinds(missed))
+                    val sample = missed.take(2)
+                        .map { it.replace('\n', ' ').take(12) }
+                        .filter { it.isNotBlank() }
+                    if (sample.isNotEmpty()) {
+                        append("·样本「").append(sample.joinToString("、")).append('」')
+                    }
+                },
             )
             if (worthRefill) {
                 refillMissedContent(
@@ -1874,16 +1925,140 @@ object AutoTranslate {
         if (missedShorts.isEmpty() && missedBodies.isEmpty()) return
         // 这批原文记进隔离集合：以后不再被塞进这种几十段的大混批里第二次
         blockFromMerge(missed)
+        // 这里不能再用 translateShortTexts / translateLongTexts 去补：那两个入口发请求前会按
+        // needsShortTranslation / needsTranslation 过滤一遍，模型漏掉的英文标题、数字、符号段
+        // 在补漏这一步被静默扔掉——不发请求、不写缓存、日志里也不留一行。
+        // 5.13.82 日志里「未生效 10 段只补了 1 段 5 字」就是这么来的，账对不上还查不出原因。
+        // 补漏改成直接按 missed 原文发小批，不经过任何语言需求过滤，补了几条、剩几条都写进日志。
+        var requests = 0
         missedShorts.chunked(REFUSED_SHORT_SECTIONS).take(2).forEach { chunk ->
-            runCatching {
-                translateShortTexts(client, settings, chunk, priority, "补漏·短文本批")
-            }
+            val fresh = chunk.filter { cachedShortText(it.first) == null }
+            if (fresh.isEmpty()) return@forEach
+            requests++
+            sendRefillBatch(client, settings, fresh, emptyList(), priority, "补漏·短文本批")
         }
         chunkBodiesByChars(missedBodies, REFUSED_BODY_CHARS).take(1).forEach { chunk ->
-            runCatching {
-                translateLongTexts(client, settings, chunk, priority, "补漏·正文批")
+            val fresh = chunk.filter { cachedBodyText(it.first) == null }
+            if (fresh.isEmpty()) return@forEach
+            requests++
+            sendRefillBatch(client, settings, emptyList(), fresh, priority, "补漏·正文批")
+        }
+        if (requests == 0) {
+            // 一条都没发得出去也要留证据：否则日志里只有「未生效」，看不到补漏这一步发生过什么
+            TranslateUsageLog.annotate(
+                label = "补漏 短${missedShorts.size}/正${missedBodies.size}",
+                sections = missedShorts.size + missedBodies.size,
+                extra = "补漏未发请求（原文已在缓存或无可发内容）",
+            )
+        }
+    }
+
+    /**
+     * 补漏专用的一次请求：绕开语言需求过滤，直接送 missed 原文。
+     *
+     * 与合批走同一套编号协议，回填口径也一致；差别只有两点：不按 needsTranslation 过滤，
+     * 以及把「补回来几条、还剩几条空」直接写进这次请求的日志行，让日志自己说清账。
+     */
+    private suspend fun sendRefillBatch(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        shorts: List<Pair<String, String>>,
+        bodies: List<Pair<String, String>>,
+        priority: Boolean,
+        tag: String,
+    ): Int {
+        val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
+        shorts.forEach { (key, source) -> targets.getOrPut(source) { mutableListOf() } += key to false }
+        bodies.forEach { (key, source) -> targets.getOrPut(source) { mutableListOf() } += key to true }
+        val sources = targets.keys.toList()
+        if (sources.isEmpty()) return 0
+        val combined = if (sources.size <= 1) {
+            sources.first()
+        } else {
+            sources.mapIndexed { index, source -> "[[${index + 1}]]\n$source" }
+                .joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        }
+        val instruction = if (sources.size <= 1) {
+            "这次只有一块内容，直接输出译文，不要加编号、不要加分隔行、不要解释。"
+        } else {
+            "输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 块彼此独立的内容，" +
+                "请按同样的顺序、同样的分隔行输出 ${sources.size} 块译文；" +
+                "每块译文的第一行先照抄原文那一行的编号（形如 [[1]]），编号单独占一行，" +
+                "不要合并、拆分或改写分隔行与编号，也不要添加其它序号、引号与解释。"
+        }
+        val label = "$tag 短${shorts.size}/正${bodies.size}"
+        val translated = client.translate(
+            settings = settings,
+            text = combined,
+            instruction = instruction,
+            priority = priority,
+            label = label,
+            sections = sources.size,
+        )
+        val raw = translated.getOrNull()
+        if (raw == null) {
+            TranslateUsageLog.annotate(label, sources.size, "补漏失败")
+            return 0
+        }
+        val parts = mapSections(raw, sources.size)?.first
+        if (parts == null || parts.size != sources.size) {
+            TranslateUsageLog.annotate(label, sources.size, "补漏拿到输出但对不齐")
+            return 0
+        }
+        var done = 0
+        var stillEmpty = 0
+        sources.forEachIndexed { index, source ->
+            val text = parts[index].trim()
+            if (looksUntranslated(source, text)) {
+                stillEmpty++
+                return@forEachIndexed
+            }
+            val rows = targets[source].orEmpty()
+            rows.forEach { (key, isBody) ->
+                if (isBody) bodyTextCache.put(key, text) else shortTextCache.put(key, text)
+            }
+            val shortRows = rows.filterNot { it.second }.map { it.first to text }
+            val bodyRows = rows.filter { it.second }.map { it.first to text }
+            if (shortRows.isNotEmpty()) {
+                shortSourceCache.put(source, text)
+                persistShort(shortRows, source)
+            }
+            if (bodyRows.isNotEmpty()) {
+                bodySourceCache.put(source, text)
+                persistLong(bodyRows, source)
+            }
+            done++
+        }
+        if (done > 0) bumpRevision()
+        TranslateUsageLog.annotate(
+            label = label,
+            sections = sources.size,
+            extra = "补回 $done/${sources.size}" + if (stillEmpty > 0) "·仍空$stillEmpty" else "",
+        )
+        return done
+    }
+
+    /** 漏掉的这些原文是什么性质：日文正文、汉字标题、纯拉丁、符号串，漏的原因各不相同。 */
+    private fun describeMissedKinds(missed: List<String>): String {
+        var kana = 0
+        var han = 0
+        var latin = 0
+        var other = 0
+        missed.forEach { source ->
+            val kanaCount = source.count { isKana(it) }
+            when {
+                kanaCount > 0 && kanaCount * 4 >= source.length -> kana++
+                source.any { it in '\u4E00'..'\u9FFF' } -> han++
+                source.any { it in 'A'..'Z' || it in 'a'..'z' } -> latin++
+                else -> other++
             }
         }
+        val parts = mutableListOf<String>()
+        if (kana > 0) parts += "日文$kana"
+        if (han > 0) parts += "汉字$han"
+        if (latin > 0) parts += "拉丁$latin"
+        if (other > 0) parts += "符号$other"
+        return if (parts.isEmpty()) "无" else parts.joinToString(" ")
     }
 
     /**

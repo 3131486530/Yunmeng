@@ -141,6 +141,16 @@ object TranslateUsageLog {
         builder.append("共 ").append(snapshot.size).append(" 条请求记录")
         if (snapshot.isEmpty()) {
             builder.append("（还没有请求过）")
+        } else {
+            // 带上序号区间：序号是全局自增的，区间完整说明这份日志没被复制截断；
+            // 头尾对不上就是少了一段，也就不会再出现「顶栏显示已用 3、日志只有 2 条」时只能靠猜
+            builder.append("（#").append(snapshot.first().seq)
+                .append("~#").append(snapshot.last().seq).append('）')
+            val failed = snapshot.count { !it.ok }
+            val refilled = snapshot.count { it.label.contains("补漏") }
+            builder.append(" 成功").append(snapshot.size - failed)
+                .append(" 失败").append(failed)
+                .append(" 其中补漏").append(refilled).append(" 条")
         }
         builder.append('\n')
         snapshot.forEach { entry ->
