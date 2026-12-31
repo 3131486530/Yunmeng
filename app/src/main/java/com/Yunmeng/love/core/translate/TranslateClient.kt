@@ -62,6 +62,15 @@ class TranslateClient(
      */
     private var windowStartMillis = 0L
 
+    /**
+     * 本轮窗口起点的墙钟时刻：窗口建立（或退窗重建）时固化一次。
+     *
+     * 以前是每次过闸门现算「当前墙钟 − 已过毫秒」，同一窗里两条请求隔几十毫秒过闸门，
+     * 现算出来的起点就会差一两毫秒：5.13.88 实机日志 #2~#6 记 18:07:53.099、#7/#8 记 18:07:53.100。
+     * 起点本该是同一个时刻，抖出来的一毫秒只会让人怀疑窗口号记错了。
+     */
+    private var windowStartWallMillis = 0L
+
     private var windowCount = 0
 
     /**
@@ -400,6 +409,7 @@ class TranslateClient(
                         (windowStartMillis == 0L || now - windowStartMillis >= WINDOW_MILLIS)
                     ) {
                         windowStartMillis = now
+                        windowStartWallMillis = System.currentTimeMillis()
                         windowCount = 0
                         windowSerial += 1
                     }
@@ -418,12 +428,9 @@ class TranslateClient(
                     // 会把它们记成同一个已用数（实机日志里 #2 与 #3 都记成 2/9）
                     usedAtSlot = windowCount
                     slotWindow = windowSerial
-                    // 窗口起点换成墙钟：日志里要能直接对照用户说的时刻，不用再拿「完成−耗时」回推
-                    slotWindowStartWall = if (windowStartMillis == 0L) {
-                        0L
-                    } else {
-                        System.currentTimeMillis() - (now - windowStartMillis)
-                    }
+                    // 窗口起点用窗口建立时固化的那一刻：日志里能直接对照用户说的时刻，
+                    // 同一窗里所有请求也拿到同一个起点，不再跟着过闸门的先后抖一毫秒
+                    slotWindowStartWall = windowStartWallMillis
                     // 顶栏要显示「还剩几次、还要等多久」，每次过闸门就把最新状态发出去
                     TranslateQuotaMonitor.publish(snapshotOf(limit))
                     wait
@@ -450,6 +457,7 @@ class TranslateClient(
             val until = now + WINDOW_MILLIS
             penaltyUntilMillis = maxOf(penaltyUntilMillis, until)
             windowStartMillis = until
+            windowStartWallMillis = System.currentTimeMillis() + WINDOW_MILLIS
             windowCount = 0
             windowSerial += 1
             if (settings.rateLimited) {

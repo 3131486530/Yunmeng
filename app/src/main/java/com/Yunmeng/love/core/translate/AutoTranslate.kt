@@ -219,8 +219,14 @@ object AutoTranslate {
      */
     private const val MERGE_TINY_HOLD_MILLIS = 20_000L
 
-    /** 窗口里剩余名额不超过这个数就算紧张：极短小批此时不单独发，留着搭后面那批的车。 */
-    private const val MERGE_TINY_TIGHT_REMAINING = 4
+    /**
+     * 窗口里剩余名额不超过这个数才算紧张：极短小批此时不单独发，留着搭后面那批的车。
+     *
+     * 5.13.88 定成四，实机日志 #8 就露了馅：那一窗还剩两个名额，两席本来就要作废，
+     * 八十二字的五段小批照旧被攥了二十秒，二十秒等待换到的额度收益是零。
+     * 收紧到一：只有本窗真到最后一个名额（或已经用完）才攥着等，其余情况按常规静默期发。
+     */
+    private const val MERGE_TINY_TIGHT_REMAINING = 1
 
     /**
      * 整页内容不多时，首屏那几条不必单独发：不值得为几段内容多花一个名额。
@@ -527,6 +533,12 @@ object AutoTranslate {
 
     /** 上次有新内容进汇合队列的时刻：静默期从这里起算。 */
     private var mergeTouchedAt = 0L
+
+    /** 这一批第一条内容进队的时刻：攥着不发时，日志里要说清到底等了多久。 */
+    private var mergeFirstTouchedAt = 0L
+
+    /** 攥着不发的这段时间里又进队几次：等到内容一起走，还是一条都没等到。 */
+    private var mergeArrivalsDuringHold = 0
 
     private var mergeRunning = false
 
@@ -1284,6 +1296,13 @@ object AutoTranslate {
     ) {
         if (shorts.isEmpty() && bodies.isEmpty()) return
         val start = synchronized(mergeLock) {
+            // 队列此前是空的：这一批从这里开始攥，等到一起走的内容有几条也一并记下
+            val wasEmpty = mergeShorts.isEmpty() && mergeBodies.isEmpty()
+            if (wasEmpty) {
+                mergeFirstTouchedAt = SystemClock.elapsedRealtime()
+                mergeArrivalsDuringHold = 0
+            }
+            mergeArrivalsDuringHold += 1
             shorts.forEach { (key, source) -> mergeShorts[key] = key to source }
             bodies.forEach { (key, source) -> mergeBodies[key] = key to source }
             if (priority) mergePriority = true
@@ -1398,7 +1417,20 @@ object AutoTranslate {
                     delay(MERGE_TICK_MILLIS)
                     waited += MERGE_TICK_MILLIS
                 }
+                var heldMillis = 0L
+                var heldArrivals = 0
                 val drained = synchronized(mergeLock) {
+                    // 攥批自证：这一批从第一条进队到真正取出等了多久、期间又进队几次。
+                    // 日志里只有「等=0ms」时看不出这二十秒花在闸门还是花在攥批上。
+                    val holdFrom = mergeFirstTouchedAt
+                    heldMillis = if (holdFrom <= 0L) {
+                        0L
+                    } else {
+                        (SystemClock.elapsedRealtime() - holdFrom).coerceAtLeast(0L)
+                    }
+                    heldArrivals = mergeArrivalsDuringHold
+                    mergeFirstTouchedAt = 0L
+                    mergeArrivalsDuringHold = 0
                     val batch = MergedDrain(
                         shorts = if (mergeShorts.isEmpty()) emptyList() else mergeShorts.values.toList(),
                         bodies = if (mergeBodies.isEmpty()) emptyList() else mergeBodies.values.toList(),
@@ -1435,6 +1467,8 @@ object AutoTranslate {
                         headShorts = drained.headShorts,
                         headBodies = drained.headBodies,
                         origin = drained.origin,
+                        heldMillis = heldMillis,
+                        heldArrivals = heldArrivals,
                     )
                 } catch (error: CancellationException) {
                     throw error
@@ -1477,6 +1511,10 @@ object AutoTranslate {
         headShorts: Int,
         headBodies: Int,
         origin: String = MERGE_ORIGIN_PAGE,
+        /** 这批内容在汇合队列里攥了多久：只用于额度日志自证，不参与任何决策。 */
+        heldMillis: Long = 0L,
+        /** 攥着这段时间里又进队几次。 */
+        heldArrivals: Int = 0,
     ) {
         // 按原文查库放在这里，而不是在两路各自的入口：
         // 入口先查库的话，一边查完另一边还没入队，汇合窗口白等，一屏照样发两次请求。
@@ -1585,7 +1623,16 @@ object AutoTranslate {
                     gate.withPermit {
                         // 一块发不出去不能把同屏其它块一起中断：失败已在 sendMergedPart 里记过账
                         try {
-                            sendMergedPart(client, settings, part, isPriority, tag, level)
+                            sendMergedPart(
+                                client = client,
+                                settings = settings,
+                                part = part,
+                                priority = isPriority,
+                                tag = tag,
+                                bigLevel = level,
+                                heldMillis = heldMillis,
+                                heldArrivals = heldArrivals,
+                            )
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {
@@ -1736,6 +1783,10 @@ object AutoTranslate {
         tag: String = "合批",
         /** 大块档位：0 标准口径、1 七千字、2 整屏一刀。失败时不能细拆补救，要退回标准口径重切。 */
         bigLevel: Int = 0,
+        /** 这批内容在汇合队列里攥了多久：只用于写进统计行的自证备注。 */
+        heldMillis: Long = 0L,
+        /** 攥着这段时间里又进队几次。 */
+        heldArrivals: Int = 0,
     ) {
         if (part.size == 0) return
         // 装批到真正发出之间可能隔着十几秒：在闸门里等名额、等前面的块腾出并发槽，都在这一段里。
@@ -2029,6 +2080,13 @@ object AutoTranslate {
                     if (truncated) {
                         append("·输出截断")
                         if (lowered) append("·下次整屏降").append(HUGE_FIRST_CHARS_TRUNCATED)
+                    }
+                    if (heldMillis >= MERGE_TINY_QUIET_MILLIS) {
+                        // 攥过批就把等了多久、期间等到了几条写出来：等到了是划算的搭车，
+                        // 一条没等到就是白等，看一眼就知道 next 该不该继续攥
+                        append("·攥批").append(heldMillis / 1000).append('.')
+                            .append((heldMillis % 1000) / 100).append("s·期间进队")
+                            .append(heldArrivals).append("次")
                     }
                     if (exemptCount > 0) append("·免翻").append(exemptCount)
                     if (chapterLabelCount > 0) append("·章序号免翻").append(chapterLabelCount)
@@ -2829,6 +2887,41 @@ object AutoTranslate {
     }
 
     /**
+     * 话这一侧自己补一行「译文未生效 X/N」。
+     *
+     * 合批路径的统计行挂在统一记账口上，话正文块、话评论、话整话正文走的是直接请求，
+     * 5.13.88 实机日志里五条话请求全「成功」却一条统计行都没有，只能拿字数与 token 猜它们翻没翻。
+     * 现在这几条路径成功之后各自补一行，格式与合批那边一致：空段、原文回显分开记，零也照写。
+     */
+    private fun annotateEpisodeResult(
+        label: String,
+        sections: Int,
+        sources: List<String>,
+        texts: List<String>,
+        extra: String = "",
+    ) {
+        if (sources.isEmpty()) return
+        var empty = 0
+        var echo = 0
+        sources.forEachIndexed { index, source ->
+            val text = texts.getOrElse(index) { "" }.trim()
+            when {
+                text.isEmpty() -> empty++
+                looksUntranslated(source, text) -> echo++
+            }
+        }
+        TranslateUsageLog.annotate(
+            label = label,
+            sections = sections,
+            extra = buildString {
+                append("译文未生效 ").append(empty + echo).append('/').append(sources.size)
+                append("（空").append(empty).append(" 原文回显").append(echo).append('）')
+                if (extra.isNotBlank()) append('·').append(extra)
+            },
+        )
+    }
+
+    /**
      * 这一话在日志里的短标识：取标题前八个字，标题空时退回正文开头。
      *
      * 5.13.87 日志里同一话出现两批「话评论 段=10」与「话评论 段=8」，都没有话标识，
@@ -2913,6 +3006,12 @@ object AutoTranslate {
         ).getOrElse { error -> return Result.failure(error) }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
+        annotateEpisodeResult(
+            label = "话整话正文${episodeTag}",
+            sections = 1,
+            sources = listOf(body),
+            texts = listOf(main.text),
+        )
         return Result.success(main)
     }
 
@@ -2987,14 +3086,56 @@ object AutoTranslate {
             // 成也罢败也罢，这一批翻完就撤记号：不撤的话这八条评论以后永远被当成「别人在翻」跳过
             claimed.forEach { commentInflight.remove(it) }
         }
+        // 话正文块每块各补一行统计：这块到底翻出来了没有，不用再拿字数与 token 猜
+        pieces.first.forEachIndexed { index, text ->
+            val withTitle = index == 0 && head.isNotEmpty()
+            val bodyPart = if (withTitle) {
+                parseEpisodeBody(text = text, head = head, rawTitle = title)?.text ?: text
+            } else {
+                text
+            }
+            annotateEpisodeResult(
+                label = "话正文块${index + 1}/${chunks.size}${episodeTag}",
+                sections = 1,
+                sources = listOf(chunks[index]),
+                texts = listOf(bodyPart),
+            )
+        }
         val head0 = pieces.first.firstOrNull().orEmpty()
         val first = parseEpisodeBody(text = head0, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
         val rest = pieces.first.drop(1).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
         val bodyText = if (rest.isEmpty()) first.text else first.text + "\n\n" + rest
         val parts = pieces.second?.let { splitSections(it) }
-        // 这一批评论要么全对齐、要么全部当没翻（界面显示原文），不拼出缺条的半套译文
-        val freshAligned = parts != null && parts.size == pendingComments.size
+        // 这一批评论要么全对齐、要么全部当没翻（界面显示原文），不拼出缺条的半套译文。
+        // 段数对上还不够：模型把评论原样吐回来（kana 还占一半以上）或者交空段，
+        // 以前照样写进缓存并记成功，界面永远读到日文原文——这正是 5.13.78 修过的假成功。
+        // 现在逐条过 looksUntranslated，有任何一条是空段或原文回显，整批判为没翻。
+        val freshTexts = parts
+            ?.take(pendingComments.size)
+            ?.mapIndexed { index, raw ->
+                val text = raw.trim()
+                if (text.isEmpty() || looksUntranslated(pendingComments[index], text)) "" else text
+            }
+            .orEmpty()
+        val freshAligned = parts != null &&
+            parts.size == pendingComments.size &&
+            freshTexts.size == pendingComments.size &&
+            freshTexts.all { it.isNotEmpty() }
+        if (pendingComments.isNotEmpty()) {
+            annotateEpisodeResult(
+                label = "话评论${episodeTag}",
+                sections = pendingComments.size,
+                sources = pendingComments,
+                texts = freshTexts,
+                extra = when {
+                    parts == null -> "对不齐"
+                    parts.size != pendingComments.size ->
+                        "段数不符 ${parts.size}/${pendingComments.size}"
+                    else -> ""
+                },
+            )
+        }
         if (skippedDuplicates > 0 && pendingComments.isNotEmpty()) {
             TranslateUsageLog.annotate(
                 label = "话评论${episodeTag}",
@@ -3004,13 +3145,13 @@ object AutoTranslate {
         }
         if (freshAligned) {
             pendingComments.forEachIndexed { index, comment ->
-                val text = parts!![index].trim()
+                val text = freshTexts[index]
                 if (text.isNotEmpty()) shortSourceCache.put(comment, text)
             }
         }
         val translatedComments = if (commentSources.isNotEmpty() && (pendingComments.isEmpty() || freshAligned)) {
             val freshBySource = if (freshAligned) {
-                pendingComments.mapIndexed { index, comment -> comment to parts!![index].trim() }.toMap()
+                pendingComments.mapIndexed { index, comment -> comment to freshTexts[index] }.toMap()
             } else {
                 emptyMap()
             }
@@ -3025,7 +3166,10 @@ object AutoTranslate {
 
     /** 正文按段落切块：优先在换行处断开，单行过长时硬切；块数有上限，多余的并进最后一块。 */
     private fun splitEpisodeChunks(body: String): List<String> {
-        if (body.length <= EPISODE_CHUNK_CHARS * 3 / 2) return listOf(body)
+        // 阈值从「一块半」收到「一块二」：5.13.88 实机日志里 3965 字那话只切了一块，
+        // 一块从头生成到尾要十几秒；按一块二（三千六）切就变两块并发，等最慢那块即可，
+        // 代价是一个名额。三千字出头的话仍整块翻，不为省几秒白花名额。
+        if (body.length <= EPISODE_CHUNK_CHARS * 6 / 5) return listOf(body)
         val chunks = mutableListOf<String>()
         val builder = StringBuilder()
         body.lines().forEach { line ->
