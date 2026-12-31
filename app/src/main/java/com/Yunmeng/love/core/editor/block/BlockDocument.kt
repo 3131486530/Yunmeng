@@ -153,6 +153,54 @@ class BlockDocument {
         return builder.toString()
     }
 
+    /**
+     * 整章偏移 [offset] 所在行的区间 `[行首, 行尾)`，行尾含换行符。
+     *
+     * 只顺着块边界扫这一行，行级操作（选整行、删整行、行上移下移）因此不再需要整章字符串，
+     * 千万字章节里点一次行操作的成本只与这一行有关。偏移等于总长时按最后一行处理。
+     */
+    fun lineBounds(offset: Int): IntArray {
+        if (blocks.isEmpty()) return intArrayOf(0, 0)
+        val pos = offset.coerceIn(0, totalChars)
+        // 行首：从光标所在块往前找最近的换行，找不到就翻到前一块继续
+        var start = pos
+        var index = indexOfOffset(pos)
+        while (true) {
+            val text = blocks[index].text
+            val local = (start - starts[index]).coerceIn(0, text.length)
+            val newline = if (local <= 0) -1 else text.lastIndexOf('\n', local - 1)
+            if (newline >= 0) {
+                start = starts[index] + newline + 1
+                break
+            }
+            if (index == 0) {
+                start = 0
+                break
+            }
+            index--
+            start = starts[index] + blocks[index].text.length
+        }
+        // 行尾：从光标所在块往后找第一个换行（含），找不到就翻到后一块继续
+        var end = pos
+        index = indexOfOffset(pos)
+        while (true) {
+            val text = blocks[index].text
+            val local = (end - starts[index]).coerceIn(0, text.length)
+            val newline = text.indexOf('\n', local)
+            if (newline >= 0) {
+                end = starts[index] + newline + 1
+                break
+            }
+            if (index == blocks.lastIndex) {
+                end = totalChars
+                break
+            }
+            index++
+            end = starts[index]
+        }
+        return intArrayOf(start, end)
+    }
+
     /** 从库里的块装载，正文与字数都按库里存的来。 */
     fun load(entities: List<ChapterBlockEntity>) {
         blocks.clear()
@@ -309,6 +357,28 @@ class BlockDocument {
         val builder = StringBuilder(totalChars)
         blocks.forEach { builder.append(it.text) }
         return builder.toString()
+    }
+
+    /**
+     * 批量整块改写：一次换掉多块正文，只重算一次前缀和。
+     *
+     * 替换全部用：命中已经按块分组、块内坐标算好，这里只负责落地与标脏，
+     * 不动块边界（写超长的块交给 [splitOversized]）。返回实际改动的块数。
+     */
+    fun rewriteBlocks(edits: List<Pair<Int, String>>): Int {
+        if (!loaded) return 0
+        var changed = 0
+        edits.forEach { edit ->
+            val block = blocks.getOrNull(edit.first) ?: return@forEach
+            val text = edit.second
+            if (block.text == text) return@forEach
+            block.text = text
+            block.wordCount = TextMetrics.countWords(text)
+            dirty.add(block)
+            changed++
+        }
+        if (changed > 0) recompute()
+        return changed
     }
 
     /** 整章文本是否与块模型完全一致，用于保存前核对有没有漏掉的改动。 */

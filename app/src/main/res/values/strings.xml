@@ -809,6 +809,11 @@
     <string name="editor_quick_graph">白板</string>
     <string name="editor_quick_new_chapter">新建章节</string>
     <string name="editor_quick_copy_all">复制全文</string>
+    <string name="editor_export_chapter">导出本章 TXT</string>
+    <string name="editor_export_chooser">分享本章正文</string>
+    <string name="editor_export_done">已导出：%1$s</string>
+    <string name="editor_export_empty">本章还没有正文</string>
+    <string name="editor_export_failed">导出失败，请重试</string>
     <string name="editor_copy_all_done">已复制全文</string>
     <string name="editor_copy_all_empty">正文还是空的</string>
     <string name="editor_quick_style">排版样式</string>

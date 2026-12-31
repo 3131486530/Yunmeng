@@ -32,6 +32,51 @@ object ParagraphFormatter {
 
     private fun isBlank(c: Char): Boolean = c == ' ' || c == '\t' || c == '\u3000' || c == '\u00A0'
 
+    private fun isSpace(c: Char): Boolean = c == '\n' || c == '\r' || isBlank(c)
+
+    /**
+     * 在 `[from, to)` 里找一个可以安全切开的位置，供分片整理使用。
+     *
+     * 切点必须落在「一段结束、下一段开始」的边界上：同一段被拆到两片、各自整理，
+     * 拼接处就会凭空多出一次断行。这里取最后一个断行标点连同其后收尾符号（含跨空白
+     * 桥接的那些）之后的位置，吞并规则与 [format] 完全一致。
+     *
+     * 找不到标点切点时返回 [to]：极长的无标点文本退化为硬切。
+     */
+    fun findSafeCut(
+        source: CharSequence,
+        from: Int,
+        to: Int,
+        breakMarks: Collection<Char> = DEFAULT_BREAK_MARKS,
+    ): Int {
+        val n = source.length
+        val marks = breakMarks.ifEmpty { DEFAULT_BREAK_MARKS }
+        val start = from.coerceIn(0, n)
+        val limit = to.coerceIn(start, n)
+        var cut = -1
+        var index = start
+        while (index < limit) {
+            if (!marks.contains(source[index])) {
+                index++
+                continue
+            }
+            // 标点后紧跟的重复标点、收尾引号、跨空白桥接的标点都归入本段，切点必须在它们之后
+            var next = index + 1
+            while (true) {
+                var probe = next
+                while (probe < n && isSpace(source[probe])) probe++
+                if (probe < n && (marks.contains(source[probe]) || isTrailing(source[probe]))) {
+                    next = probe + 1
+                    continue
+                }
+                break
+            }
+            cut = next
+            index = next
+        }
+        return if (cut > start && cut <= n) cut else limit
+    }
+
     /**
      * 整理正文。
      *

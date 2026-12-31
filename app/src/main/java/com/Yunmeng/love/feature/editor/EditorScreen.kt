@@ -1,6 +1,12 @@
 package com.Yunmeng.love.feature.editor
 
 import androidx.activity.compose.BackHandler
+import android.content.Intent
+import androidx.core.content.FileProvider
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -60,6 +66,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -179,6 +186,18 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.MutableState
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
+/** 导出文件落在应用私有目录，再由 FileProvider 交给系统分享面板。 */
+private const val EXPORT_DIR = "exports"
+
+/** 章节标题不能用作文件名时的兜底名。 */
+private const val EXPORT_FALLBACK_NAME = "chapter"
+
+/** 文件名最长取这么多个字符，避免超长标题撑爆文件名长度上限。 */
+private const val EXPORT_NAME_MAX_CHARS = 48
+
+/** 文件名里不能出现的字符，一律换成下划线。 */
+private val EXPORT_ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\s]+""")
+
 @Composable
 fun EditorScreen(
     novelId: Long,
@@ -239,6 +258,61 @@ fun EditorScreen(
     val replaceDoneTemplate = stringResource(R.string.editor_replace_done)
     val emptyLineMessage = stringResource(R.string.editor_line_empty)
     val lineMoveEdgeMessage = stringResource(R.string.editor_line_move_edge)
+    val exportChooserLabel = stringResource(R.string.editor_export_chooser)
+    val exportEmptyMessage = stringResource(R.string.editor_export_empty)
+    val exportFailedMessage = stringResource(R.string.editor_export_failed)
+    val exportDoneTemplate = stringResource(R.string.editor_export_done)
+
+    // 导出本章：正文按块流式写文件（千万字不拼整章字符串），再交给系统分享面板。
+    // 文件落在应用私有目录，由 FileProvider 授权临时读权限，导完不用留垃圾在中转目录。
+    val exportChapter: () -> Unit = {
+        scope.launch {
+            if (viewModel.totalChars.value == 0) {
+                snackbarHostState.showSnackbar(exportEmptyMessage)
+                return@launch
+            }
+            val dir = File(application.filesDir, EXPORT_DIR)
+            val rawName = chapter?.title.orEmpty().replace(EXPORT_ILLEGAL_CHARS, "_").trim()
+            val safeName = rawName.ifBlank { EXPORT_FALLBACK_NAME }.take(EXPORT_NAME_MAX_CHARS)
+            val target = File(dir, "$safeName.txt")
+            // 写文件是 suspend 调用（正文拍完引用后在 IO 线程写），不能塞进 runCatching 的普通 lambda
+            val written = runCatching {
+                dir.mkdirs()
+                viewModel.exportBlocks { texts ->
+                    BufferedWriter(
+                        OutputStreamWriter(FileOutputStream(target), Charsets.UTF_8),
+                    ).use { writer -> texts.forEach { writer.write(it) } }
+                }
+            }.isSuccess
+            if (!written || target.length() == 0L) {
+                snackbarHostState.showSnackbar(exportFailedMessage)
+                return@launch
+            }
+            val shared = runCatching {
+                val uri = FileProvider.getUriForFile(
+                    application,
+                    "${application.packageName}.fileprovider",
+                    target,
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, chapter?.title.orEmpty())
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                application.startActivity(
+                    Intent.createChooser(send, exportChooserLabel)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.isSuccess
+            if (shared) {
+                snackbarHostState.showSnackbar(exportDoneTemplate.format(target.name))
+            } else {
+                snackbarHostState.showSnackbar(exportFailedMessage)
+            }
+        }
+        Unit
+    }
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showStyle by remember { mutableStateOf(false) }
@@ -479,7 +553,7 @@ fun EditorScreen(
                                         handleQuickAction(EditorQuickAction.NewChapter)
                                     },
                                     text = { Text(stringResource(R.string.editor_quick_new_chapter)) },
-                                    shape = ExpressiveMenuItemShape(0, 3),
+                                    shape = ExpressiveMenuItemShape(0, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Add,
@@ -494,7 +568,7 @@ fun EditorScreen(
                                         handleQuickAction(EditorQuickAction.CopyAll)
                                     },
                                     text = { Text(stringResource(R.string.editor_quick_copy_all)) },
-                                    shape = ExpressiveMenuItemShape(1, 3),
+                                    shape = ExpressiveMenuItemShape(1, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.ContentCopy,
@@ -509,10 +583,25 @@ fun EditorScreen(
                                         showFind = true
                                     },
                                     text = { Text(stringResource(R.string.editor_find_replace)) },
-                                    shape = ExpressiveMenuItemShape(2, 3),
+                                    shape = ExpressiveMenuItemShape(2, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuItem(
+                                    onClick = {
+                                        showMoreMenu = false
+                                        exportChapter()
+                                    },
+                                    text = { Text(stringResource(R.string.editor_export_chapter)) },
+                                    shape = ExpressiveMenuItemShape(3, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )

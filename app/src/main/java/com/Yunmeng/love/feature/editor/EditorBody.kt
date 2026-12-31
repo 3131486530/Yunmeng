@@ -19,6 +19,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -246,6 +247,9 @@ internal fun ColumnScope.EditorBodyArea(
     bodyLoaded: Boolean,
 ) {
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
+    // 滚动条按字数画与定位：块数换不成位置，字数可以
+    val totalChars by viewModel.totalChars
+    val scrollScope = rememberCoroutineScope()
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
     val dialogueColor = editorStyle.dialogueHighlightColor.toColor(
@@ -413,6 +417,12 @@ internal fun ColumnScope.EditorBodyArea(
         EditorListScrollBar(
             listState = listState,
             color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
+            totalChars = totalChars,
+            charStartOf = { index -> viewModel.charStartOf(index) },
+            onSeek = { fraction ->
+                // 拖动过程中每帧都会回调，直接 scrollToItem 定位到对应块，不再逐块推算
+                scrollScope.launch { listState.scrollToItem(viewModel.blockIndexAtFraction(fraction)) }
+            },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(innerPadding)
@@ -810,32 +820,65 @@ private fun repairBracketExit(state: TextFieldState) {
 /**
  * 块列表的常驻滚动条。
  *
- * [EditorScrollBar] 跟的是单篇排版的滚动状态，这里整章摊成了块，滚动条改按列表进度画：
- * 滑块高度取可见块数占总块数的比例，偏移取首块下标，长章节里的手感与整篇滚动一致。
+ * [EditorScrollBar] 跟的是单篇排版的滚动状态，这里整章摊成了块，滚动条改按字数画：
+ * 滑块长度取可见字数占整章字数的比例，落点按首块起点在整章里的偏移换算，
+ * 块长不均（长块与短块挨着）时手感与整篇滚动一致。
+ * 滚动条可点可拖，点或拖到哪儿就按整章进度定位到哪儿。
  */
 @Composable
 internal fun EditorListScrollBar(
     listState: LazyListState,
     color: Color,
+    /** 整章字符数：滑块长度按字数算，块长不均匀也准。 */
+    totalChars: Int,
+    /** 第 index 块在整章里的起始偏移。 */
+    charStartOf: (Int) -> Int,
+    /** 点按或拖动滚动条时的定位回调，参数是 0..1 的整章进度。 */
+    onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val info = listState.layoutInfo
-    val total = info.totalItemsCount
-    if (total <= 0) return
-    val first = info.visibleItemsInfo.firstOrNull() ?: return
-    val visible = info.visibleItemsInfo.size.coerceAtLeast(1)
-    Canvas(modifier = modifier) {
+    val visibleItems = info.visibleItemsInfo
+    if (visibleItems.isEmpty() || totalChars <= 0) return
+    val firstItem = visibleItems.first()
+    val lastItem = visibleItems.last()
+    val firstChar = charStartOf(firstItem.index)
+    val endChar = if (lastItem.index >= info.totalItemsCount - 1) {
+        totalChars
+    } else {
+        charStartOf(lastItem.index + 1)
+    }
+    val visibleChars = (endChar - firstChar).coerceAtLeast(1)
+    val seekModifier = modifier
+        .pointerInput(totalChars) {
+            detectTapGestures { offset ->
+                if (size.height > 0) onSeek((offset.y / size.height).coerceIn(0f, 1f))
+            }
+        }
+        .pointerInput(totalChars) {
+            detectDragGestures(
+                onDragStart = { offset ->
+                    if (size.height > 0) onSeek((offset.y / size.height).coerceIn(0f, 1f))
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    if (size.height > 0) onSeek((change.position.y / size.height).coerceIn(0f, 1f))
+                },
+            )
+        }
+    Canvas(modifier = seekModifier) {
         val width = size.width
         val viewport = size.height
         if (width <= 0f || viewport <= 0f) return@Canvas
-        // 滑块比例：可见块越少说明正文越长，滑块越短，最短保留 28dp 高度，避免长文里缩成一个点
-        val ratio = (visible.toFloat() / total.toFloat()).coerceIn(0.02f, 1f)
+        // 滑块比例改用字数：一个超长块不会再让滑块看着很短、一拖就飞过去
+        val ratio = (visibleChars.toFloat() / totalChars.toFloat()).coerceIn(0.02f, 1f)
         val minThumb = 28.dp.toPx()
         val thumbHeight = (viewport * ratio).coerceIn(minThumb, viewport)
-        val progress = if (total <= visible) {
+        val scrollable = (totalChars - visibleChars).coerceAtLeast(1)
+        val progress = if (totalChars <= visibleChars) {
             0f
         } else {
-            (first.index.toFloat() / (total - visible).toFloat()).coerceIn(0f, 1f)
+            (firstChar.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f)
         }
         val thumbTop = (viewport - thumbHeight) * progress
         drawRoundRect(

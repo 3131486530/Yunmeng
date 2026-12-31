@@ -49,6 +49,36 @@ object FindReplaceEngine {
         return FindMatches(matches, truncated)
     }
 
+    /**
+     * 在一段正文里查找，命中坐标加上 [base] 平移。
+     *
+     * 供分片检索用：片与片之间留出 `query.length - 1` 的重叠区，跨片的命中不会漏；
+     * 片内命中数同样受 [limit] 约束，避免单字关键词在某一小片里就把匹配表撑爆。
+     */
+    fun findInChunk(
+        text: CharSequence,
+        query: String,
+        caseSensitive: Boolean,
+        base: Int,
+        limit: Int = MAX_MATCHES,
+    ): List<FindMatch> {
+        if (query.isEmpty() || query.length > text.length) return emptyList()
+        val queryLength = query.length
+        val last = text.length - queryLength
+        val matches = ArrayList<FindMatch>()
+        var index = 0
+        while (index <= last) {
+            if (text.regionMatches(index, query, 0, queryLength, caseSensitive)) {
+                matches += FindMatch(base + index, base + index + queryLength)
+                if (matches.size >= limit) break
+                index += queryLength
+            } else {
+                index++
+            }
+        }
+        return matches
+    }
+
     /** 全部替换，返回替换后的正文；无命中时返回 null，交给调用方保持原状。 */
     fun replaceAll(
         text: CharSequence,

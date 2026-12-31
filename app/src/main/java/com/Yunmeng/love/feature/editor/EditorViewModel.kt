@@ -16,7 +16,6 @@ import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
-import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
@@ -26,6 +25,9 @@ import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.core.text.ChapterTitleRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,6 +148,11 @@ class EditorViewModel(
     /** 块结构或块文本被整章改写时加一，列表据此重铺。 */
     val blocksVersion: State<Int> = _blocksVersion
 
+    private val _totalChars = mutableStateOf(0)
+
+    /** 整章字符数：滚动条按字数算滑块长度与落点比例，块长不均也准。 */
+    val totalChars: State<Int> = _totalChars
+
     private val _activeIndex = mutableStateOf(0)
 
     /** 当前承载输入框的块。 */
@@ -194,6 +201,9 @@ class EditorViewModel(
 
     private var matchJob: Job? = null
 
+    /** 分片并行检索的任务句柄：新一次检索或文本再变时取消上一次。 */
+    private var matchCompute: Job? = null
+
     /** 查找面板是否展开，未展开时正文变化完全不跑全文检索。 */
     private var findPanelVisible = false
 
@@ -225,6 +235,7 @@ class EditorViewModel(
                 // 字数直接用块模型累加的结果，打开页面不再对整章扫一遍
                 _wordCount.value = document.totalWords
                 _blockCount.value = document.blockCount
+                _totalChars.value = document.totalChars
                 activeText = document.textAt(0)
                 _activeIndex.value = 0
                 _pendingCaret.value = 0
@@ -424,6 +435,7 @@ class EditorViewModel(
             ),
         )
         _wordCount.value = document.totalWords
+        _totalChars.value = document.totalChars
         scheduleAutoSave()
         // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
         if (findPanelVisible) scheduleMatchRefresh()
@@ -551,6 +563,7 @@ class EditorViewModel(
         // 撤销、跨块合并、整章改写都可能在不改块数的情况下换掉别的块的文本，
         // 版本不加，列表里那些块会继续显示旧文本
         _blockCount.value = document.blockCount
+        _totalChars.value = document.totalChars
         _blocksVersion.value += 1
         _pendingFocus.value = true
     }
@@ -559,6 +572,29 @@ class EditorViewModel(
     fun captureText(): String {
         syncActive()
         return document.snapshotText()
+    }
+
+    /**
+     * 导出：在主线程拍一份块文本引用，再在 IO 线程写出去。
+     *
+     * 块模型只在主线程被读写，导出线程只碰这份引用；不拼整章字符串，
+     * 千万字章节导出也不额外占一整份正文的内存。
+     */
+    suspend fun exportBlocks(write: (List<String>) -> Unit) {
+        syncActive()
+        val texts = ArrayList<String>(document.blockCount)
+        for (index in 0 until document.blockCount) texts.add(document.textAt(index))
+        withContext(Dispatchers.IO) { write(texts) }
+    }
+
+    /** 第 [index] 块在整章里的起始偏移：滚动条按字数定位要用。 */
+    fun charStartOf(index: Int): Int = document.startOf(index)
+
+    /** 整章进度（0..1）落在第几块上：点按或拖动滚动条时按它定位。 */
+    fun blockIndexAtFraction(fraction: Float): Int {
+        if (document.blockCount == 0) return 0
+        val target = (document.totalChars * fraction.coerceIn(0f, 1f)).toInt()
+        return document.indexOf(target.coerceIn(0, (document.totalChars - 1).coerceAtLeast(0)))
     }
 
     /** 当前光标在整章里的偏移，退出时按它记位置。 */
@@ -620,17 +656,69 @@ class EditorViewModel(
 
     /**
      * 按设置整理正文：忽略行内软换行，依据句末标点重新断段，光标停在整理前所在的同一句话。
+     *
+     * 千万字级别不整章拼串：按 [FORMAT_CHUNK_CHARS] 分片整理，片尾在段边界处切开
+     * （[ParagraphFormatter.findSafeCut]），整理完立刻换进块模型，峰值内存只与片长有关。
      */
     fun formatParagraphs(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
-        val current = captureText()
-        if (current.isEmpty()) return ParagraphFormatOutcome.Empty
+        syncActive()
+        if (document.totalChars == 0) return ParagraphFormatOutcome.Empty
         val caret = globalCursor()
-        val output: ParagraphFormatOutput = ParagraphFormatter.format(
+        var position = 0
+        var newCaret = caret
+        var changed = false
+        while (position < document.totalChars) {
+            val total = document.totalChars
+            val hardEnd = minOf(position + FORMAT_CHUNK_CHARS, total)
+            val lookEnd = minOf(hardEnd + FORMAT_LOOKAHEAD_CHARS, total)
+            val slice = document.region(position, lookEnd)
+            if (slice.isEmpty()) break
+            // 片尾切在段边界上：同一段被拆到两片会各自整理，拼接处凭空多出一次断行
+            val cut = if (lookEnd >= total) {
+                slice.length
+            } else {
+                ParagraphFormatter.findSafeCut(slice, FORMAT_CHUNK_MIN_CHARS, hardEnd - position, settings.breakMarks)
+            }
+            val piece = if (cut >= slice.length) slice else slice.substring(0, cut)
+            val localCaret = if (caret in position..(position + piece.length)) caret - position else -1
+            val output: ParagraphFormatOutput = ParagraphFormatter.format(
+                source = piece,
+                caret = if (localCaret >= 0) localCaret else 0,
+                breakMarks = settings.breakMarks,
+                indent = settings.indent,
+                // 段间空行由显示层插入（跟段首缩进一样删不掉），正文里不再物理写空行。
+                blankLine = false,
+            )
+            // 非首片补一个分隔换行：片首的软换行被整理吞掉，不补两片会粘成一段
+            val prefix = if (position > 0) "\n" else ""
+            val target = prefix + output.text
+            if (target != piece) {
+                if (!document.replace(position, piece.length, target, normalize = false)) {
+                    // 块模型与原文对不上：退回整章一次整理，保证结果一致
+                    return formatParagraphsWhole(settings)
+                }
+                changed = true
+                if (localCaret >= 0) newCaret = position + prefix.length + output.cursor
+            }
+            position += target.length
+        }
+        if (!changed) return ParagraphFormatOutcome.Unchanged
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
+        finishDocumentEdit(newCaret)
+        return ParagraphFormatOutcome.Applied
+    }
+
+    /** 分片整理的保底路径：整章一次整理，只在块模型与原文对不上时走。 */
+    private fun formatParagraphsWhole(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
+        val current = document.snapshotText()
+        if (current.isEmpty()) return ParagraphFormatOutcome.Empty
+        val output = ParagraphFormatter.format(
             source = current,
-            caret = caret,
+            caret = globalCursor(),
             breakMarks = settings.breakMarks,
             indent = settings.indent,
-            // 段间空行由显示层插入（跟段首缩进一样删不掉），正文里不再物理写空行。
             blankLine = false,
         )
         if (output.text == current) return ParagraphFormatOutcome.Unchanged
@@ -678,22 +766,96 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * 刷新命中列表。
+     *
+     * 千万字级别不拼整章字符串：正文按 [FIND_CHUNK_CHARS] 切片，片与片之间留出
+     * `query.length - 1` 的重叠区（跨片的命中不会漏），各片在后台线程并行检索。
+     * 主线程只负责拍片与收结果，输入法不受影响。
+     */
     fun refreshMatches() {
         val query = _findQuery.value
         if (query.isEmpty()) {
+            matchCompute?.cancel()
             _matches.value = FindMatches.Empty
             _activeMatchIndex.value = -1
             return
         }
-        // 查找是整章操作：这里取一次完整正文，逐键路径不受影响
-        val found = FindReplaceEngine.findAll(captureText(), query, _caseSensitive.value)
-        _matches.value = found
-        val current = _activeMatchIndex.value
-        _activeMatchIndex.value = when {
-            found.matches.isEmpty() -> -1
-            current in found.matches.indices -> current
-            else -> -1
+        val caseSensitive = _caseSensitive.value
+        matchCompute?.cancel()
+        matchCompute = viewModelScope.launch {
+            val found = computeMatches(query, caseSensitive)
+            _matches.value = found
+            val current = _activeMatchIndex.value
+            _activeMatchIndex.value = if (current in found.matches.indices) current else -1
         }
+    }
+
+    /** 分片并行检索整章：片只读主线程拍好的拷贝，后台线程互不干扰。 */
+    private suspend fun computeMatches(query: String, caseSensitive: Boolean): FindMatches {
+        val total = document.totalChars
+        if (query.isEmpty() || total < query.length) return FindMatches.Empty
+        val overlap = (query.length - 1).coerceAtMost(FIND_OVERLAP_MAX)
+        val texts = ArrayList<String>()
+        val bases = ArrayList<Int>()
+        val limits = ArrayList<Int>()
+        var start = 0
+        while (start < total) {
+            val end = minOf(start + FIND_CHUNK_CHARS, total)
+            val scanEnd = minOf(end + overlap, total)
+            texts.add(document.region(start, scanEnd))
+            bases.add(start)
+            limits.add(end)
+            start = end
+        }
+        val results = coroutineScope {
+            texts.mapIndexed { index, text ->
+                async(Dispatchers.Default) {
+                    val base = bases[index]
+                    val hits = FindReplaceEngine.findInChunk(text, query, caseSensitive, base)
+                    val limit = limits[index]
+                    // 片间重叠区只算一次：每片只负责起点落在本片范围内的命中
+                    if (limit >= base + text.length) hits else hits.filter { it.start < limit }
+                }
+            }.awaitAll()
+        }
+        val matches = ArrayList<FindMatch>()
+        for (hits in results) {
+            for (hit in hits) {
+                if (matches.size >= FindReplaceEngine.MAX_MATCHES) break
+                matches += hit
+            }
+            if (matches.size >= FindReplaceEngine.MAX_MATCHES) break
+        }
+        return FindMatches(matches, matches.size >= FindReplaceEngine.MAX_MATCHES)
+    }
+
+    /** 同步分片扫描整章，替换全部先拿它算命中表，不拼整章字符串。 */
+    private fun scanMatches(query: String, caseSensitive: Boolean): FindMatches {
+        val total = document.totalChars
+        if (query.isEmpty() || total < query.length) return FindMatches.Empty
+        val overlap = (query.length - 1).coerceAtMost(FIND_OVERLAP_MAX)
+        val matches = ArrayList<FindMatch>()
+        var truncated = false
+        var start = 0
+        while (start < total) {
+            val end = minOf(start + FIND_CHUNK_CHARS, total)
+            val scanEnd = minOf(end + overlap, total)
+            val piece = document.region(start, scanEnd)
+            val hits = FindReplaceEngine.findInChunk(piece, query, caseSensitive, start)
+            for (hit in hits) {
+                // 片间重叠区只算一次：每片只负责起点落在本片范围内的命中
+                if (scanEnd > end && hit.start >= end) break
+                matches += hit
+                if (matches.size >= FindReplaceEngine.MAX_MATCHES) {
+                    truncated = true
+                    break
+                }
+            }
+            if (truncated) break
+            start = end
+        }
+        return FindMatches(matches, truncated)
     }
 
     /** 选中的当前命中，供高亮与滚动使用。 */
@@ -743,73 +905,170 @@ class EditorViewModel(
         finishDocumentEdit(caret)
     }
 
-    /** 替换当前选中的命中。 */
+    /** 替换当前选中的命中：只改命中所在的一两块，不再整章重建。 */
     fun replaceCurrent(replacement: String): Boolean {
         val match = activeMatch() ?: return false
-        val current = captureText()
-        val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
-        replaceWholeText(newText, caret)
+        syncActive()
+        if (!document.replace(match.start, match.end - match.start, replacement)) return false
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
         _activeMatchIndex.value = -1
+        finishDocumentEdit(match.start + replacement.length)
         refreshMatches()
         return true
     }
 
-    /** 替换全部命中，返回替换处数。 */
+    /**
+     * 替换全部命中，返回替换处数。
+     *
+     * 千万字级别不拼整章字符串、也不整章重建：命中按块分组，一块里的命中从后往前
+     * 一次改完（后面的先改，前面的块内坐标不受影响），只脏受影响的块。
+     * 命中跨块属于极少数情况，才退回整章改写。
+     */
     fun replaceAll(replacement: String): Int {
         val query = _findQuery.value
         if (query.isEmpty()) return 0
-        val current = captureText()
-        val found = FindReplaceEngine.findAll(current, query, _caseSensitive.value)
+        syncActive()
+        val caseSensitive = _caseSensitive.value
+        val found = scanMatches(query, caseSensitive)
         if (found.matches.isEmpty()) return 0
-        val replaced = FindReplaceEngine.replaceAll(
-            text = current,
-            query = query,
-            replacement = replacement,
-            caseSensitive = _caseSensitive.value,
-            matches = found,
-        ) ?: return 0
-        replaceWholeText(replaced, 0)
+        var crossBlock = false
+        for (match in found.matches) {
+            val index = document.indexOf(match.start)
+            if (match.end > document.startOf(index) + document.textAt(index).length) {
+                crossBlock = true
+                break
+            }
+        }
+        if (crossBlock) {
+            val replaced = FindReplaceEngine.replaceAll(
+                text = document.snapshotText(),
+                query = query,
+                replacement = replacement,
+                caseSensitive = caseSensitive,
+                matches = found,
+            ) ?: return 0
+            replaceWholeText(replaced, 0)
+            _activeMatchIndex.value = -1
+            refreshMatches()
+            return found.count
+        }
+        val edits = ArrayList<Pair<Int, String>>()
+        var cursor = 0
+        while (cursor < found.matches.size) {
+            val index = document.indexOf(found.matches[cursor].start)
+            val blockStart = document.startOf(index)
+            var last = cursor
+            while (last < found.matches.size && document.indexOf(found.matches[last].start) == index) {
+                last++
+            }
+            val builder = StringBuilder(document.textAt(index))
+            for (position in last - 1 downTo cursor) {
+                val match = found.matches[position]
+                builder.replace(match.start - blockStart, match.end - blockStart, replacement)
+            }
+            edits += index to builder.toString()
+            cursor = last
+        }
+        if (document.rewriteBlocks(edits) == 0) return 0
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
         _activeMatchIndex.value = -1
+        finishDocumentEdit(0)
         refreshMatches()
         return found.count
     }
 
     // ---- 行级操作 ----
 
+    /** 光标所在行的区间 `[行首, 行尾)`，行尾含换行符；空文档返回 0..0。 */
+    private fun currentLine(): IntArray = document.lineBounds(globalCursor())
+
+    /** 行级操作的共用出口：正文已按块改好，收尾与其它编辑路径一致。 */
+    private fun finishLineEdit(globalCaret: Int) {
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
+        finishDocumentEdit(globalCaret)
+        refreshMatches()
+    }
+
     /** 选中光标所在整行：整行落在当前块内就给输入框设选区，跨块时退化为把光标挪到行首。 */
     fun selectCurrentLine(): Boolean {
-        val current = captureText()
-        val range = LineEditingEngine.currentLineSelection(current, globalCursor()) ?: return false
-        val index = document.indexOf(range.first)
+        syncActive()
+        val bounds = currentLine()
+        val start = bounds[0]
+        val end = bounds[1]
+        if (end <= start || document.region(start, end).isBlank()) return false
+        val index = document.indexOf(start)
         val state = activeBuffer
         if (state != null && index == _activeIndex.value) {
             // 块内坐标：整行两端减掉块起点，末尾换行在缓冲里可能已被吃掉，按缓冲长度收口
             val blockStart = document.startOf(index)
-            val start = (range.first - blockStart).coerceIn(0, state.text.length)
-            val end = (range.last + 1 - blockStart).coerceIn(start, state.text.length)
-            state.edit { selection = TextRange(start, end) }
-            _caret.value = BlockCursor(index, end)
+            val localStart = (start - blockStart).coerceIn(0, state.text.length)
+            val localEnd = (end - blockStart).coerceIn(localStart, state.text.length)
+            state.edit { selection = TextRange(localStart, localEnd) }
+            _caret.value = BlockCursor(index, localEnd)
             return true
         }
-        jumpToOffset(range.first)
+        jumpToOffset(start)
         return true
     }
 
     /** 删除光标所在整行，光标落到删除位置。 */
     fun deleteCurrentLine(): Boolean {
-        val current = captureText()
-        val result = LineEditingEngine.deleteLine(current, globalCursor()) ?: return false
-        replaceWholeText(result.text, result.cursor)
-        refreshMatches()
+        syncActive()
+        val bounds = currentLine()
+        val start = bounds[0]
+        val end = bounds[1]
+        if (end <= start || document.region(start, end).isBlank()) return false
+        if (!document.replace(start, end - start, "")) return false
+        finishLineEdit(start)
         return true
     }
 
     /** 整行上移或下移一行，已在首行或末行时返回 false。 */
     fun moveCurrentLine(up: Boolean): Boolean {
-        val current = captureText()
-        val result = LineEditingEngine.moveLine(current, globalCursor(), up) ?: return false
-        replaceWholeText(result.text, result.cursor)
-        refreshMatches()
+        syncActive()
+        val caret = globalCursor()
+        val bounds = currentLine()
+        val start = bounds[0]
+        val end = bounds[1]
+        if (end <= start) return false
+        val current = document.region(start, end)
+        if (current.isBlank()) return false
+        val offsetInLine = caret - start
+        if (up) {
+            if (start == 0) return false
+            val previousBounds = document.lineBounds(start - 1)
+            val previousStart = previousBounds[0]
+            val previous = document.region(previousStart, start)
+            // 末行没有行尾换行：交换时给当前行补一个，正文结尾不带换行的形态保持不变
+            val merged = if (current.endsWith("\n")) {
+                current + previous
+            } else {
+                current + "\n" + previous.dropLast(1)
+            }
+            if (!document.replace(previousStart, end - previousStart, merged)) return false
+            finishLineEdit(previousStart + offsetInLine)
+            return true
+        }
+        if (end >= document.totalChars) return false
+        val nextBounds = document.lineBounds(end)
+        val nextEnd = nextBounds[1]
+        val nextLine = document.region(end, nextEnd)
+        val nextHasBreak = nextLine.endsWith("\n")
+        // 下一行是末行时它没有行尾换行，交换后要补一个，光标随之多偏移一位
+        val merged = if (nextHasBreak) {
+            nextLine + current
+        } else {
+            nextLine + "\n" + current.dropLast(1)
+        }
+        if (!document.replace(start, nextEnd - start, merged)) return false
+        val shift = nextLine.length + if (nextHasBreak) 0 else 1
+        finishLineEdit(start + shift + offsetInLine)
         return true
     }
 
@@ -972,5 +1231,20 @@ class EditorViewModel(
 
         /** 两次改动间隔在这以内才并成一步撤销：续写手速内算同一句话。 */
         const val UNDO_MERGE_MS = 600L
+
+        /** 分片查找的单片字数：片多于一个时后台并行，主线程只负责拍片与收结果。 */
+        const val FIND_CHUNK_CHARS = 262_144
+
+        /** 片间重叠上限：查询词很长时最多留这么多字符的重叠，跨片命中不漏。 */
+        const val FIND_OVERLAP_MAX = 16_384
+
+        /** 分片整理的单片字数：一片整理完立刻换进块模型，峰值内存只与片长有关。 */
+        const val FORMAT_CHUNK_CHARS = 65_536
+
+        /** 分片整理的切点搜索起点：切点太靠前等于这一片白跑一次排版。 */
+        const val FORMAT_CHUNK_MIN_CHARS = 8_192
+
+        /** 分片整理向前多看这么多字用来找段边界，保证同一段不被拆到两片。 */
+        const val FORMAT_LOOKAHEAD_CHARS = 4_096
     }
 }
