@@ -15,18 +15,14 @@ package com.Yunmeng.love.feature.editor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,19 +31,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -116,7 +109,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -257,8 +249,6 @@ internal fun ColumnScope.EditorBodyArea(
 ) {
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
     // 滚动条按字数画与定位：块数换不成位置，字数可以
-    val totalChars by viewModel.totalChars
-    val scrollScope = rememberCoroutineScope()
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
     val activeMatchColor = MaterialTheme.colorScheme.primaryContainer
     val dialogueColor = editorStyle.dialogueHighlightColor.toColor(
@@ -523,6 +513,7 @@ internal fun ColumnScope.EditorBodyArea(
         // 打字把光标顶出可视区下沿时把内容滚上来：回车换行、末行续写都不会再写到看不见的地方
         CaretAutoScroll(
             listState = listState,
+            activeIndex = activeIndex,
             caretBottom = caretBottom,
             caretTick = caretTick,
             enabled = bodyLoaded,
@@ -531,23 +522,6 @@ internal fun ColumnScope.EditorBodyArea(
             textTopWindow = textTopWindow,
             bottomInsetPx = bottomOverlayPx,
             bottomInsetEnabled = toolBarVisible,
-        )
-        EditorScrollHandle(
-            listState = listState,
-            accentColor = MaterialTheme.colorScheme.primary,
-            totalChars = totalChars,
-            charStartOf = { index -> viewModel.charStartOf(index) },
-            onSeek = { fraction ->
-                // 拖动过程中每帧都会回调，直接 scrollToItem 定位到对应块，不再逐块推算
-                scrollScope.launch { listState.scrollToItem(viewModel.blockIndexAtFraction(fraction)) }
-            },
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(innerPadding)
-                // 上下留出呼吸位，底部再让出工具栏高度：图标不会被底部工具栏压住
-                .padding(top = 6.dp, bottom = 6.dp + toolbarInset, end = SCROLL_THUMB_END_GAP_DP.dp)
-                .fillMaxHeight()
-                .width(SCROLL_THUMB_WIDTH_DP.dp),
         )
     }
 }
@@ -998,107 +972,27 @@ private fun repairBracketExit(state: TextFieldState) {
     }
 }
 
+/** 光标跟随一次上报最多追几帧：首帧列表可能还没按新高度重算可滚范围。 */
+private const val CARET_FOLLOW_PASSES = 5
+
 /**
- * 块列表的滚动图标。
+ * 把活动块摆到「块内 [caretInBlock] 处的光标行正好停在可视下沿」的位置。
  *
- * 以前是贴边一根细条：浅色轨道槽配渐变滑块，用户反馈「还是会显示原来的」——
- * 细条再怎么加宽还是细条。这一版换掉形状：不画轨道，改成一颗浮在正文右侧的手柄，
- * 材质与底部工具栏同一套（surface 底色、圆角胶囊、投影），里面三条短杠当抓手，
- * 一眼能认出这是可以拖的滚动件，也不再和正文的字缝混在一起。
- *
- * 外观回到系统原生滚动条：一条半透明的圆角细条，高度与工具栏图标同高、宽度取其一半，
- * 位置按整章进度在可用高度里滑动，长章短章都是这一条，不再随比例伸缩。
- * 按住上下拖动即按整章进度定位。
+ * [LazyListState.scrollToItem] 的第二个参数是块顶相对视口顶的偏移，
+ * 想让光标行落在距视口顶 [viewportHeight] 的位置，块顶就得往上顶
+ * `caretInBlock - viewportHeight`。这是绝对定位，不依赖当前滚动位置，
+ * 也不走动画，作为逐帧推进失败后的兜底。[gapPx] 是留给光标行的呼吸位。
  */
-@Composable
-internal fun EditorScrollHandle(
+private suspend fun placeCaretAtBottom(
     listState: LazyListState,
-    /** 抓手颜色：主题色，按住时提亮到不透明。 */
-    accentColor: Color,
-    /** 整章字符数：手柄长度按字数算，块长不均匀也准。 */
-    totalChars: Int,
-    /** 第 index 块在整章里的起始偏移。 */
-    charStartOf: (Int) -> Int,
-    /** 点按或拖动时的定位回调，参数是 0..1 的整章进度。 */
-    onSeek: (Float) -> Unit,
-    modifier: Modifier = Modifier,
+    activeIndex: Int,
+    caretInBlock: Float,
+    viewportHeight: Int,
+    gapPx: Float,
 ) {
-    val info = listState.layoutInfo
-    val visibleItems = info.visibleItemsInfo
-    if (visibleItems.isEmpty() || totalChars <= 0) return
-    val firstItem = visibleItems.first()
-    val lastItem = visibleItems.last()
-    val firstChar = charStartOf(firstItem.index)
-    val endChar = if (lastItem.index >= info.totalItemsCount - 1) {
-        totalChars
-    } else {
-        charStartOf(lastItem.index + 1)
-    }
-    val visibleChars = (endChar - firstChar).coerceAtLeast(1)
-    val scrollable = (totalChars - visibleChars).coerceAtLeast(1)
-    val progress = if (totalChars <= visibleChars) {
-        0f
-    } else {
-        (firstChar.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f)
-    }
-    var pressed by remember { mutableStateOf(false) }
-    // 原生滚动条就是一条半透明细条：不发光、不描边，按下只是稍微实一点
-    val thumbAlpha by animateFloatAsState(
-        targetValue = if (pressed) 0.46f else 0.26f,
-        animationSpec = tween(durationMillis = 140),
-        label = "scrollThumbAlpha",
-    )
-    val progressState = rememberUpdatedState(progress)
-    val thumbColor = MaterialTheme.colorScheme.onSurface
-    BoxWithConstraints(modifier = modifier) {
-        // 尺寸固定成原生比例：高度与工具栏图标同高，宽度取其一半，长章短章都是这一条
-        val thumbWidth = SCROLL_THUMB_WIDTH_DP.dp
-        val thumbHeight = SCROLL_THUMB_HEIGHT_DP.dp
-        val slideRange = (maxHeight - thumbHeight).coerceAtLeast(0.dp)
-        val slidePx = with(LocalDensity.current) { slideRange.toPx() }
-        val slidePxState = rememberUpdatedState(slidePx)
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(y = slideRange * progress)
-                .size(thumbWidth, thumbHeight)
-                .pointerInput(totalChars) {
-                    var startProgress = 0f
-                    var moved = 0f
-                    detectDragGestures(
-                        onDragStart = {
-                            pressed = true
-                            startProgress = progressState.value
-                            moved = 0f
-                        },
-                        onDragEnd = { pressed = false },
-                        onDragCancel = { pressed = false },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            moved += dragAmount.y
-                            // 按位移累加进度：手指压在细条上也能走完整条轨道
-                            val range = slidePxState.value.coerceAtLeast(1f)
-                            onSeek((startProgress + moved / range).coerceIn(0f, 1f))
-                        },
-                    )
-                },
-            shape = RoundedCornerShape(thumbWidth / 2),
-            color = thumbColor.copy(alpha = thumbAlpha),
-        ) {}
-    }
+    val target = (caretInBlock - viewportHeight + gapPx).toInt()
+    listState.scrollToItem(activeIndex.coerceAtLeast(0), target.coerceAtLeast(0))
 }
-
-/** 光标跟随一次上报最多追几帧：跨行与键盘弹起后可能要补位。 */
-private const val CARET_FOLLOW_PASSES = 3
-
-/** 原生滚动条高度：与顶部工具栏的图标同高。 */
-private const val SCROLL_THUMB_HEIGHT_DP = 40
-
-/** 原生滚动条宽度：图标的一半宽。 */
-private const val SCROLL_THUMB_WIDTH_DP = 20
-
-/** 细条离正文右边缘的距离：原生滚动条贴边。 */
-private const val SCROLL_THUMB_END_GAP_DP = 2
 
 /**
  * 光标跟随：打字把光标行顶出可视区下沿时，把列表往上滚到刚好露出光标行。
@@ -1109,6 +1003,8 @@ private const val SCROLL_THUMB_END_GAP_DP = 2
 @Composable
 private fun CaretAutoScroll(
     listState: LazyListState,
+    /** 活动块下标：逐帧都推不动时用它做绝对定位兜底。 */
+    activeIndex: Int,
     caretBottom: MutableState<Float>,
     caretTick: MutableState<Int>,
     enabled: Boolean,
@@ -1125,6 +1021,8 @@ private fun CaretAutoScroll(
 ) {
     if (!enabled) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
+    // 常驻协程只起一次，块下标要按最新值读，不能把第一次的捕获值用到老
+    val latestIndex = rememberUpdatedState(activeIndex)
     // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
     // 视口高度与底部浮层高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
     // 光标没动却已经被挡住了，这一版必须再校验一次，不能干等下一个字
@@ -1133,40 +1031,55 @@ private fun CaretAutoScroll(
             Triple(caretTick.value, listHeightPx.value, bottomInsetPx.value)
         }.collect { (tick, height, inset) ->
             if (tick <= 0 || height <= 0) return@collect
-            // 最多追三帧：一次推进后布局才落地，跨行、键盘刚弹起时可能要补两下。
-            // 每帧都重新读位置，不会拿旧的换算结果重复滚
-            repeat(CARET_FOLLOW_PASSES) {
+            repeat(CARET_FOLLOW_PASSES) { pass ->
                 val caretInBlock = caretBottom.value
                 if (caretInBlock < 0f) return@collect
+                val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
                 // 全程用窗口坐标：光标行底部的窗口 y 直接和视口可视下沿比，
                 // 不掺 LazyColumn 内部的 item 偏移。块比视口高、块顶早已滚出屏幕，
-                // 这套算法照样给出正确的位置差
+                // 这套算法照样能给出正确的位置差
                 val caretY = textTopWindow.value + caretInBlock
                 val viewportTop = listTopWindow.value
-                val viewportBottom = viewportTop + height -
-                    (if (bottomInsetEnabled) inset else 0) - gapPx
+                val viewportBottom = viewportTop + viewportHeight - gapPx
                 val delta = when {
                     caretY > viewportBottom -> caretY - viewportBottom
                     caretY < viewportTop + gapPx -> caretY - viewportTop - gapPx
                     else -> 0f
                 }
                 if (delta == 0f) return@collect
-                // dispatchRawDelta 同步推进，不挂起、不会被下一次输入取消；
-                // 滚到边界时消耗为 0，直接收手
-                if (listState.dispatchRawDelta(delta) == 0f) return@collect
+                val consumed = listState.dispatchRawDelta(delta)
+                // 等这一帧布局落地，下一轮读到的才是新位置
                 withFrameNanos { }
+                // 关键：文本刚变的那一帧，列表还没按新高度重算可滚范围，
+                // 差额会被夹成 0。以前把这一帧的 0 当成「已经到底」直接收手，
+                // 于是算得再准也纹丝不动——这才是回车换行不滚的真正原因。
+                // 这里允许空推几帧，等列表把新高度算进去
+                if (consumed == 0f && pass == CARET_FOLLOW_PASSES - 1) {
+                    placeCaretAtBottom(listState, latestIndex.value, caretInBlock, viewportHeight, gapPx)
+                    return@collect
+                }
+            }
+            // 收尾核对：滚了几帧之后再看一眼，还差就一次摆正。
+            // 走的是「块顶该落在哪里」的绝对定位，跟当前滚到哪儿无关，
+            // 因此不会被可滚范围、动画、上一帧的中间状态干扰
+            val caretInBlock = caretBottom.value
+            if (caretInBlock >= 0f) {
+                val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
+                val remain = textTopWindow.value + caretInBlock -
+                    (listTopWindow.value + viewportHeight - gapPx)
+                if (remain > 0.5f) {
+                    placeCaretAtBottom(
+                        listState,
+                        latestIndex.value,
+                        caretInBlock,
+                        viewportHeight,
+                        gapPx,
+                    )
+                }
             }
         }
     }
 }
-
-/** 光标跟随的输入信号：光标位置、视口高度、底部浮层高度，任何一项变化都要重算一次。 */
-private data class CaretFollowSignal(
-    val tick: Int,
-    val caretInBlock: Float,
-    val viewport: Int,
-    val inset: Int,
-)
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
 private const val CARET_FOLLOW_GAP_DP = 8
