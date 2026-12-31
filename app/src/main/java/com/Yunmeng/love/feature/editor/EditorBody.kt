@@ -969,7 +969,7 @@ internal fun EditorListScrollBar(
 }
 
 /** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
-private val BODY_OVERLAY_PADDING_DP = 6.dp
+private const val BODY_OVERLAY_PADDING_DP = 6
 
 /**
  * 跨块选区操作条。
