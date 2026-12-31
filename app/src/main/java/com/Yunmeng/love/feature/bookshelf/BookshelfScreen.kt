@@ -305,7 +305,7 @@ fun BookshelfScreen(
                 showCreateDialog = false
                 dialogCoverUri = null
             },
-            onConfirm = { title, author ->
+            onConfirm = { title ->
                 val picked = dialogCoverUri
                 val coverProvider: (() -> InputStream?)? = if (picked == null) {
                     null
@@ -313,10 +313,9 @@ fun BookshelfScreen(
                     val open: () -> InputStream? = { context.contentResolver.openInputStream(picked) }
                     open
                 }
-                // 建好就落进第一章：新作品不再停在书架等第二次点击
+                // 建好就落进第一章：新作品不再停在书架等第二次点击；作者留空，不再让用户填
                 viewModel.createNovel(
                     title = title,
-                    author = author,
                     cover = coverProvider,
                     onCreated = { newNovelId -> onOpenNovel(newNovelId) },
                 )
@@ -767,16 +766,15 @@ private fun FloatingActionGroup(
     }
 }
 
-/** 新建作品弹窗。 */
+/** 新建作品弹窗：只填作品名与封面，作者不再单独输入。 */
 @Composable
 private fun CreateNovelDialog(
     coverUri: android.net.Uri?,
     onPickCover: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, author: String) -> Unit,
+    onConfirm: (title: String) -> Unit,
 ) {
     var title by rememberSaveable { mutableStateOf("") }
-    var author by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
     ExpressiveFloatingDialog(
         onDismissRequest = onDismiss,
@@ -831,19 +829,11 @@ private fun CreateNovelDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = author,
-                    onValueChange = { author = it },
-                    label = { Text(stringResource(R.string.dialog_new_novel_author_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(title, author) },
+                onClick = { onConfirm(title) },
                 enabled = title.isNotBlank(),
             ) {
                 Text(stringResource(R.string.action_confirm))

@@ -32,9 +32,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RectangleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -120,6 +122,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -202,6 +205,9 @@ private const val EXPORT_NAME_MAX_CHARS = 48
 /** 文件名里不能出现的字符，一律换成下划线。 */
 private val EXPORT_ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\s]+""")
 
+/** 目录侧滑栏右侧留出的宽度：就是一个顶栏图标按钮的触摸宽度，抽屉不铺满全屏。 */
+private const val EditorDirectoryDrawerEdgeGap = 48
+
 @Composable
 fun EditorScreen(
     novelId: Long,
@@ -252,6 +258,9 @@ fun EditorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     // 目录侧滑栏：只从左侧向右滑或点顶栏目录图标打开，正文手势不受影响
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    // 侧滑栏不铺满全屏：右边固定留出一个顶栏图标按钮的宽度，正文一眼可见
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val drawerWidth = (screenWidthDp - EditorDirectoryDrawerEdgeGap).dp.coerceAtLeast(240.dp)
     val directoryChapters by viewModel.chapters.collectAsStateWithLifecycle()
     val directoryNovel by viewModel.novel.collectAsStateWithLifecycle()
     var pendingDeleteChapter by remember { mutableStateOf<ChapterEntity?>(null) }
@@ -514,7 +523,13 @@ fun EditorScreen(
         // 沉浸写作时禁掉手势，避免误触；正常模式只认从左边框向右滑
         gesturesEnabled = !minimalMode,
         drawerContent = {
-            ModalDrawerSheet {
+            // 直角、surface 同色、无抬升：与顶部工具栏同一套样式，右侧留出的宽度露正文
+            ModalDrawerSheet(
+                modifier = Modifier.requiredWidth(drawerWidth),
+                drawerShape = RectangleShape,
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                drawerTonalElevation = 0.dp,
+            ) {
                 EditorChapterDrawer(
                     novelTitle = directoryNovel?.title.orEmpty(),
                     chapterCount = directoryNovel?.chapterCount ?: directoryChapters.size,

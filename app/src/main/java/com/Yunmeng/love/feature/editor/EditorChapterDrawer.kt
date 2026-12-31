@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,10 +15,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,30 +37,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.database.entity.ChapterEntity
-import kotlin.math.roundToInt
 
-/** 目录里一行章节的固定高度：拖动落位按它换算行数，所以必须定死。 */
-private val ChapterRowHeight = 46.dp
-
-/** 行间距，拖动换算的步长是「行高 + 行距」。 */
-private val ChapterRowGap = 4.dp
+/** 目录里一行章节的高度：拖动让位的步长直接取自实测行高，所以这里只定排版。 */
+private val ChapterRowHeight = 52.dp
 
 /**
  * 编辑器右侧滑出的章节目录栏。
  *
- * 结构照着纯纯写作的篇章面板做：顶部是作品名与统计，中间是章节列表，底部留大纲与白板入口。
- * 与旧目录页的区别只有两点：行尾不再挂阅读模式图标（阅读改由快捷功能栏进入），
- * 章节支持长按拖动排序——位置直接写回 position 列，创作台与阅读器看到的顺序立即一致。
+ * 样式与顶部工具栏同一套：直角、surface 同色、无圆角色块，标题行照 KakuyomuCompactTopBar
+ * 的排版做（作品名 + 统计小字 + 右侧图标动作），下面一行一个章节，用 1dp 分割线隔开。
+ *
+ * 长按拖动排序按「插入」语义走：拖动中实时算出指针落在哪一行，被拖行跟手、被跨过的行整段让位，
+ * 松手时把被拖章节插到目标位置，其余章节顺移，不做两章对调。
  */
 @Composable
 fun EditorChapterDrawer(
@@ -79,48 +75,75 @@ fun EditorChapterDrawer(
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
-    val stepPx = with(LocalDensity.current) { (ChapterRowHeight + ChapterRowGap).toPx() }
 
-    // 拖动中的行下标与相对起始位置的累计位移：拖动全程只改这两个状态，不碰数据库
+    // 拖动期间只改这三个状态：被拖行下标、指针当前位置、目标插槽下标。全程不落库。
     var draggingIndex by remember { mutableIntStateOf(-1) }
-    var dragOffset by remember { mutableStateOf(0f) }
+    var dragTargetIndex by remember { mutableIntStateOf(-1) }
+    var dragStartY by remember { mutableStateOf(0f) }
+    var dragPointerY by remember { mutableStateOf(0f) }
+    var dragStepPx by remember { mutableStateOf(0f) }
+
+    fun indexAtPointer(y: Float): Int {
+        val items = listState.layoutInfo.visibleItemsInfo
+        if (items.isEmpty()) return -1
+        items.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let { return it.index }
+        // 指针越过首行/末行时贴边落位，避免拖出列表就丢掉目标
+        return if (y < items.first().offset) items.first().index else items.last().index
+    }
+
+    fun resetDrag() {
+        draggingIndex = -1
+        dragTargetIndex = -1
+        dragStartY = 0f
+        dragPointerY = 0f
+        dragStepPx = 0f
+    }
 
     fun settleDrag() {
         val from = draggingIndex
-        val offset = dragOffset
-        draggingIndex = -1
-        dragOffset = 0f
-        if (from < 0 || chapters.isEmpty() || stepPx <= 0f) return
-        val target = (from + (offset / stepPx).roundToInt()).coerceIn(0, chapters.lastIndex)
-        if (target != from) onMoveChapter(from, target)
+        val to = dragTargetIndex
+        resetDrag()
+        if (from < 0 || to < 0 || from == to) return
+        if (from > chapters.lastIndex || to > chapters.lastIndex) return
+        onMoveChapter(from, to)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 6.dp, top = 18.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 标题行照顶部工具栏：同样的 surface 底、8dp 阴影、直角，右侧只放一个图标动作
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.novel_meta, chapterCount, totalWords),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = onNewChapter) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = stringResource(R.string.writer_new_chapter),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.novel_meta, chapterCount, totalWords),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                EditorIconButton(
+                    icon = Icons.Filled.Add,
+                    label = stringResource(R.string.writer_new_chapter),
+                    onClick = onNewChapter,
+                    buttonSize = 34.dp,
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -130,7 +153,7 @@ fun EditorChapterDrawer(
             text = stringResource(R.string.editor_chapter_drag_hint),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
         )
 
         if (chapters.isEmpty()) {
@@ -154,26 +177,28 @@ fun EditorChapterDrawer(
                                 val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
                                     offset.y.toInt() in item.offset until (item.offset + item.size)
                                 }
-                                if (hit != null) {
+                                if (hit != null && hit.index <= chapters.lastIndex) {
                                     draggingIndex = hit.index
-                                    dragOffset = 0f
+                                    dragTargetIndex = hit.index
+                                    dragStartY = offset.y
+                                    dragPointerY = offset.y
+                                    dragStepPx = hit.size.toFloat()
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                             },
                             onDrag = { change, amount ->
                                 if (draggingIndex >= 0) {
                                     change.consume()
-                                    dragOffset += amount.y
+                                    dragPointerY += amount.y
+                                    val target = indexAtPointer(dragPointerY)
+                                    if (target >= 0) dragTargetIndex = target
                                 }
                             },
                             onDragEnd = { settleDrag() },
-                            onDragCancel = {
-                                draggingIndex = -1
-                                dragOffset = 0f
-                            },
+                            onDragCancel = { resetDrag() },
                         )
                     },
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
             ) {
                 itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     ChapterDirectoryRow(
@@ -181,20 +206,31 @@ fun EditorChapterDrawer(
                         chapter = chapter,
                         isCurrent = chapter.id == currentChapterId,
                         isDragging = index == draggingIndex,
-                        // 位移只在绘制阶段读取，拖动过程中不触发重组
-                        dragOffsetProvider = { if (index == draggingIndex) dragOffset else 0f },
+                        // 位移与让位都在绘制阶段算，拖动过程中不触发重组
+                        dragTranslationProvider = {
+                            when {
+                                draggingIndex < 0 -> 0f
+                                index == draggingIndex -> dragPointerY - dragStartY
+                                index > draggingIndex && index <= dragTargetIndex -> -dragStepPx
+                                index < draggingIndex && index >= dragTargetIndex -> dragStepPx
+                                else -> 0f
+                            }
+                        },
                         onClick = { onOpenChapter(chapter.id) },
                         onDelete = { onDeleteChapter(chapter) },
-                        spacing = ChapterRowGap,
                     )
                 }
             }
         }
 
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
             TextButton(onClick = onOpenOutline, modifier = Modifier.weight(1f)) {
                 Text(text = stringResource(R.string.outline_entry), style = MaterialTheme.typography.labelLarge)
@@ -206,71 +242,77 @@ fun EditorChapterDrawer(
     }
 }
 
-/** 目录里的一行：序号、标题、删除入口；长按后由外层列表接管拖动。 */
+/** 目录里的一行：序号、标题、删除入口；直角无圆角，行间用分割线隔开，长按后由外层列表接管拖动。 */
 @Composable
 private fun ChapterDirectoryRow(
     index: Int,
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
-    dragOffsetProvider: () -> Float,
+    dragTranslationProvider: () -> Float,
     onClick: () -> Unit,
     onDelete: () -> Unit,
-    spacing: Dp,
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = spacing)
             .height(ChapterRowHeight)
             .zIndex(if (isDragging) 1f else 0f)
             .graphicsLayer {
-                translationY = dragOffsetProvider()
+                translationY = dragTranslationProvider()
+                shape = RectangleShape
                 shadowElevation = if (isDragging) 8.dp.toPx() else 0f
             },
-        shape = RoundedCornerShape(12.dp),
+        shape = RectangleShape,
         color = if (isCurrent) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.surface
         },
         tonalElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(onClick = onClick)
-                .padding(start = 12.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = (index + 1).toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(20.dp),
-            )
-            Text(
-                text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isCurrent) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 4.dp),
-            )
-            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = stringResource(R.string.writer_delete_chapter),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clickable(onClick = onClick)
+                    .padding(start = 16.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = (index + 1).toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(24.dp),
+                )
+                Text(
+                    text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                )
+                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.writer_delete_chapter),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            )
         }
     }
 }
