@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.Yunmeng.love.core.net.YunmengHttp
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -63,6 +64,14 @@ class TranslateClient(
 
     private var windowCount = 0
 
+    /**
+     * 第几个额度窗口，从 1 起：整窗恢复、被服务端限流退窗都算新的一窗。
+     *
+     * 日志只写「已用 N/9」时，两个窗口的记录混在一起，核对哪几条属于哪一窗只能拿完成时刻减耗时
+     * 再按 61 秒切段回推。窗口号跟着每条请求一起落账，归窗这件事就不用再推。
+     */
+    private var windowSerial = 0
+
     /** 服务端明确说过「太频繁」时的惩罚时刻：这之前不发新请求，免得越撞越久。 */
     private var penaltyUntilMillis = 0L
 
@@ -111,10 +120,24 @@ class TranslateClient(
         while (true) {
             // 等名额与发请求分开计时：日志里要能分辨这一屏是「排队等额度」还是「模型生成慢」
             val requestedAt = SystemClock.elapsedRealtime()
+            val requestedAtWall = System.currentTimeMillis()
             val slot = awaitSlot(settings, priority, onQueued)
             val gateError = slot.error
             if (gateError != null) {
-                logUsage(tag, pageTag, sections, source.length, priority, 0L, 0L, attempt + 1, false, gateError.message, settings)
+                logUsage(
+                    tag,
+                    pageTag,
+                    sections,
+                    source.length,
+                    priority,
+                    0L,
+                    0L,
+                    attempt + 1,
+                    false,
+                    gateError.message,
+                    settings,
+                    requestedAtWallMillis = requestedAtWall,
+                )
                 return Result.failure(gateError)
             }
             val slotAt = SystemClock.elapsedRealtime()
@@ -125,33 +148,49 @@ class TranslateClient(
             // 名额白花、日志还缺一行（5.13.75 日志里两窗各缺一个号的来历）。
             // 这里让请求跑完并照常记账，最坏只是白算一次，不会白花一个名额也查不出花在哪。
             TranslateUsageLog.beginInflight()
+            // 落账就放在这段不可取消的区间里，成败两条路都先记账再往下走。
+            // 以前是「先取结果、出了这段区间再补日志」：只要中途有任何一次提前返回或异常往外抛，
+            // 那个已经花掉的名额就一行记录都没有——顶栏「已用=6」而日志只有 5 条，缺口就是这么来的。
+            // 现在改成失败与取消两条路都在同一处落账，凡是花掉的名额一定留痕。
             val outcome = withContext(Dispatchers.IO + NonCancellable) {
-                try {
-                    executeOnce(settings, source, instruction)
-                } finally {
-                    TranslateUsageLog.endInflight()
+                // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制。
+                // 成功这一行还要带上完成原因：finish_reason=length 就是输出被服务端的长度上限截断，
+                // 只有它能把「模型自己跳号漏段」和「模型写到一半被截」分开；没有这个字段，
+                // 日志里只会剩一句「译文未生效 10/59」，看的人只能猜。
+                fun record(result: Result<Reply>, cancelled: Boolean) {
+                    logUsage(
+                        label = tag,
+                        page = pageTag,
+                        sections = sections,
+                        chars = source.length,
+                        priority = priority,
+                        waitMillis = slotAt - requestedAt,
+                        costMillis = SystemClock.elapsedRealtime() - slotAt,
+                        attempt = attempt + 1,
+                        ok = result.getOrNull() != null,
+                        detail = result.getOrNull()?.summary()
+                            ?: describeFailure(result.exceptionOrNull(), cancelled),
+                        settings = settings,
+                        usedOverride = usedAtSlot,
+                        windowSerial = slot.windowSerial,
+                        windowStartWallMillis = slot.windowStartWallMillis,
+                        requestedAtWallMillis = requestedAtWall,
+                        cancelled = cancelled,
+                    )
                 }
+                val result = try {
+                    executeOnce(settings, source, instruction)
+                } catch (cancel: CancellationException) {
+                    // 页面被划走：名额已经花了，先记一行再照旧把取消抛回去，不留无名账
+                    TranslateUsageLog.endInflight()
+                    record(Result.failure(cancel), true)
+                    throw cancel
+                }
+                TranslateUsageLog.endInflight()
+                record(result, result.exceptionOrNull() is CancellationException)
+                result
             }
-            val finishedAt = SystemClock.elapsedRealtime()
             val reply = outcome.getOrNull()
-            // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制。
-            // 成功这一行还要带上完成原因：finish_reason=length 就是输出被服务端的长度上限截断，
-            // 只有它能把「模型自己跳号漏段」和「模型写到一半被截」分开；没有这个字段，
-            // 日志里只会剩一句「译文未生效 10/59」，看的人只能猜。
-            logUsage(
-                label = tag,
-                page = pageTag,
-                sections = sections,
-                chars = source.length,
-                priority = priority,
-                waitMillis = slotAt - requestedAt,
-                costMillis = finishedAt - slotAt,
-                attempt = attempt + 1,
-                ok = reply != null,
-                detail = reply?.summary() ?: outcome.exceptionOrNull()?.message,
-                settings = settings,
-                usedOverride = usedAtSlot,
-            )
             if (reply != null) {
                 onReply?.invoke(reply.finishReason, reply.outTokens)
                 return Result.success(reply.content)
@@ -183,6 +222,14 @@ class TranslateClient(
         settings: TranslateSettings,
         /** 过闸门那一刻占到的名额序号：并发时以它为准，取不到才退回当前快照。 */
         usedOverride: Int? = null,
+        /** 这个名额落在第几个窗口：-1 表示没过成闸门。 */
+        windowSerial: Int = -1,
+        /** 窗口起点的墙钟时刻，0 表示窗口还没开。 */
+        windowStartWallMillis: Long = 0L,
+        /** 这条请求发起的墙钟时刻：日志里直接写出来，不用再按「完成−耗时」回推。 */
+        requestedAtWallMillis: Long = 0L,
+        /** 是不是页面被划走、协程被取消。 */
+        cancelled: Boolean = false,
     ) {
         if (!settings.rateLimited) return
         // 用顶栏那份已发布的快照取「已用/上限」：它就在这次过闸门时更新过，和用户看到的一致
@@ -202,7 +249,25 @@ class TranslateClient(
             detail = detail.orEmpty().replace('\n', ' ').take(240),
             used = usedOverride ?: quota.used,
             limit = quota.limit,
+            requestedAtMillis = if (requestedAtWallMillis > 0L) requestedAtWallMillis else System.currentTimeMillis(),
+            windowSerial = windowSerial,
+            windowStartAtMillis = windowStartWallMillis,
+            cancelled = cancelled,
         )
+    }
+
+    /**
+     * 一次失败到底是怎么失败的：日志里只剩一句「失败」是最难查的。
+     *
+     * 以前失败原因直接取异常 message，读到的是 null 或一句空话；取消（页面被划走）和超时、
+     * 断网、网关错误长得很像，看不出名额是被掐掉还是真失败了。这里把类型名和原因都写进去。
+     */
+    private fun describeFailure(error: Throwable?, cancelled: Boolean): String {
+        if (cancelled) return "已过闸门后被取消（页面划走），名额未退回"
+        if (error == null) return "失败：没有异常也没有译文"
+        val name = error::class.java.simpleName.ifBlank { "异常" }
+        val reason = error.message.orEmpty().replace('\n', ' ').trim()
+        return if (reason.isBlank()) name else name + "：" + reason
     }
 
     /**
@@ -287,6 +352,10 @@ class TranslateClient(
         val error: TranslateException?,
         val used: Int,
         val limit: Int,
+        /** 这个名额落在第几个窗口。 */
+        val windowSerial: Int = 0,
+        /** 窗口起点的墙钟时刻：日志按它归窗，不用再拿完成时刻减耗时回推。0 表示窗口还没开。 */
+        val windowStartWallMillis: Long = 0L,
     )
 
     /**
@@ -310,6 +379,8 @@ class TranslateClient(
         try {
             while (true) {
                 var usedAtSlot = 0
+                var slotWindow = 0
+                var slotWindowStartWall = 0L
                 val waitMillis = gate.withLock {
                     val now = SystemClock.elapsedRealtime()
                     // 固定窗口：起点是本轮第一个请求，满一个窗口整窗重置；惩罚期内不动窗口
@@ -318,6 +389,7 @@ class TranslateClient(
                     ) {
                         windowStartMillis = now
                         windowCount = 0
+                        windowSerial += 1
                     }
                     val wait = when {
                         now < penaltyUntilMillis -> penaltyUntilMillis - now
@@ -333,11 +405,20 @@ class TranslateClient(
                     // 名额序号在锁内当场取：两条并发请求几乎同时过闸门，事后再读快照
                     // 会把它们记成同一个已用数（实机日志里 #2 与 #3 都记成 2/9）
                     usedAtSlot = windowCount
+                    slotWindow = windowSerial
+                    // 窗口起点换成墙钟：日志里要能直接对照用户说的时刻，不用再拿「完成−耗时」回推
+                    slotWindowStartWall = if (windowStartMillis == 0L) {
+                        0L
+                    } else {
+                        System.currentTimeMillis() - (now - windowStartMillis)
+                    }
                     // 顶栏要显示「还剩几次、还要等多久」，每次过闸门就把最新状态发出去
                     TranslateQuotaMonitor.publish(snapshotOf(limit))
                     wait
                 }
-                if (waitMillis <= 0L) return SlotOutcome(null, usedAtSlot, limit)
+                if (waitMillis <= 0L) {
+                    return SlotOutcome(null, usedAtSlot, limit, slotWindow, slotWindowStartWall)
+                }
                 if (!notified) {
                     notified = true
                     onQueued?.invoke(waitMillis)
@@ -358,6 +439,7 @@ class TranslateClient(
             penaltyUntilMillis = maxOf(penaltyUntilMillis, until)
             windowStartMillis = until
             windowCount = 0
+            windowSerial += 1
             if (settings.rateLimited) {
                 TranslateQuotaMonitor.publish(snapshotOf(settings.requestsPerMinute))
             }
@@ -371,6 +453,7 @@ class TranslateClient(
         used = windowCount,
         windowStartMillis = windowStartMillis,
         penaltyUntilMillis = penaltyUntilMillis,
+        windowSerial = windowSerial,
     )
 
     /** 错误里能看出是频率/额度问题吗。 */

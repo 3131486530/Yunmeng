@@ -23,6 +23,13 @@ data class TranslateQuota(
     val used: Int = 0,
     val windowStartMillis: Long = 0L,
     val penaltyUntilMillis: Long = 0L,
+    /**
+     * 第几个额度窗口，从 1 起，窗口整窗恢复或被服务端限流退窗时加一。
+     *
+     * 以前日志里只有「已用 N/9」，两个窗口的记录混在一份日志里，核对哪几条属于哪一窗
+     * 得拿每条完成时刻减耗时再按 61 秒切段回推。带上窗口号之后，日志一行就能归窗。
+     */
+    val windowSerial: Int = 0,
 ) {
     /**
      * 还剩几次可用。

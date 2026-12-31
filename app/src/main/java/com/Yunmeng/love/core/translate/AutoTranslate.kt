@@ -390,6 +390,18 @@ object AutoTranslate {
     /** 单条漏段至少要这么长才进补漏批：五个字的片段补不回也看不出差别，不该占掉一个窗口名额。 */
     private const val MIN_REFILL_CHARS = 12
 
+    /**
+     * 原文回显里，单条多长以内、最多几条可以按「同形免翻」收尾。
+     *
+     * 以前是给整批一个额度（5%、最少 2 条）：作品详情 20 条短章名漏 4 条，4 超过 maxOf(2,1)=2，
+     * 于是一个都不给免，四条「第一章、第二章」全被记成漏翻，界面还挂着下次再补。
+     * 改成看这一条本身——短、且没有假名谚文繁体特征字，就是中日写法一致，模型原样返回是对的。
+     */
+    private const val SAME_FORM_MAX_CHARS = 30
+
+    /** 同形免翻的条数天花板：回显成片出现说明模型整体没干活，不能靠这条近路把账抹平。 */
+    private const val SAME_FORM_MAX_ITEMS = 12
+
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
 
@@ -565,6 +577,16 @@ object AutoTranslate {
     private val shortStatus = KeyStatus { bumpStatus() }
 
     private val bodyStatus = KeyStatus { bumpStatus() }
+
+    /**
+     * 正在翻的评论原文。
+     *
+     * 同一话被两个入口同时打开时（5.13.86 日志里 #4 与 #7 都是「话评论 段=8 字=432」），
+     * 两边各自查缓存都是空的，于是同一批评论各花一个名额翻两遍。这里给在飞的原文挂个记号，
+     * 后到的那批看到已经在飞就跳过——省下的就是实打实一个窗口名额。
+     */
+    private val commentInflight: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** 这条卡片短文本是否正在翻译。 */
     fun isShortPending(key: String): Boolean = shortStatus.isPending(key.trim())
@@ -1831,6 +1853,8 @@ object AutoTranslate {
         // 不计入未生效数、也不再为它白花一个补漏名额。以前这类会混进未生效里，
         // 用户看到「10/59」根本分不清是模型真漏了十段，还是其中几段本来就没什么可翻。
         var exemptCount = 0
+        // 纯章序号免翻的条数：单独记一笔，日志里和「免翻」「同形免翻」分开写，一看就知道是哪一类
+        var chapterLabelCount = 0
         val exemptRows = mutableListOf<Triple<String, String, Boolean>>()
         // 原文一字不差被吐回来的段，先记下标别急着算漏，等整批过完再判
         val echoPending = mutableListOf<Int>()
@@ -1858,6 +1882,24 @@ object AutoTranslate {
                     emptyCount++
                     missed += source
                     missedIds += index + 1
+                    return@forEachIndexed
+                }
+                // 纯章序号（第一章、第 3 话、序章、番外）不用翻：中日写法一样，原样吐回就是对的。
+                // 以前这些走「原文回显」那条路，作品详情一次就白记四到八条未生效，还挂着下次再补。
+                if (isPureChapterLabel(source)) {
+                    chapterLabelCount++
+                    targets[source].orEmpty().forEach { (key, isBody) ->
+                        if (isBody) {
+                            bodyTextCache.put(key, source)
+                            bodyDone += key
+                        } else {
+                            shortTextCache.put(key, source)
+                            shortDone += key
+                        }
+                        exemptRows += Triple(source, key, isBody)
+                    }
+                    shortSourceCache.put(source, source)
+                    bodySourceCache.put(source, source)
                     return@forEachIndexed
                 }
                 echoPending += index
@@ -1889,9 +1931,18 @@ object AutoTranslate {
         // #19「向原　行人」就是日本作者名，翻出来还是这四个字。
         // 这种按同形免翻收尾、把原文写进缓存算完成，不再挂在「译文未生效」里空占一个待补位置。
         // 反过来回显成片出现，就是模型压根没干活，一条都不能放过，全部照旧算漏。
-        val echoLimit = maxOf(2, sources.size / 20)
-        val sameFormIndexes = if (echoPending.size <= echoLimit) {
-            echoPending.filter { isSameFormText(sources[it]) }.toSet()
+        // 单条够短、且没有假名谚文繁体特征字，就按同形免翻收尾；但整批回显成片（超过 12 条且超过六成）
+        // 说明模型压根没干活，一条都不免——近路只在零星的场合给。
+        val echoCap = if (sources.size <= SAME_FORM_MAX_ITEMS) {
+            sources.size
+        } else {
+            maxOf(SAME_FORM_MAX_ITEMS, sources.size * 3 / 5)
+        }
+        val sameFormIndexes = if (echoPending.size <= echoCap) {
+            echoPending.filter { index ->
+                val source = sources[index].trim()
+                source.length <= SAME_FORM_MAX_CHARS && isSameFormText(source)
+            }.toSet()
         } else {
             emptySet<Int>()
         }
@@ -1950,9 +2001,18 @@ object AutoTranslate {
                         if (lowered) append("·下次整屏降").append(HUGE_FIRST_CHARS_TRUNCATED)
                     }
                     if (exemptCount > 0) append("·免翻").append(exemptCount)
+                    if (chapterLabelCount > 0) append("·章序号免翻").append(chapterLabelCount)
                     if (sameFormCount > 0) append("·同形免翻").append(sameFormCount)
                     if (missed.isNotEmpty()) {
-                        if (worthRefill) append("·补漏") else append("·零星未补")
+                        // 「·补漏」三个字以前是空头支票：12 字以下的零星漏段被过滤掉、一条请求都没发，
+                        // 日志却照样写「·补漏」，用户对着「失败 0 其中补漏 0 条」问到底补了什么。
+                        // 现在只写候选条数，实发几条由补漏那一步回来再补一句「补漏实况」。
+                        if (worthRefill) {
+                            append("·补漏候选").append(missed.size).append("条")
+                        } else {
+                            append("·零星未补（不足3段且低于")
+                                .append(MIN_REFILL_CHARS).append("字）")
+                        }
                     }
                     if (missed.isNotEmpty()) {
                         // 缺号：漏的是哪几段，一眼看出是尾部一截还是中间跳号
@@ -1974,7 +2034,9 @@ object AutoTranslate {
                 },
             )
             if (worthRefill) {
-                refillMissedContent(
+                // 补漏会再发一到三批请求，各花一个名额。补完把「候选/实发/跳过」写回主行那一句，
+                // 这样一份日志从头读到尾能自己对上账：候选几条、真发了几批、哪几条压根没发。
+                val refillNote = refillMissedContent(
                     client = client,
                     settings = settings,
                     part = live,
@@ -1982,6 +2044,13 @@ object AutoTranslate {
                     priority = priority,
                     truncated = truncated,
                 )
+                if (refillNote.isNotBlank()) {
+                    TranslateUsageLog.annotate(
+                        label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
+                        sections = sources.size,
+                        extra = "补漏实况 $refillNote",
+                    )
+                }
             }
         }
     }
@@ -2002,11 +2071,17 @@ object AutoTranslate {
         priority: Boolean,
         /** 这次漏段是不是因为输出被截断（finish_reason=length）：是就只补尾部，放宽到两块正文。 */
         truncated: Boolean = false,
-    ) {
+        /**
+         * 返回这一轮补漏的实况（候选几条、实发几条、跳过几条、发了几批），交给调用方写回主日志行。
+         *
+         * 以前这段实况只在「一条都没发出去」时用假标签 annotate 一次，标签跟真实请求行对不上，
+         * 备注被静默丢弃；主行那句「·补漏」于是成了谁也验证不了的空话。
+         */
+    ): String {
         val missedSet = missed.toHashSet()
         val missedShorts = part.shorts.filter { it.second in missedSet }
         val missedBodies = part.bodies.filter { it.second in missedSet }
-        if (missedShorts.isEmpty() && missedBodies.isEmpty()) return
+        if (missedShorts.isEmpty() && missedBodies.isEmpty()) return ""
         // 这批原文记进隔离集合：以后不再被塞进这种几十段的大混批里第二次
         blockFromMerge(missed)
         // 这里不能再用 translateShortTexts / translateLongTexts 去补：那两个入口发请求前会按
@@ -2048,13 +2123,13 @@ object AutoTranslate {
             requests++
             sendRefillBatch(client, settings, emptyList(), fresh, priority, "补漏·正文批", note)
         }
-        if (requests == 0) {
-            // 一条都没发得出去也要留证据：否则日志里只有「未生效」，看不到补漏这一步发生过什么
-            TranslateUsageLog.annotate(
-                label = "补漏 短${missedShorts.size}/正${missedBodies.size}",
-                sections = missedShorts.size + missedBodies.size,
-                extra = "补漏未发请求（$note）",
-            )
+        // 一条都没发出去也要如实说清：候选几条、为什么一条都没发。以前这里用「补漏 短X/正Y」做标签
+        // 去 annotate，可真实请求行的标签是「合批·页面 短X/正Y」，永远匹配不上，备注被静默丢掉，
+        // 日志里只剩主行那句「·补漏」，补没补、补了几条全都查不出来。现在统一返回给调用方写回主行。
+        return if (requests == 0) {
+            "$note·未发请求（过滤后没有可补内容）"
+        } else {
+            "$note·已发$requests批"
         }
     }
 
@@ -2093,6 +2168,9 @@ object AutoTranslate {
                 "每块译文的第一行先照抄原文那一行的编号（形如 [[1]]），编号单独占一行，" +
                 "不要合并、拆分或改写分隔行与编号，也不要添加其它序号、引号与解释。"
         }
+        // tag 已经带着「补漏·短文本批」「补漏·正文批」这样的前缀，与主请求那行「合批·页面」分得开。
+        // 以前真正丢账的不是这一行，是「一条都没发出去」时用「补漏 短x/正y」这个拼出来的标签去 annotate，
+        // 跟任何真实请求行都对不上，备注被静默吞掉——那处已改成把实况返回给主行去写。
         val label = "$tag 短${shorts.size}/正${bodies.size}"
         val translated = client.translate(
             settings = settings,
@@ -2254,6 +2332,25 @@ object AutoTranslate {
         if (originKana == 0) return false
         val resultKana = result.count { isKana(it) }
         return resultKana * 2 >= result.length && result.length * 2 >= origin.length
+    }
+
+    /**
+     * 纯章序号：第一章、第 3 话、序章、番外、后记这一类。
+     *
+     * 中日两边写法本来就一样，模型原样吐回来是正确答案。5.13.86 实机日志里作品详情 20 条短章名
+     * 有 4 条「原文回显」、单话 4 条是 4/4，全是这种：本该免翻的章名被算成漏翻，还占着补漏的位置。
+     */
+    private val CHAPTER_LABEL_REGEX = Regex(
+        "第[0-9０-９一二三四五六七八九十百千零〇两]{1,6}[章话話节節回幕篇卷部集]" +
+            "|[0-9]{1,4}[章话話节節回幕篇卷部集]" +
+            "|序章|序话|序話|楔子|终章|終章|尾声|尾聲|番外|后记|後記|前记|前記|插图|插圖|目次" +
+            "|プロローグ|エピローグ",
+    )
+
+    private fun isPureChapterLabel(source: String): Boolean {
+        val text = source.filterNot { it.isWhitespace() }
+        if (text.isEmpty() || text.length > 12) return false
+        return CHAPTER_LABEL_REGEX.matches(text)
     }
 
     /** 假名（含平假名、片假名）与谚文：判断「这是不是还没翻的日文/韩文原文」。 */
@@ -2778,7 +2875,12 @@ object AutoTranslate {
         // 同一条评论上一屏刚翻过就直接沿用：日志里同一话两次「话评论 段=8 字=432」
         // 相隔十九秒各花一个名额，原文一模一样，第二次纯属重复劳动。
         val commentCached = commentSources.map { cachedShortTextBySource(it) }
-        val pendingComments = commentSources.filterIndexed { index, _ -> commentCached[index] == null }
+        // 只有抢到记号的那几条才发：同一话另一处正在翻的话，这批不再重复花一个名额
+        val claimed = commentSources.filter { commentInflight.add(it) }
+        val pendingComments = commentSources
+            .filterIndexed { index, _ -> commentCached[index] == null }
+            .filter { it in claimed }
+        val skippedDuplicates = commentSources.size - commentCached.count { it != null } - pendingComments.size
         val pieces = try {
             coroutineScope {
                 val gate = Semaphore(EPISODE_PARALLEL)
@@ -2823,6 +2925,9 @@ object AutoTranslate {
             throw error
         } catch (error: Exception) {
             return Result.failure(error as? TranslateException ?: TranslateException("译文请求失败"))
+        } finally {
+            // 成也罢败也罢，这一批翻完就撤记号：不撤的话这八条评论以后永远被当成「别人在翻」跳过
+            claimed.forEach { commentInflight.remove(it) }
         }
         val head0 = pieces.first.firstOrNull().orEmpty()
         val first = parseEpisodeBody(text = head0, head = head, rawTitle = title)
@@ -2832,6 +2937,13 @@ object AutoTranslate {
         val parts = pieces.second?.let { splitSections(it) }
         // 这一批评论要么全对齐、要么全部当没翻（界面显示原文），不拼出缺条的半套译文
         val freshAligned = parts != null && parts.size == pendingComments.size
+        if (skippedDuplicates > 0 && pendingComments.isNotEmpty()) {
+            TranslateUsageLog.annotate(
+                label = "话评论",
+                sections = pendingComments.size,
+                extra = "并发重复跳过 $skippedDuplicates 条（同话已在别处翻，未重复占名额）",
+            )
+        }
         if (freshAligned) {
             pendingComments.forEachIndexed { index, comment ->
                 val text = parts!![index].trim()
