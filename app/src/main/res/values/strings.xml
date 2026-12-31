@@ -707,9 +707,9 @@
     <string name="settings_translate_key">API Key</string>
     <string name="settings_translate_target">目标语言</string>
     <string name="settings_translate_rpm">每分钟请求上限</string>
-    <string name="settings_translate_rpm_hint">免费额度一般每分钟最多 9 次，超过会被模型限流。按每分钟整窗计：窗口内这几次可以连续发出，用完等下一个窗口（约 61 秒）整窗恢复；一屏内容会尽量合成一次请求（短文本与正文合批），首屏的标题、作者名先单独发一次、优先用额度，整页内容不多时仍合成一次。顶栏右上角会显示这一分钟还剩几次、用完后显示恢复倒计时；长按这块额度牌会把最近两百多条额度使用日志（哪一次请求、是页面批次还是单卡兜底、装了几段多少字、等名额等了多久、模型生成多久、花掉后还剩几次）复制到剪贴板，卡住或额度掉得快时复制出来发回给开发者即可查前因后果。填 0 不限速。</string>
-    <string name="translate_quota_remaining">额度 %1$d/%2$d</string>
-    <string name="translate_quota_waiting">额度 %1$d/%2$d · %3$ds</string>
+    <string name="settings_translate_rpm_hint">免费额度一般每分钟最多 9 次，超过会被模型限流。按每分钟整窗计：窗口内这几次可以连续发出，用完等下一个窗口（约 61 秒）整窗恢复；一屏内容会尽量合成一次请求（短文本与正文合批），首屏的标题、作者名先单独发一次、优先用额度，整页内容不多时仍合成一次。顶栏右上角一直显示这一分钟还剩几次和回满倒计时（窗口内还剩几个名额也照报秒数），额度一到期牌子自己跳回满额，不用自己数；长按这块额度牌会把最近两百多条额度使用日志（哪一次请求、是页面批次还是单卡兜底、装了几段多少字、等名额等了多久、模型生成多久、花掉后还剩几次）复制到剪贴板，卡住或额度掉得快时复制出来发回给开发者即可查前因后果。填 0 不限速。</string>
+    <string name="translate_quota_remaining">剩 %1$d/%2$d</string>
+    <string name="translate_quota_waiting">剩 %1$d/%2$d · %3$ds</string>
     <string name="translate_quota_throttled">限流 · %1$ds</string>
     <string name="translate_quota_log_action">复制额度日志</string>
     <string name="translate_quota_log_copied">额度日志已复制</string>

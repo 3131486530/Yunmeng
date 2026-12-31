@@ -29,10 +29,15 @@ import com.Yunmeng.love.core.translate.TranslateUsageLog
 import kotlinx.coroutines.delay
 
 /**
- * 顶栏上的翻译额度小牌：显示这一分钟还剩几次请求，用完了显示距离整窗恢复还有几秒。
+ * 顶栏上的翻译额度小牌：显示这一分钟还剩几次请求，以及距离整窗恢复满额还有几秒。
  *
- * 额度是每分钟固定九次、从第一个请求开始算满 61 秒整窗恢复，所以「还剩几次」和「还要等多久」
- * 必须分开看：还剩几次时不显示倒计时，用完了才开始倒数，到点由 [TranslateQuotaMonitor] 的窗口规则自己恢复。
+ * 额度是每分钟固定九次、从第一个请求开始算满 61 秒整窗恢复。快照只在过闸门时发布，
+ * 窗口却是按时间自己走的，所以这里不能只等快照：牌子自己每 200ms 走一次表，
+ * 「还剩几次」和「还有几秒回满」都按当前时刻现算。
+ *
+ * 旧版是「还有名额就停下不走表」，于是额度早就回满了，牌子上还挂着上一窗口用完的样子，
+ * 用户只能靠猜；这一版改成一直走表，窗口一满牌子自己就跳回满额。
+ *
  * 设置里填 0（不限速）或没配好翻译时不占位置。
  *
  * 长按这块牌子会把最近两百多条额度使用日志复制到剪贴板：每条请求是谁发起的、装了几段多少字、
@@ -49,23 +54,25 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
 
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    // 还有名额就不用一直跳动；额度用完或服务端限流时才每 200ms 刷一次倒计时
+    // 一直走表，不因为「暂时还有名额」就停：等窗口满 61 秒整窗回满，牌子得自己跟上。
+    // 有窗口在跑时 200ms 一拍（倒计时按秒显示），窗口还没开或已经过去时 1s 一拍，省电。
     LaunchedEffect(quota) {
         while (true) {
-            now = SystemClock.elapsedRealtime()
-            if (quota.recoverInMillis(now) <= 0L) break
-            delay(200L)
+            val ticked = SystemClock.elapsedRealtime()
+            now = ticked
+            delay(if (quota.windowRemainMillis(ticked) > 0L) 200L else 1_000L)
         }
     }
 
     val remaining = quota.remainingAt(now)
-    val recoverIn = quota.recoverInMillis(now)
-    val seconds = ((recoverIn + 999L) / 1000L).toInt()
+    val windowRemain = quota.windowRemainMillis(now)
+    val seconds = ((windowRemain + 999L) / 1000L).toInt()
     val throttled = quota.throttledAt(now)
+    // 只要窗口在跑就带倒计时（还剩几个名额也一样）：剩 7/9 时报的是「23 秒后回满 9/9」
     val text = when {
-        recoverIn <= 0L -> stringResource(R.string.translate_quota_remaining, remaining, quota.limit)
         throttled -> stringResource(R.string.translate_quota_throttled, seconds)
-        else -> stringResource(R.string.translate_quota_waiting, remaining, quota.limit, seconds)
+        windowRemain > 0L -> stringResource(R.string.translate_quota_waiting, remaining, quota.limit, seconds)
+        else -> stringResource(R.string.translate_quota_remaining, remaining, quota.limit)
     }
     val container = if (remaining > 0 && !throttled) {
         MaterialTheme.colorScheme.secondaryContainer
@@ -83,7 +90,17 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
             onLongClickLabel = stringResource(R.string.translate_quota_log_action),
             onLongClick = {
                 // 长按只复制，不动额度：剪贴板里那一份就是全部证据
-                clipboard.setText(AnnotatedString(usageLog(quota.limit, quota.used, remaining, throttled, seconds)))
+                clipboard.setText(
+                    AnnotatedString(
+                        usageLog(
+                            limit = quota.limit,
+                            used = quota.usedAt(now),
+                            remaining = remaining,
+                            throttled = throttled,
+                            seconds = seconds,
+                        ),
+                    ),
+                )
                 Toast.makeText(context, R.string.translate_quota_log_copied, Toast.LENGTH_SHORT).show()
             },
         ),
@@ -105,6 +122,7 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
  * 拼出复制用的日志文本：第一行先写当前窗口的样子，后面一行一条请求。
  *
  * 顺序与字段固定，粘回聊天后能直接按行读：哪一条是页面批次、哪一条是单卡兜底、哪一条是失败重试。
+ * 「已用」按当前时刻现算，窗口已经回满时写 0，不拿快照里的旧数冒充现状。
  */
 private fun usageLog(
     limit: Int,
@@ -119,7 +137,7 @@ private fun usageLog(
         append(" 剩余=").append(remaining)
         when {
             throttled -> append(" 限流恢复=").append(seconds).append('s')
-            seconds > 0 -> append(" 窗口恢复=").append(seconds).append('s')
+            seconds > 0 -> append(" 满额恢复=").append(seconds).append('s')
         }
     }
     return TranslateUsageLog.dump(header)
