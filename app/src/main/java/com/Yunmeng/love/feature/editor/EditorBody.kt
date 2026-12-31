@@ -1068,6 +1068,8 @@ private fun CaretAutoScroll(
 ) {
     if (!enabled) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
+    // 块内可能有几 dp 内边距没算进光标行的块内坐标，判定时多留一点余量
+    val slackPx = with(LocalDensity.current) { CARET_TEXT_SLACK_DP.dp.toPx() }
     // 常驻协程只起一次，块下标要按最新值读，不能把第一次的捕获值用到老
     val latestIndex = rememberUpdatedState(activeIndex)
     val latestLastIndex = rememberUpdatedState(lastIndex)
@@ -1091,60 +1093,45 @@ private fun CaretAutoScroll(
                 placeCaretAtBottom(listState, last, 0f, 0, gapPx, snapToBottom = true)
                 return@collect
             }
-            // 第二条路：块中间的光标，按光标行的窗口坐标与可视下沿的差来推。
-            // 测量还没落地时先不动，避免拿 0 当坐标乱滚
-            if (height <= 0 || textTopWindow.value <= 0f) return@collect
-            repeat(CARET_FOLLOW_PASSES) { pass ->
+            // 第二条路：块中间的光标。位置全部取自 LazyListState 自己维护的 layoutInfo：
+            // 滚动、换块、内容变高之后它都会同步重算，不会像窗口坐标那样停在旧值上，
+            // 也不需要任何 onGloballyPositioned 上报——前几版就是卡在这一环：
+            // 拿不到有效的输入框顶部坐标时整条路径直接跳过，块中间回车就一帧都不滚
+            val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
+            if (viewportHeight <= 0) return@collect
+            repeat(CARET_FOLLOW_PASSES) {
                 val caretInBlock = caretBottom.value
                 if (caretInBlock < 0f) return@collect
-                val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
-                // 全程用窗口坐标：光标行底部的窗口 y 直接和视口可视下沿比，
-                // 不掺 LazyColumn 内部的 item 偏移。块比视口高、块顶早已滚出屏幕，
-                // 这套算法照样能给出正确的位置差
-                val caretY = textTopWindow.value + caretInBlock
-                val viewportTop = listTopWindow.value
-                val viewportBottom = viewportTop + viewportHeight - gapPx
+                val info = listState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == latestIndex.value }
+                if (item == null) {
+                    // 活动块整个滚出可视区：把「光标行正好落在可视下沿之上」这个位置直接摆出来
+                    placeCaretAtBottom(
+                        listState,
+                        latestIndex.value,
+                        caretInBlock,
+                        viewportHeight,
+                        gapPx + slackPx,
+                    )
+                    withFrameNanos { }
+                    return@collect
+                }
+                // 块顶在视口内的偏移 + 光标行的块内坐标 = 光标行在视口内的 y。
+                // item.offset 由列表在每次布局与滚动后亲自给出，是这套判断里唯一权威的位置来源
+                val caretY = item.offset + caretInBlock
+                val bottomEdge = info.viewportEndOffset - gapPx - slackPx
+                val topEdge = info.viewportStartOffset + gapPx
                 val delta = when {
-                    caretY > viewportBottom -> caretY - viewportBottom
-                    caretY < viewportTop + gapPx -> caretY - viewportTop - gapPx
+                    caretY > bottomEdge -> caretY - bottomEdge
+                    caretY < topEdge -> caretY - topEdge
                     else -> 0f
                 }
                 if (delta == 0f) return@collect
-                val consumed = listState.dispatchRawDelta(delta)
+                // 走真正的滚动而不是派发原始偏移：要的就是「确实挪了这么多」，
+                // 挪不挪得动由列表按自己的可滚范围夹，不会出现消耗为 0 就静默收手
+                listState.scroll { scrollBy(delta) }
                 // 等这一帧布局落地，下一轮读到的才是新位置
                 withFrameNanos { }
-                // 文本刚变的那一帧，列表还没按新高度重算可滚范围，差额会被夹成 0。
-                // 允许空推几帧，最后一帧仍推不动就做绝对定位
-                if (consumed == 0f && pass == CARET_FOLLOW_PASSES - 1) {
-                    placeCaretAtBottom(
-                        listState,
-                        latestIndex.value,
-                        caretInBlock,
-                        viewportHeight,
-                        gapPx,
-                        snapToBottom = latestIsLast.value,
-                    )
-                    return@collect
-                }
-            }
-            // 收尾核对：滚了几帧之后再看一眼，还差就一次摆正。
-            // 走的是「块顶该落在哪里」的绝对定位，跟当前滚到哪儿无关，
-            // 因此不会被可滚范围、动画、上一帧的中间状态干扰
-            val caretInBlock = caretBottom.value
-            if (caretInBlock >= 0f) {
-                val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
-                val remain = textTopWindow.value + caretInBlock -
-                    (listTopWindow.value + viewportHeight - gapPx)
-                if (remain > 0.5f) {
-                    placeCaretAtBottom(
-                        listState,
-                        latestIndex.value,
-                        caretInBlock,
-                        viewportHeight,
-                        gapPx,
-                        snapToBottom = latestIsLast.value,
-                    )
-                }
             }
         }
     }
@@ -1152,6 +1139,9 @@ private fun CaretAutoScroll(
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
 private const val CARET_FOLLOW_GAP_DP = 8
+
+/** 判断光标行有没有被挡在可视区外时，额外多留的余量（dp）。 */
+private const val CARET_TEXT_SLACK_DP = 6
 
 /** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
 private const val BODY_OVERLAY_PADDING_DP = 6
