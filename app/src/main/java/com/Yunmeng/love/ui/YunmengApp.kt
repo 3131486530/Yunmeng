@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.graph.GraphScreen
+import com.Yunmeng.love.core.translate.TranslatePageTag
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuAuthorScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuContestDetailScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuContestWorksScreen
@@ -77,6 +79,12 @@ fun YunmengApp() {
         is Route.Bookshelf -> Routes.BOOKSHELF
         is Route.Kakuyomu -> Routes.KAKUYOMU
         else -> null
+    }
+
+    // 额度日志要能按页面对账：返回栈一变就把页面名写给翻译层，
+    // 翻译请求过闸门时取这一份快照，日志里就能看出次数与耗时花在排行榜还是正文页
+    LaunchedEffect(currentKey) {
+        TranslatePageTag.enter(currentKey?.pageLabel().orEmpty())
     }
 
     val context = LocalContext.current
@@ -428,6 +436,43 @@ fun YunmengApp() {
                 .background(MaterialTheme.colorScheme.surface),
         )
     }
+}
+
+/**
+ * 返回栈里的一个目的地对应的页面名。
+ *
+ * 只用于额度日志的账目归属，写成人能一眼看懂的中文页面名；新增路由时在这里补一行，
+ * 漏掉的会落到 else 的「应用内其他页」，不会让日志缺字段。
+ */
+private fun NavKey.pageLabel(): String = when (this) {
+    is Route.Bookshelf -> "书架"
+    is Route.Kakuyomu -> "轻小说首页"
+    is Route.KakuyomuWork -> "作品详情"
+    is Route.KakuyomuEpisode -> "单话正文"
+    is Route.KakuyomuFavorites -> "轻小说收藏"
+    is Route.KakuyomuPublications -> "书籍列表"
+    is Route.KakuyomuContests -> "赛事列表"
+    is Route.KakuyomuContestWorks -> "赛事作品榜"
+    is Route.KakuyomuContestDetail -> "赛事要项"
+    is Route.KakuyomuTagWorks -> "标签作品页"
+    is Route.KakuyomuAuthor -> "作者作品页"
+    is Route.KakuyomuUserEvents -> "企划列表"
+    is Route.KakuyomuUserEventDetail -> "企划详情"
+    is Route.KakuyomuPublication -> "书籍详情"
+    is Route.Reader, is Route.ReaderHome -> "阅读器正文"
+    is Route.Writer, is Route.Workspace -> "写作台"
+    is Route.Outline -> "大纲"
+    is Route.Graph -> "图谱"
+    is Route.Editor -> "编辑器"
+    is Route.Search -> "搜索"
+    is Route.Translation -> "在线翻译"
+    is Route.Stats -> "统计"
+    is Route.Recycle -> "回收站"
+    is Route.CloudSync -> "云同步"
+    is Route.Settings -> "设置"
+    is Route.About -> "关于"
+    is Route.Help -> "帮助"
+    else -> TranslatePageTag.UNKNOWN
 }
 
 /** 根页面切换：保留各自页面状态，避免重复入栈。 */

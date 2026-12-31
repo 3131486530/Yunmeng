@@ -82,13 +82,15 @@ class TranslateClient(
             )
         }
         val tag = label.trim().ifEmpty { "未标注" }
+        // 页面名在进函数这一刻取：请求发出后用户可能已经划走，事后读会把账记到下一页头上
+        val pageTag = TranslatePageTag.current
         var attempt = 0
         while (true) {
             // 等名额与发请求分开计时：日志里要能分辨这一屏是「排队等额度」还是「模型生成慢」
             val requestedAt = SystemClock.elapsedRealtime()
             val gateError = awaitSlot(settings, priority, onQueued)
             if (gateError != null) {
-                logUsage(tag, sections, source.length, priority, 0L, 0L, attempt + 1, false, gateError.message, settings)
+                logUsage(tag, pageTag, sections, source.length, priority, 0L, 0L, attempt + 1, false, gateError.message, settings)
                 return Result.failure(gateError)
             }
             val slotAt = SystemClock.elapsedRealtime()
@@ -100,6 +102,7 @@ class TranslateClient(
             // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
             logUsage(
                 label = tag,
+                page = pageTag,
                 sections = sections,
                 chars = source.length,
                 priority = priority,
@@ -124,6 +127,7 @@ class TranslateClient(
     /** 记一条额度日志：每条真实发出的请求都留一行，长按顶栏额度牌能整份复制出来。 */
     private fun logUsage(
         label: String,
+        page: String,
         sections: Int,
         chars: Int,
         priority: Boolean,
@@ -141,6 +145,7 @@ class TranslateClient(
         val quota = TranslateQuotaMonitor.state.value
         TranslateUsageLog.record(
             label = label,
+            page = page,
             sections = sections,
             chars = chars,
             priority = priority,

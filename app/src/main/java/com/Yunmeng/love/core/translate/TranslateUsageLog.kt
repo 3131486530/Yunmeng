@@ -18,6 +18,8 @@ data class TranslateUsageEntry(
     val atMillis: Long,
     /** 谁发起的这次请求。 */
     val label: String,
+    /** 这次请求发出时用户在哪一页：排行榜、作品详情、单话正文……复盘时按页面对账。 */
+    val page: String,
     /** 这次请求装了几段内容。 */
     val sections: Int,
     val chars: Int,
@@ -56,6 +58,7 @@ object TranslateUsageLog {
 
     fun record(
         label: String,
+        page: String = TranslatePageTag.UNKNOWN,
         sections: Int,
         chars: Int,
         priority: Boolean,
@@ -74,6 +77,7 @@ object TranslateUsageLog {
                     seq = seq,
                     atMillis = System.currentTimeMillis(),
                     label = label,
+                    page = page,
                     sections = sections,
                     chars = chars,
                     priority = priority,
@@ -122,6 +126,7 @@ object TranslateUsageLog {
         snapshot.forEach { entry ->
             builder.append('#').append(entry.seq).append(' ')
                 .append(format.format(Date(entry.atMillis))).append(' ')
+                .append('[').append(entry.page).append("] ")
                 .append(entry.label)
                 .append(" 段=").append(entry.sections)
                 .append(" 字=").append(entry.chars)
