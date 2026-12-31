@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +47,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
@@ -190,7 +192,6 @@ import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.util.Log
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -333,16 +334,13 @@ internal fun ColumnScope.EditorBodyArea(
     val importProgress by viewModel.importProgress
     val selectedBlockCount = remember(selection) { viewModel.selectedBlockCount() }
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
-    // 块内不需要滚动：每块自己排版、自己画线，滚动全部交给外层列表
+    // 活动块自己的滚动状态：块比一屏高时，块内由它来滚，外层列表只负责把这块摆进视野。
+    // 光标与行线的自绘位置都按这个值做偏移，所以光标跟随不再依赖任何坐标换算
     val blockScrollState = remember { ScrollState(0) }
     // 底部工具栏压在正文上层：光标不能被它挡住，跟随滚动时要把这块高度让出来
     val bottomOverlayPx = remember { mutableStateOf(0) }
-    // 列表视口高度：可视下沿按它算。窗口坐标那一套（列表顶、输入框顶）已经全部拆掉——
-    // 前几版实机证明这类量一旦停在旧值，整条跟随链路就静默失效
+    // 列表视口高度：活动块的最大高度按它算，块比它高就改为块内滚动
     val listHeightPx = remember { mutableStateOf(0) }
-    // 活动块上报的光标行块内坐标，配合序号只在「光标动过」时才跟随滚动，
-    // 用户自己往上翻看前文时不会被拽回光标处
-    val caretBottom = remember { mutableStateOf(-1f) }
     val caretTick = remember { mutableStateOf(0) }
     // 光标是否停在活动块的最末尾：只由「改一个字就立刻提交块模型」那条保存链路顺路上报，
     // 不掺任何布局测量与坐标换算。章末回车换行时，「活动块是最后一块」+「光标在块尾」
@@ -356,22 +354,28 @@ internal fun ColumnScope.EditorBodyArea(
         0.dp
     }
 
-    // 换块时清掉上一块的光标位置：新块还没上报前，不能拿旧坐标去算滚动
+    // 活动块的最大高度：块比一屏高时，块内改成自己滚动。LazyColumn 表达不了「块内负偏移」，
+    // 块高一旦超过视口，它把光标露出来的能力就到头了（块顶对齐是它能给出的极限），
+    // 只能把这一步交给块内的滚动容器——那里能滚任意偏移，光标一定看得见
+    val listHeightDp = with(LocalDensity.current) { listHeightPx.value.toDp() }
+    val activeMaxHeight = if (listHeightPx.value > 0) listHeightDp else Dp.Unspecified
+
+    // 换块时清掉上一块的光标位置与块内滚动量：新块的落点从块顶开始，
+    // 残留的旧滚动量会把新块摆到中间去
     LaunchedEffect(activeIndex) {
-        caretBottom.value = -1f
         caretAtEnd.value = false
+        blockScrollState.scrollTo(0)
     }
 
-    // 换块、跳转命中、撤销之后把活动块滚进视野；已经在视野里就不动，避免打字时页面乱跳
+    // 换块、跳转命中、撤销之后把活动块滚进视野；已经在视野里就不动，避免打字时页面乱跳。
+    // 块内偏移（断点续写）交给 blockScrollState，这里只负责把这整块摆到视野里
     LaunchedEffect(scrollNonce, activeIndex, bodyLoaded) {
         if (!bodyLoaded || scrollNonce == 0) return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == activeIndex }
-        // 断点续写：块内偏移按像素补上，落点和上次退出时一致。
-        // 用 scrollToItem 的第二个参数一次到位，不再单独调 scrollBy：
-        // 目标块已经可见但需要块内偏移时，这一句同时把块顶摆到 -pixels
         val pixels = viewModel.consumeScrollPixels().coerceAtLeast(0)
         if (!visible || pixels > 0) {
-            listState.scrollToItem(activeIndex.coerceAtLeast(0), pixels)
+            listState.scrollToItem(activeIndex.coerceAtLeast(0), 0)
+            if (pixels > 0) blockScrollState.scrollTo(pixels)
         }
     }
 
@@ -432,10 +436,7 @@ internal fun ColumnScope.EditorBodyArea(
                         lineRuleStyle = editorStyle.lineRuleStyle,
                         caretHeight = caretHeight,
                         blockScrollState = blockScrollState,
-                        onCaretLine = { y ->
-                            caretBottom.value = y
-                            caretTick.value += 1
-                        },
+                        maxActiveHeight = activeMaxHeight,
                         // 文本变化通道：挂在「每改一个字都立刻提交块模型」这条保存链路上，
                         // 只报光标是否在块尾，不读任何测量结果。保存能用，这条信号就一定能到
                         onCaretAtEnd = { atEnd ->
@@ -519,7 +520,8 @@ internal fun ColumnScope.EditorBodyArea(
                     .padding(top = BODY_OVERLAY_PADDING_DP.dp),
             )
         }
-        // 打字把光标顶出可视区下沿时把内容滚上来：回车换行、末行续写都不会再写到看不见的地方
+        // 打字把光标顶出可视区时把内容滚上来。块内那段由活动块自己的滚动容器负责
+        // （它在任何偏移下都能把光标露出来），这里只处理外层：章末推到底、活动块整块摆进视野
         CaretAutoScroll(
             listState = listState,
             activeIndex = activeIndex,
@@ -527,10 +529,10 @@ internal fun ColumnScope.EditorBodyArea(
             lastIndex = (blockCount - 1).coerceAtLeast(0),
             isLastBlock = blockCount > 0 && activeIndex == blockCount - 1,
             caretAtEnd = caretAtEnd,
-            caretBottom = caretBottom,
             caretTick = caretTick,
             enabled = bodyLoaded,
             listHeightPx = listHeightPx,
+            blockScrollState = blockScrollState,
         )
     }
 }
@@ -564,8 +566,8 @@ private fun EditorBlock(
     lineRuleStyle: com.Yunmeng.love.core.editor.EditorLineRuleStyle,
     caretHeight: Dp,
     blockScrollState: ScrollState,
-    /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
-    onCaretLine: (Float) -> Unit,
+    /** 活动块的最大高度：块比一屏高时块内自己滚，光标才不会掉到视口外。 */
+    maxActiveHeight: Dp,
     /** 文本变化时上报光标是否停在块尾：章末滚底走这条通道，完全不依赖布局测量。 */
     onCaretAtEnd: (Boolean) -> Unit,
 ) {
@@ -630,7 +632,7 @@ private fun EditorBlock(
                 caretHeight = caretHeight,
                 blockScrollState = blockScrollState,
                 layoutState = blockLayoutState,
-                onCaretLine = onCaretLine,
+                maxHeight = maxActiveHeight,
                 onCaretAtEnd = onCaretAtEnd,
             )
         } else {
@@ -793,8 +795,8 @@ private fun ActiveBlock(
     caretHeight: Dp,
     blockScrollState: ScrollState,
     layoutState: MutableState<TextLayoutResult?>,
-    /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
-    onCaretLine: (Float) -> Unit,
+    /** 本块最大高度：块比一屏高时块内自己滚，光标不会被挤出可视区。 */
+    maxHeight: Dp,
     /** 文本变化时上报光标是否停在块尾。 */
     onCaretAtEnd: (Boolean) -> Unit,
 ) {
@@ -839,7 +841,7 @@ private fun ActiveBlock(
         }
     }
     // 段首缩进和段间空行是显示层插进去的，源坐标换算成显示坐标才对得上排版；
-    // 这张插入点表按块文本缓存，光标每次移动只查表，不重建
+    // 这张插入点表按块文本缓存，光标每动一次只查表，不重建
     val caretDisplayLayout by remember {
         derivedStateOf {
             EditorDisplayTransformation.displayLayoutOf(
@@ -849,9 +851,11 @@ private fun ActiveBlock(
             )
         }
     }
-    // 光标行的块内底部坐标：回车换行、末行续写都会让这一行往下走，
-    // 外层拿它判断光标有没有被挤出视口，再决定要不要把内容滚上来。
-    // 排版结果也一起订阅：键盘弹起、块高变化后要重新报一次真实位置。
+    // 块内光标跟随：块比一屏高时，块内滚动由这里维护。
+    // 只用块内排版结果与块内滚动量：光标行在块内的位置是 TextLayoutResult 直接给出的，
+    // 滚动量是块内 ScrollState 自己的值，全程不掺窗口坐标、列表坐标、工具栏高度，
+    // 前几版失效的跨列表换算在这里彻底不存在，因此回车换行一定能把光标顶进可视区。
+    val blockGapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
     LaunchedEffect(state, layoutState) {
         snapshotFlow {
             val layout = layoutState.value
@@ -864,11 +868,22 @@ private fun ActiveBlock(
                     displayOffset.coerceIn(0, layout.layoutInput.text.length),
                 ).bottom
             }
-            // 文本长度也一起订阅：回车换行、块尾续写改的是行数，光标偏移可能原地不动，
-            // 只看偏移会漏掉这一整类上报，外层就一直以为光标还在视野里
-            bottom to state.text.length
-        }.collect { (bottom, _) ->
-            if (bottom >= 0f) onCaretLine(bottom)
+            // 文本长度与块内可视高度都一起订阅：回车换行改的是行数与行位置，
+            // 键盘弹起、块高变化改的是可视高度，任一变化都要重判一次
+            BlockCaretSignal(bottom = bottom, viewport = blockScrollState.viewportSize)
+        }.collect { signal ->
+            val bottom = signal.bottom
+            val viewport = signal.viewport
+            if (bottom < 0f || viewport <= 0) return@collect
+            val scrolled = blockScrollState.value
+            val caretTop = bottom - blockGapPx - scrolled
+            when {
+                // 光标行落到可视区下沿以下：把光标行顶到距下沿一个呼吸位的位置
+                caretTop > viewport - blockGapPx ->
+                    blockScrollState.scrollTo((bottom - viewport + blockGapPx).roundToInt())
+                // 光标行掉到可视区上沿以上：把它拉回上沿
+                caretTop < 0f -> blockScrollState.scrollTo((bottom - blockGapPx).roundToInt())
+            }
         }
     }
     // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理
@@ -908,29 +923,43 @@ private fun ActiveBlock(
             dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
         )
     }
+    // 块内滚动容器：活动块高度封顶在一屏以内，超出的部分由它自己滚。
+    // 「光标一定看得见」这件事在这里解决——块内偏移可以取任意值，光标行总能被挪进可视区。
+    // 换成外层 LazyColumn 做不到这一点：它只能表达「块顶相对视口顶 ≥ 0」的偏移，
+    // 块比一屏高时就只剩块顶对齐这一个极限位置，块中间的内容怎么都露不出来。
+    // 外层框就是这块的可视区（内容不足一屏时等于内容高），内层才是滚动容器，
+    // 光标与行线画在外层、按块内滚动量做偏移，不会跟着正文被滚走也不会错位
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight),
     ) {
-        BasicTextField(
-            state = state,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(focusRequester)
-                .onFocusChanged { focus ->
-                    focused = focus.isFocused
-                    if (focus.isFocused) viewModel.onBlockFocused(index)
+                .verticalScroll(blockScrollState),
+        ) {
+            BasicTextField(
+                state = state,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { focus ->
+                        focused = focus.isFocused
+                        if (focus.isFocused) viewModel.onBlockFocused(index)
+                    },
+                textStyle = style,
+                // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
+                cursorBrush = SolidColor(Color.Transparent),
+                lineLimits = TextFieldLineLimits.MultiLine(),
+                outputTransformation = transformation,
+                inputTransformation = inputTransformation,
+                // 排版完成后取一次结果：行间线条与自绘光标都按这份结果定位
+                onTextLayout = { getResult ->
+                    layoutState.value = getResult()
                 },
-            textStyle = style,
-            // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
-            cursorBrush = SolidColor(Color.Transparent),
-            lineLimits = TextFieldLineLimits.MultiLine(),
-            outputTransformation = transformation,
-            inputTransformation = inputTransformation,
-            // 排版完成后取一次结果：行间线条与自绘光标都按这份结果定位
-            onTextLayout = { getResult ->
-                layoutState.value = getResult()
-            },
-        )
+            )
+        }
         if (focused) {
             EditorCaret(
                 layoutState = layoutState,
@@ -940,6 +969,7 @@ private fun ActiveBlock(
                 sourceText = { state.text.toString() },
                 indentChars = visuals.indentChars,
                 autoBlankLine = visuals.autoBlankLine,
+                // 块内滚动量：这一层固定盖在可视区上，靠它把光标画到滚动后的真实位置
                 scrollState = blockScrollState,
                 color = MaterialTheme.colorScheme.primary,
                 caretHeight = caretHeight,
@@ -982,37 +1012,6 @@ private fun repairBracketExit(state: TextFieldState) {
     }
 }
 
-/** 光标跟随一次上报最多追几帧：首帧列表可能还没按新高度重算可滚范围。 */
-private const val CARET_FOLLOW_PASSES = 5
-
-/**
- * 把活动块摆到「块内 [caretInBlock] 处的光标行正好停在可视下沿」的位置。
- *
- * [LazyListState.scrollToItem] 的第二个参数是块顶相对视口顶的偏移，
- * 想让光标行落在距视口顶 [viewportHeight] 的位置，块顶就得往上顶
- * `caretInBlock - viewportHeight`。这是绝对定位，不依赖当前滚动位置，
- * 也不走动画，作为逐帧推进失败后的兜底。[gapPx] 是留给光标行的呼吸位。
- */
-private suspend fun placeCaretAtBottom(
-    listState: LazyListState,
-    activeIndex: Int,
-    caretInBlock: Float,
-    viewportHeight: Int,
-    gapPx: Float,
-    /** 章末模式：不看块多高，直接把偏移给到远超任何块高度的值，由列表夹到「已到最底」。 */
-    snapToBottom: Boolean = false,
-) {
-    val index = activeIndex.coerceAtLeast(0)
-    if (snapToBottom) {
-        listState.scrollToItem(index, LAST_BLOCK_TAIL_OFFSET)
-        return
-    }
-    val target = (caretInBlock - viewportHeight + gapPx).toInt()
-    // target 不大于 0 说明光标行本来就落在可视区里，不动列表
-    if (target <= 0) return
-    listState.scrollToItem(index, target)
-}
-
 /**
  * 章末滚到最底时用的偏移量：比任何一块的高度都大得多，
  * 由 [LazyListState] 自己夹到最大可滚位置，因此不必知道块到底有多高。
@@ -1020,15 +1019,21 @@ private suspend fun placeCaretAtBottom(
 private const val LAST_BLOCK_TAIL_OFFSET = 1_000_000
 
 /**
- * 光标跟随：打字把光标行顶出可视区下沿时，把列表往上滚到刚好露出光标行。
+ * 光标跟随：外层只做两件事——章末把列表推到底、活动块被视口遮住时把它摆回来。
  *
- * 只在光标上报过（[caretTick] 递增）时判定，用户自己往上翻看前文不会被拽回光标处；
- * 一块就有几千字、比视口高得多，按「块底」判定会一直误滚，所以位置一律按光标行真实坐标算。
+ * 块内的光标一定看得见这件事交给活动块自己的滚动容器：那里的偏移可以取任意值，
+ * 而 [LazyListState] 只能表达「块顶相对视口顶 ≥ 0」的偏移。块高一旦超过视口，
+ * 绝对定位能给到的极限就是块顶对齐视口顶，块中间几十行的地方怎么都露不出来——
+ * 这正是前几版按坐标反复硬算始终没修好的根因。
+ *
+ * 只在编辑发生（[caretTick] 递增）时判定一次，用户自己上下翻看前文绝不去拽列表。
+ * 前几版把「列表首项位置」也塞进触发条件，手指刚滑一下就被判成光标离开视野、
+ * 立刻被拽回光标处，实机表现就是整章滑不动。这里不再订阅任何滚动位置。
  */
 @Composable
 private fun CaretAutoScroll(
     listState: LazyListState,
-    /** 活动块下标：逐帧都推不动时用它做绝对定位兜底。 */
+    /** 活动块下标。 */
     activeIndex: Int,
     /** 整章最后一块的下标。 */
     lastIndex: Int,
@@ -1036,116 +1041,76 @@ private fun CaretAutoScroll(
     isLastBlock: Boolean,
     /** 光标是否停在活动块最末尾。 */
     caretAtEnd: MutableState<Boolean>,
-    caretBottom: MutableState<Float>,
+    /** 编辑序号：只有它变化才判定一次。 */
     caretTick: MutableState<Int>,
     enabled: Boolean,
     /** 列表视口高度：工具栏让位已经做进列表高度，可视下沿就是它。 */
     listHeightPx: MutableState<Int>,
+    /** 活动块自己的滚动状态：章末要把块内也一起滚到底，光标才真的落在屏幕最下。 */
+    blockScrollState: ScrollState,
 ) {
     if (!enabled) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
-    // 块内可能有几 dp 内边距没算进光标行的块内坐标，判定时多留一点余量
-    val slackPx = with(LocalDensity.current) { CARET_TEXT_SLACK_DP.dp.toPx() }
-    // 常驻协程只起一次，块下标与视口高度都要按最新值读，不能把第一次的捕获值用到老
+    // 常驻协程只起一次，块下标要按最新值读，不能把第一次的捕获值用到老
     val latestIndex = rememberUpdatedState(activeIndex)
     val latestLastIndex = rememberUpdatedState(lastIndex)
     val latestIsLast = rememberUpdatedState(isLastBlock)
-    // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
-    // 信号里带上列表首项位置：输入框自己也会发起「把光标露出来」，列表可能被它滚过，
-    // 首项一挪就重新校验一次，保证最终停在光标上
     LaunchedEffect(listState) {
         snapshotFlow {
-            CaretScrollSignal(
-                tick = caretTick.value,
-                viewportHeight = listHeightPx.value,
-                firstIndex = listState.firstVisibleItemIndex,
-                firstOffset = listState.firstVisibleItemScrollOffset,
-            )
+            CaretScrollSignal(tick = caretTick.value, viewportHeight = listHeightPx.value)
         }.collect { signal ->
             if (signal.tick <= 0) return@collect
-            val height = signal.viewportHeight
+            val viewport = signal.viewportHeight
+            if (viewport <= 0) return@collect
             // 第一条路：章末光标。光标停在最后一块的块尾时，唯一正确的落点就是列表最底部，
-            // 与块多高、滚到哪儿、测量值新不新都无关，因此这里一个坐标都不看，
-            // 直接把列表推到「已到最底」。回车换行、末行续写都走这条，必动
+            // 与块多高、滚到哪儿都无关，因此一个坐标都不看，直接把列表推到「已到最底」
             if (latestIsLast.value && caretAtEnd.value) {
                 val last = latestLastIndex.value.coerceAtLeast(0)
-                placeCaretAtBottom(listState, last, 0f, 0, gapPx, snapToBottom = true)
-                // 新行的高度与列表可滚范围要下一帧才重算，再推一次确保停在最底
+                listState.scrollToItem(last, LAST_BLOCK_TAIL_OFFSET)
+                // 新行的高度与列表可滚范围要下一帧才重算，再推一次确保停在最底；
+                // 块内也要一起滚到底：最后一行落在块底，块不滚到底光标就在块内看不见的地方
                 withFrameNanos { }
-                placeCaretAtBottom(listState, last, 0f, 0, gapPx, snapToBottom = true)
+                blockScrollState.scrollTo(blockScrollState.maxValue)
+                listState.scrollToItem(last, LAST_BLOCK_TAIL_OFFSET)
                 return@collect
             }
-            // 第二条路：块中间的光标。位置取 LazyListState 自己维护的 layoutInfo：
-            // 滚动、换块、内容变高之后它都会同步重算，不会像窗口坐标那样停在旧值上。
-            //
-            // 可视下沿就用列表自己的高度：底部工具栏的让位已经做成列表的高度损失，
-            // 这条边就是屏幕上真正看得见的那条边
-            val visibleBottom = height.toFloat()
-            if (visibleBottom <= 0f) return@collect
-            val bottomEdge = visibleBottom - gapPx - slackPx
-            val topEdge = gapPx
-            repeat(CARET_FOLLOW_PASSES) {
-                val caretInBlock = caretBottom.value
-                if (caretInBlock < 0f) return@collect
-                val item = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == latestIndex.value }
-                if (item == null) {
-                    // 活动块整块都不在视口里：先把块顶对齐到视口顶，
-                    // 光标行位置下一帧再按坐标推进，不再拿块内坐标去做绝对定位
-                    listState.scrollToItem(latestIndex.value.coerceAtLeast(0), 0)
-                    withFrameNanos { }
-                    return@collect
-                }
-                // 块顶在视口内的偏移 + 光标行的块内坐标 = 光标行在视口内的 y。
-                // item.offset 由列表在每次布局与滚动后亲自给出，是这套判断里唯一权威的位置来源
-                val caretY = item.offset + caretInBlock
-                val delta = when {
-                    caretY > bottomEdge -> caretY - bottomEdge
-                    caretY < topEdge -> caretY - topEdge
-                    else -> 0f
-                }
-                if (Log.isLoggable(CARET_FOLLOW_TAG, Log.DEBUG)) {
-                    Log.d(
-                        CARET_FOLLOW_TAG,
-                        "tick=" + signal.tick + " index=" + latestIndex.value +
-                            " caretInBlock=" + caretInBlock + " itemOffset=" + item.offset +
-                            " caretY=" + caretY + " bottomEdge=" + bottomEdge +
-                            " visibleBottom=" + visibleBottom + " delta=" + delta,
-                    )
-                }
-                if (delta == 0f) return@collect
-                // 两条滚动通道。块顶还落在视口里时走绝对定位：这条通道和章末滚底是同一条，
-                // 实机已经证明它真的能挪动列表；块顶已经在视口上方（长块的常态，块高几千像素）
-                // 时绝对定位表达不了负偏移，只能相对滚动，滚完等一帧再看新位置重新判
-                val absolute = item.offset + delta
-                if (absolute >= 0f) {
-                    listState.scrollToItem(latestIndex.value.coerceAtLeast(0), absolute.roundToInt())
-                } else {
-                    listState.scroll { scrollBy(delta) }
-                }
-                withFrameNanos { }
+            // 第二条路：活动块被视口遮住时把它摆回来。块高不超过视口时这一步就够让光标可见；
+            // 块高被限制成视口高时，整块露出就意味着块内滚动区完整露出，光标必在其中。
+            // 位置取 layoutInfo：滚动与内容变高之后列表都会自己重算，不用外面再喂坐标
+            val index = latestIndex.value.coerceAtLeast(0)
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+            if (item == null) {
+                listState.scrollToItem(index, 0)
+                return@collect
+            }
+            val safe = gapPx.roundToInt()
+            val top = item.offset
+            val bottom = item.offset + item.size
+            when {
+                // 块顶被视口上沿裁掉：把块顶摆回视口顶
+                top < 0 -> listState.scrollToItem(index, (top - safe).coerceAtLeast(0))
+                // 块底被视口下沿压住：把块底摆到视口下沿上方
+                bottom > viewport ->
+                    listState.scrollToItem(index, (bottom - viewport + safe).coerceAtLeast(0))
             }
         }
     }
 }
 
-
-/** 光标跟随的触发信号：光标上报、视口高度、列表首项位置，任一变化都要重新校验一次。 */
+/** 光标跟随的触发信号：只有编辑序号与视口高度，不含任何滚动位置。 */
 private data class CaretScrollSignal(
     val tick: Int,
     val viewportHeight: Int,
-    val firstIndex: Int,
-    val firstOffset: Int,
 )
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
 private const val CARET_FOLLOW_GAP_DP = 16
 
-/** 光标跟随的调试标签：只在 debug 包里输出一行判定过程，便于实机核对。 */
-private const val CARET_FOLLOW_TAG = "CaretFollow"
-
-/** 判断光标行有没有被挡在可视区外时，额外多留的余量（dp）。 */
-private const val CARET_TEXT_SLACK_DP = 6
+/** 块内光标跟随的信号：光标行在块内的底部坐标，以及块内可视高度。 */
+private data class BlockCaretSignal(
+    val bottom: Float,
+    val viewport: Int,
+)
 
 /** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
 private const val BODY_OVERLAY_PADDING_DP = 6
