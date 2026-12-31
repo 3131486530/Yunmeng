@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,6 +41,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.relocation.BringIntoViewResponder
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -120,6 +123,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -127,7 +131,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -191,6 +194,7 @@ import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.util.Log
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -337,12 +341,9 @@ internal fun ColumnScope.EditorBodyArea(
     val blockScrollState = remember { ScrollState(0) }
     // 底部工具栏压在正文上层：光标不能被它挡住，跟随滚动时要把这块高度让出来
     val bottomOverlayPx = remember { mutableStateOf(0) }
-    // 视口上沿与高度都取窗口坐标：和输入框顶部、光标行底部同一套坐标系，
-    // 不再借 LazyColumn 内部的 item 偏移去推算，块多高、滚到哪儿都不影响判断
-    val listTopWindow = remember { mutableStateOf(0f) }
+    // 列表视口高度：可视下沿按它算。窗口坐标那一套（列表顶、输入框顶）已经全部拆掉——
+    // 前几版实机证明这类量一旦停在旧值，整条跟随链路就静默失效
     val listHeightPx = remember { mutableStateOf(0) }
-    // 活动块输入框顶部在窗口中的 y：光标行底部 = 它 + 光标行的块内坐标
-    val textTopWindow = remember { mutableStateOf(0f) }
     // 活动块上报的光标行块内坐标，配合序号只在「光标动过」时才跟随滚动，
     // 用户自己往上翻看前文时不会被拽回光标处
     val caretBottom = remember { mutableStateOf(-1f) }
@@ -393,10 +394,7 @@ internal fun ColumnScope.EditorBodyArea(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
-                    .onGloballyPositioned { coords ->
-                        listTopWindow.value = coords.positionInWindow().y
-                        listHeightPx.value = coords.size.height
-                    },
+                    .onGloballyPositioned { coords -> listHeightPx.value = coords.size.height },
                 // 与正文完全同一套内边距：首块与列表顶部对齐，末块留出键盘上方的余量
                 contentPadding = PaddingValues(
                     start = bodyHorizontalPadding,
@@ -445,7 +443,6 @@ internal fun ColumnScope.EditorBodyArea(
                             caretAtEnd.value = atEnd
                             caretTick.value += 1
                         },
-                        onTextTop = { textTopWindow.value = it },
                     )
                 }
             }
@@ -534,9 +531,7 @@ internal fun ColumnScope.EditorBodyArea(
             caretBottom = caretBottom,
             caretTick = caretTick,
             enabled = bodyLoaded,
-            listTopWindow = listTopWindow,
             listHeightPx = listHeightPx,
-            textTopWindow = textTopWindow,
             bottomInsetPx = bottomOverlayPx,
             bottomInsetEnabled = toolBarVisible,
         )
@@ -549,6 +544,7 @@ internal fun ColumnScope.EditorBodyArea(
  * 活动块拿一个 [TextFieldState]，其余块是只读文本；点击非活动块时按点击位置算出块内偏移，
  * 把单活输入框挪过来，光标落在点到的那一个字上。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditorBlock(
     index: Int,
@@ -574,8 +570,6 @@ private fun EditorBlock(
     blockScrollState: ScrollState,
     /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
     onCaretLine: (Float) -> Unit,
-    /** 输入框顶部在窗口中的 y，外层据此把块内坐标换算成窗口坐标。 */
-    onTextTop: (Float) -> Unit,
     /** 文本变化时上报光标是否停在块尾：章末滚底走这条通道，完全不依赖布局测量。 */
     onCaretAtEnd: (Boolean) -> Unit,
 ) {
@@ -613,9 +607,20 @@ private fun EditorBlock(
 
     // 选区底色按块铺：跨块选区只对齐块边界，一块要么整块在选区内、要么完全在外
     val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = SELECTION_FILL_ALPHA)
+    // 输入框每移动一次光标都会向上要「把光标露出来」。LazyColumn 只认整块，而一块几千字
+    // 比整个视口高得多，它没法只露一行，只能把块顶对齐到视口顶——光标因此被顶到屏幕外，
+    // 而且这一下还会把外层算好的滚动量抵消掉。这里在块这一层把请求截住：父级收不到任何
+    // 区域，光标该不该滚、滚多少全部由外层的 CaretAutoScroll 决定
+    val bringResponder = remember {
+        object : BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: Rect): Rect = Rect.Zero
+            override suspend fun bringChildIntoView(localRect: () -> Rect?) = Unit
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .bringIntoViewResponder(bringResponder)
             .background(if (selected) selectionFill else Color.Transparent),
     ) {
         if (isActive) {
@@ -641,7 +646,6 @@ private fun EditorBlock(
                 blockScrollState = blockScrollState,
                 layoutState = blockLayoutState,
                 onCaretLine = onCaretLine,
-                onTextTop = onTextTop,
                 onCaretAtEnd = onCaretAtEnd,
             )
         } else {
@@ -806,8 +810,6 @@ private fun ActiveBlock(
     layoutState: MutableState<TextLayoutResult?>,
     /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
     onCaretLine: (Float) -> Unit,
-    /** 输入框顶部在窗口中的 y。 */
-    onTextTop: (Float) -> Unit,
     /** 文本变化时上报光标是否停在块尾。 */
     onCaretAtEnd: (Boolean) -> Unit,
 ) {
@@ -922,10 +924,7 @@ private fun ActiveBlock(
         )
     }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            // 顶部位置每次布局都报一次：滚动、换块、键盘弹起之后换算窗口坐标都要用它
-            .onGloballyPositioned { coords -> onTextTop(coords.positionInWindow().y) },
+        modifier = Modifier.fillMaxWidth(),
     ) {
         BasicTextField(
             state = state,
@@ -1055,12 +1054,8 @@ private fun CaretAutoScroll(
     caretBottom: MutableState<Float>,
     caretTick: MutableState<Int>,
     enabled: Boolean,
-    /** 列表视口上沿在窗口中的 y。 */
-    listTopWindow: MutableState<Float>,
-    /** 列表视口高度。 */
+    /** 列表视口高度：可视下沿只能按它算，列表自己的 viewportEndOffset 含底部留白。 */
     listHeightPx: MutableState<Int>,
-    /** 活动块输入框顶部在窗口中的 y。 */
-    textTopWindow: MutableState<Float>,
     /** 底部浮层（工具栏）高度。 */
     bottomInsetPx: MutableState<Int>,
     /** 底部浮层是否真的压在正文上。 */
@@ -1070,10 +1065,12 @@ private fun CaretAutoScroll(
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
     // 块内可能有几 dp 内边距没算进光标行的块内坐标，判定时多留一点余量
     val slackPx = with(LocalDensity.current) { CARET_TEXT_SLACK_DP.dp.toPx() }
-    // 常驻协程只起一次，块下标要按最新值读，不能把第一次的捕获值用到老
+    // 常驻协程只起一次，块下标、视口高度、底部浮层是否压着正文都要按最新值读，
+    // 不能把第一次的捕获值用到老
     val latestIndex = rememberUpdatedState(activeIndex)
     val latestLastIndex = rememberUpdatedState(lastIndex)
     val latestIsLast = rememberUpdatedState(isLastBlock)
+    val latestInsetEnabled = rememberUpdatedState(bottomInsetEnabled)
     // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
     // 视口高度与底部浮层高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
     // 光标没动却已经被挡住了，也要再校验一次
@@ -1093,44 +1090,57 @@ private fun CaretAutoScroll(
                 placeCaretAtBottom(listState, last, 0f, 0, gapPx, snapToBottom = true)
                 return@collect
             }
-            // 第二条路：块中间的光标。位置全部取自 LazyListState 自己维护的 layoutInfo：
-            // 滚动、换块、内容变高之后它都会同步重算，不会像窗口坐标那样停在旧值上，
-            // 也不需要任何 onGloballyPositioned 上报——前几版就是卡在这一环：
-            // 拿不到有效的输入框顶部坐标时整条路径直接跳过，块中间回车就一帧都不滚
-            val viewportHeight = height - (if (bottomInsetEnabled) inset else 0)
-            if (viewportHeight <= 0) return@collect
+            // 第二条路：块中间的光标。位置取 LazyListState 自己维护的 layoutInfo：
+            // 滚动、换块、内容变高之后它都会同步重算，不会像窗口坐标那样停在旧值上。
+            //
+            // 可视下沿必须按「列表本身的高度」算，不能直接用 viewportEndOffset：
+            // 后者把 contentPadding.bottom 一起算进去了（末块让位的 16dp + 正文底部留白 +
+            // 底部工具栏高度），比真正看得见的那条边低出一整条工具栏，于是光标明明被压在
+            // 工具栏下面，这里还判成「在视野里」，一帧都不滚。这是上一版实机不动的直接原因。
+            val visibleBottom = height.toFloat() -
+                (if (latestInsetEnabled.value) inset.toFloat() else 0f)
+            if (visibleBottom <= 0f) return@collect
+            val bottomEdge = visibleBottom - gapPx - slackPx
+            val topEdge = gapPx
             repeat(CARET_FOLLOW_PASSES) {
                 val caretInBlock = caretBottom.value
                 if (caretInBlock < 0f) return@collect
                 val info = listState.layoutInfo
                 val item = info.visibleItemsInfo.firstOrNull { it.index == latestIndex.value }
                 if (item == null) {
-                    // 活动块整个滚出可视区：把「光标行正好落在可视下沿之上」这个位置直接摆出来
-                    placeCaretAtBottom(
-                        listState,
-                        latestIndex.value,
-                        caretInBlock,
-                        viewportHeight,
-                        gapPx + slackPx,
-                    )
+                    // 活动块整块都不在视口里：先把块顶对齐到视口顶，
+                    // 光标行位置下一帧再按坐标推进，不再拿块内坐标去做绝对定位
+                    listState.scrollToItem(latestIndex.value.coerceAtLeast(0), 0)
                     withFrameNanos { }
                     return@collect
                 }
                 // 块顶在视口内的偏移 + 光标行的块内坐标 = 光标行在视口内的 y。
                 // item.offset 由列表在每次布局与滚动后亲自给出，是这套判断里唯一权威的位置来源
                 val caretY = item.offset + caretInBlock
-                val bottomEdge = info.viewportEndOffset - gapPx - slackPx
-                val topEdge = info.viewportStartOffset + gapPx
                 val delta = when {
                     caretY > bottomEdge -> caretY - bottomEdge
                     caretY < topEdge -> caretY - topEdge
                     else -> 0f
                 }
+                if (Log.isLoggable(CARET_FOLLOW_TAG, Log.DEBUG)) {
+                    Log.d(
+                        CARET_FOLLOW_TAG,
+                        "tick=" + tick + " index=" + latestIndex.value +
+                            " caretInBlock=" + caretInBlock + " itemOffset=" + item.offset +
+                            " caretY=" + caretY + " bottomEdge=" + bottomEdge +
+                            " visibleBottom=" + visibleBottom + " delta=" + delta,
+                    )
+                }
                 if (delta == 0f) return@collect
-                // 走真正的滚动而不是派发原始偏移：要的就是「确实挪了这么多」，
-                // 挪不挪得动由列表按自己的可滚范围夹，不会出现消耗为 0 就静默收手
-                listState.scroll { scrollBy(delta) }
-                // 等这一帧布局落地，下一轮读到的才是新位置
+                // 两条滚动通道。块顶还落在视口里时走绝对定位：这条通道和章末滚底是同一条，
+                // 实机已经证明它真的能挪动列表；块顶已经在视口上方（长块的常态，块高几千像素）
+                // 时绝对定位表达不了负偏移，只能相对滚动，滚完等一帧再看新位置重新判
+                val absolute = item.offset + delta
+                if (absolute >= 0f) {
+                    listState.scrollToItem(latestIndex.value.coerceAtLeast(0), absolute.roundToInt())
+                } else {
+                    listState.scroll { scrollBy(delta) }
+                }
                 withFrameNanos { }
             }
         }
@@ -1138,7 +1148,10 @@ private fun CaretAutoScroll(
 }
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
-private const val CARET_FOLLOW_GAP_DP = 8
+private const val CARET_FOLLOW_GAP_DP = 16
+
+/** 光标跟随的调试标签：只在 debug 包里输出一行判定过程，便于实机核对。 */
+private const val CARET_FOLLOW_TAG = "CaretFollow"
 
 /** 判断光标行有没有被挡在可视区外时，额外多留的余量（dp）。 */
 private const val CARET_TEXT_SLACK_DP = 6
