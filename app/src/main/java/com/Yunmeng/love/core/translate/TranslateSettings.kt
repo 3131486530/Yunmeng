@@ -28,12 +28,6 @@ data class TranslateSettings(
      * 另由客户端固定拼装，用户改不到这段也改不坏批量翻译的解析口径。
      */
     val stylePrompt: String = DEFAULT_STYLE_PROMPT,
-    /**
-     * 翻译失败后多久之内不再重试同一个键，单位秒，0 表示失败后立刻可以重试。
-     *
-     * 只影响「刚失败过的那几条」的重试节奏，不解除 [requestsPerMinute] 的每分钟限额。
-     */
-    val failureCooldownSeconds: Int = DEFAULT_FAILURE_COOLDOWN_SECONDS,
 ) {
     /** 三项都填了才算可用。 */
     val configured: Boolean
@@ -42,10 +36,6 @@ data class TranslateSettings(
     /** 0 表示不限速，其余按每分钟次数在客户端排队。 */
     val rateLimited: Boolean
         get() = requestsPerMinute > 0
-
-    /** 失败冷却的毫秒数：0 表示不冷却，失败后下一次进页面就会重试。 */
-    val failureCooldownMillis: Long
-        get() = failureCooldownSeconds.coerceAtLeast(0) * 1000L
 
     companion object {
         const val DEFAULT_ENDPOINT = "https://api.agnes-ai.cn/v1"
@@ -57,10 +47,6 @@ data class TranslateSettings(
         /** 免费额度常见上限是每分钟 10 次，默认 9 次留一次余量。 */
         const val DEFAULT_REQUESTS_PER_MINUTE = 9
         const val MAX_REQUESTS_PER_MINUTE = 600
-
-        /** 失败后默认冷却一分钟：够让偶发的网络抖动过去，又不用等到下个页面还翻不了。 */
-        const val DEFAULT_FAILURE_COOLDOWN_SECONDS = 60
-        const val MAX_FAILURE_COOLDOWN_SECONDS = 3600
 
         /**
          * 内置默认风格要求：用户没写风格提示词时用它，行为与旧版提示词一致。
@@ -103,8 +89,6 @@ class TranslatePreferences(private val context: Context) {
                 ?.trim()
                 ?.takeIf { it.isNotBlank() && it != TranslateSettings.LEGACY_STYLE_PROMPT }
                 ?: TranslateSettings.DEFAULT_STYLE_PROMPT,
-            failureCooldownSeconds = preferences[KEY_FAILURE_COOLDOWN_SECONDS]
-                ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS,
         )
     }
 
@@ -119,8 +103,6 @@ class TranslatePreferences(private val context: Context) {
                 .coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE)
             preferences[KEY_STYLE_PROMPT] = settings.stylePrompt.trim()
                 .ifBlank { TranslateSettings.DEFAULT_STYLE_PROMPT }
-            preferences[KEY_FAILURE_COOLDOWN_SECONDS] = settings.failureCooldownSeconds
-                .coerceIn(0, TranslateSettings.MAX_FAILURE_COOLDOWN_SECONDS)
         }
     }
 
@@ -131,7 +113,6 @@ class TranslatePreferences(private val context: Context) {
         val KEY_TARGET_LANGUAGE = stringPreferencesKey("target_language")
         val KEY_REQUESTS_PER_MINUTE = intPreferencesKey("requests_per_minute")
         val KEY_STYLE_PROMPT = stringPreferencesKey("style_prompt")
-        val KEY_FAILURE_COOLDOWN_SECONDS = intPreferencesKey("failure_cooldown_seconds")
     }
 }
 

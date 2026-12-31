@@ -135,7 +135,7 @@ object AutoTranslate {
      *
      * 一整窗只有九个名额：一次失败如果按「整批 → 拆半 → 逐条」连环重试，
      * 会一口气烧掉三四个名额，用户这一屏反而更慢，还容易被服务端判超频。
-     * 这种情况下失败就认，等失败冷却过后按界面请求重来，把额度留给首屏。
+     * 这种情况下失败就认，等界面下一次请求再重来，把额度留给首屏。
      */
     private const val TIGHT_QUOTA_LIMIT = 12
 
@@ -237,7 +237,7 @@ object AutoTranslate {
     /**
      * 单卡兜底每个额度窗口最多发几次。
      *
-     * 一屏十几张卡各兜一次，九个名额的窗口一进页面就被吃光、接着整屏退回原文等冷却，
+     * 一屏十几张卡各兜一次，九个名额的窗口一进页面就被吃光、接着整屏退回原文，
      * 这正是「翻不出内容却耗了约五次」最常见的来源。页面批次已经提交过就应该等它回，
      * 卡片级兜底只留最后一次机会给真漏掉的那一张。
      */
@@ -294,7 +294,7 @@ object AutoTranslate {
      *
      * 从九千降到四千二：实机日志里一屏四十六段六千多字整批被模型直接拒绝生成，
      * 同一屏四千多字的两块却都成功。四千二是「能过」的实测区间，块小一点被拒也只废一块，
-     * 不会把同批几十条短文本一起拖进冷却。块数多了靠并发发出去，总时长不跟着涨。
+     * 不会把同批几十条短文本一起拖回原文。块数多了靠并发发出去，总时长不跟着涨。
      */
     private const val MERGED_BATCH_CHARS = 4_200
 
@@ -437,16 +437,13 @@ object AutoTranslate {
     private val inFlight = mutableSetOf<String>()
 
     /**
-     * 一组缓存键的「正在翻译 / 刚失败」状态：短文本与整段正文各一份，逻辑共用。
+     * 一组缓存键的「正在翻译」状态：短文本与整段正文各一份，逻辑共用。
      *
-     * 失败后冷却一段时间不再重试——一次失败多半是网络、额度或限流，立刻重试只会白占每分钟额度，
-     * 还会让用户看到原文与译文来回跳。
+     * 只记在翻的键，不记失败：失败不再冷却，下一次进页面或者滚动回来就照常重排。
      */
     private class KeyStatus(private val onChange: () -> Unit) {
 
         private val pending = mutableSetOf<String>()
-
-        private val failedAt = mutableMapOf<String, Long>()
 
         fun isPending(key: String): Boolean = synchronized(pending) { key in pending }
 
@@ -465,60 +462,16 @@ object AutoTranslate {
             onChange()
         }
 
-        fun fail(keys: Collection<String>) {
-            if (keys.isEmpty()) return
-            val now = SystemClock.elapsedRealtime()
-            synchronized(failedAt) { keys.forEach { failedAt[it] = now } }
-            onChange()
-        }
-
-        fun succeed(keys: Collection<String>) {
-            if (keys.isEmpty()) return
-            synchronized(failedAt) { keys.forEach { failedAt.remove(it) } }
-        }
-
-        /** 这条键是否还在失败冷却期内；[cooldownMillis] 为 0 表示不冷却，失败后立刻可重试。 */
-        fun coolingDown(key: String, cooldownMillis: Long): Boolean {
-            if (cooldownMillis <= 0L) {
-                synchronized(failedAt) { failedAt.remove(key) }
-                return false
-            }
-            val now = SystemClock.elapsedRealtime()
-            return synchronized(failedAt) {
-                val at = failedAt[key] ?: return@synchronized false
-                if (now - at >= cooldownMillis) {
-                    failedAt.remove(key)
-                    false
-                } else {
-                    true
-                }
-            }
-        }
-
-        /** 是否有仍在冷却期内的失败：界面据此提示「翻译暂时不可用」。 */
-        fun hasRecentFailure(cooldownMillis: Long): Boolean {
-            if (cooldownMillis <= 0L) {
-                synchronized(failedAt) { failedAt.clear() }
-                return false
-            }
-            val now = SystemClock.elapsedRealtime()
-            return synchronized(failedAt) {
-                failedAt.entries.removeAll { now - it.value >= cooldownMillis }
-                failedAt.isNotEmpty()
-            }
-        }
-
         fun clear() {
             synchronized(pending) { pending.clear() }
-            synchronized(failedAt) { failedAt.clear() }
             onChange()
         }
     }
 
     /**
-     * 翻译状态版本号：有键进入/退出「正在翻译」或出现失败时自增。
+     * 翻译状态版本号：有键进入/退出「正在翻译」时自增。
      *
-     * 界面读这个值就能在下一帧显示「正在翻译」或「暂时翻不了」，不需要改缓存读取口径。
+     * 界面读这个值就能在下一帧显示「正在翻译」，不需要改缓存读取口径。
      */
     val statusRevision = mutableIntStateOf(0)
 
@@ -540,26 +493,20 @@ object AutoTranslate {
     fun pendingCount(): Int = shortStatus.pendingCount() + bodyStatus.pendingCount()
 
     /**
-     * 这批短文本里是否还有「该翻、没翻过、也没在冷却」的条目。
+     * 这批短文本里是否还有「该翻、还没翻过」的条目。
      *
      * 状态提示只看它，页面本身没有日文或者已经翻完时就该立刻闭嘴，
      * 不再用全局 pending 计数判断，免得别的页面在排队这里一直显示正在翻译。
      */
-    fun hasUntranslatedShort(items: List<Pair<String, String>>, cooldownMillis: Long): Boolean =
+    fun hasUntranslatedShort(items: List<Pair<String, String>>): Boolean =
         items.any { (key, source) ->
             val k = key.trim()
             val s = source.trim()
             k.isNotEmpty() && s.isNotEmpty() &&
                 needsShortTranslation(s) &&
                 cachedShortText(k) == null &&
-                cachedShortTextBySource(s) == null &&
-                !shortStatus.coolingDown(k, cooldownMillis)
+                cachedShortTextBySource(s) == null
         }
-
-    /** 是否有刚发生、仍在冷却期内的翻译失败；冷却时长取自设置，0 表示不冷却。 */
-    fun hasRecentFailure(
-        cooldownMillis: Long = TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS * 1000L,
-    ): Boolean = shortStatus.hasRecentFailure(cooldownMillis) || bodyStatus.hasRecentFailure(cooldownMillis)
 
     // ---------- 读缓存的基础设施 ----------
 
@@ -976,7 +923,6 @@ object AutoTranslate {
                     cachedShortTextBySource(source) == null &&
                     cachedBodyTextBySource(source) == null
             }
-            .filter { (key, _) -> !shortStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsShortTranslation(source) || needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
@@ -989,7 +935,7 @@ object AutoTranslate {
             }
             val whole = runShortBatch(client, settings, pending, pendingKeys, priority, label)
             if (whole.isSuccess || pending.size <= 1) return whole
-            // 额度很紧：拆半 + 逐条要再吃两三个名额，还不如这次认输、等冷却后重来
+            // 额度很紧：拆半 + 逐条要再吃两三个名额，还不如这次认输、等界面下次再翻
             if (tightQuota(settings)) return whole
             // 整批失败通常是模型少给或并了分隔行：拆成两半各发一次，别让一条坏文本废掉一整屏
             val half = pending.size / 2
@@ -1069,7 +1015,7 @@ object AutoTranslate {
                     if (!needsShortTranslation(source) && !needsTranslation(source)) return@forEachIndexed
                     if (index < prioritySize) {
                         head += pair
-                    } else if (!shortStatus.coolingDown(key, settings.failureCooldownMillis)) {
+                    } else {
                         tail += pair
                     }
                 }
@@ -1094,7 +1040,7 @@ object AutoTranslate {
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                // 失败已经由 Status 记账，界面据此提示冷却，不在这里再抛
+                // 失败不在这里再抛：界面下一次重组时会把这条内容重新排进来
                 synchronized(queuedShortKeys) { queued.forEach { queuedShortKeys.remove(it.first) } }
             }
         }
@@ -1147,7 +1093,6 @@ object AutoTranslate {
                         cachedBodyTextBySource(source) == null &&
                         cachedShortTextBySource(source) == null &&
                         !bodyStatus.isPending(key) &&
-                        !bodyStatus.coolingDown(key, settings.failureCooldownMillis) &&
                         needsTranslation(source)
                 }
                 queued += synchronized(queuedBodyKeys) { fresh.filter { queuedBodyKeys.add(it.first) } }
@@ -1412,14 +1357,12 @@ object AutoTranslate {
             cachedShortText(key) == null &&
                 cachedShortTextBySource(source) == null &&
                 cachedBodyTextBySource(source) == null &&
-                !shortStatus.coolingDown(key, settings.failureCooldownMillis) &&
                 (needsShortTranslation(source) || needsTranslation(source))
         }
         val freshBodies = bodies.filter { (key, source) ->
             cachedBodyText(key) == null &&
                 cachedBodyTextBySource(source) == null &&
                 cachedShortTextBySource(source) == null &&
-                !bodyStatus.coolingDown(key, settings.failureCooldownMillis) &&
                 needsTranslation(source)
         }
         // 这条内容上次已经把整批带歪过一次：让它单独走自己的通道，别再把同屏标题一起拖回原文
@@ -1497,7 +1440,7 @@ object AutoTranslate {
      *
      * 5.13.73 用的是「同一页面十五秒内只切一次」，实机日志显示两头都不对：
      * 企划列表进页面十五点五秒又为同样九条标题切出第二次首屏块（段=9 字=346 与第一次一字不差），
-     * 白花一个名额；而十七秒后真正该切的两千七百字大批反被冷却挡住，整批发出去，首屏跟着慢慢回来。
+     * 白花一个名额；而十七秒后真正该切的两千七百字大批反而被挡在切分之外，整批发出去，首屏跟着慢慢回来。
      * 改成一代一发的语义：这一轮装批已经切过一次就不再切，队列排空、换下一轮时重新允许。
      * 同一屏不会重复切，新到的一屏该切照样能切。
      */
@@ -1594,13 +1537,9 @@ object AutoTranslate {
         val doneShorts = part.shorts.filter { (key, source) -> translatedAlready(key, source, isBody = false) }
         val doneBodies = part.bodies.filter { (key, source) -> translatedAlready(key, source, isBody = true) }
         if (doneShorts.isNotEmpty() || doneBodies.isNotEmpty()) {
-            // 已经翻好的按成功收尾：界面照缓存渲染，状态不能卡在排队中
-            val doneShortKeys = doneShorts.map { it.first }
-            val doneBodyKeys = doneBodies.map { it.first }
-            shortStatus.succeed(doneShortKeys)
-            shortStatus.end(doneShortKeys)
-            bodyStatus.succeed(doneBodyKeys)
-            bodyStatus.end(doneBodyKeys)
+            // 已经翻好的按完成收尾：界面照缓存渲染，状态不能卡在排队中
+            shortStatus.end(doneShorts.map { it.first })
+            bodyStatus.end(doneBodies.map { it.first })
         }
         val live = MergedPart(
             shorts = part.shorts.filterNot { it in doneShorts },
@@ -1693,22 +1632,15 @@ object AutoTranslate {
             persistLong(bodyRows, source)
         }
         if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
-        // 只把真翻到的键记成功：一条请求里成了一半时，剩下的仍算失败，界面才能把它们重新排进来
-        shortStatus.succeed(shortDone)
-        bodyStatus.succeed(bodyDone)
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
-        val shortMissed = shortKeys.filter { key -> key !in shortDone }
-        val bodyMissed = bodyKeys.filter { key -> key !in bodyDone }
-        if (shortMissed.isNotEmpty()) shortStatus.fail(shortMissed)
-        if (bodyMissed.isNotEmpty()) bodyStatus.fail(bodyMissed)
     }
 
     /**
      * 合批对不齐时的退路：按通道各发一次，别让一条长正文把同批短文本一起拖回原文。
      *
      * 代价最多回到 5.13.64 的两次请求，好处是合批成功时只花一次；
-     * 额度紧张时不做拆半与逐条连环重试，整批认输等冷却，把名额留给首屏——
+     * 额度紧张时不做拆半与逐条连环重试，整批认输等界面下次再翻，把名额留给首屏——
      * 九个名额的一窗里，连环重试一次失败就要烧掉三四个，比省下的那一次贵得多。
      */
     private suspend fun retryMergedPart(
@@ -1723,16 +1655,12 @@ object AutoTranslate {
     ) {
         val shortKeys = part.shorts.map { it.first }
         val bodyKeys = part.bodies.map { it.first }
-        // 模型拒绝生成（「无法生成该内容」）不是额度问题，等冷却重来还是会被拒，
+        // 模型拒绝生成（「无法生成该内容」）不是额度问题，原样重发还是会被拒，
         // 所以按通道拆开发一次：实机日志里七段三千九百字整批被拒，拆成两千二百字与一千七百字两批都过了。
         // 但拒答不往隔离集合里记：隔离的语义是「这批内容挤不进一个请求、必须各走各的」，
         // 被拒的这批原文在拆发成功后已经写进缓存，再记一遍只会让它们以后永远被踢出合批、多花名额。
         val refused = !misaligned && isContentRefusal(error)
-        if (!refused && tightQuota(settings)) {
-            if (shortKeys.isNotEmpty()) shortStatus.fail(shortKeys)
-            if (bodyKeys.isNotEmpty()) bodyStatus.fail(bodyKeys)
-            return
-        }
+        if (!refused && tightQuota(settings)) return
         if (part.shorts.isNotEmpty()) {
             // 被拒的短文本不能原样整批再撞一次：同一份请求重发，模型基本照样拒。
             // 按十六条、六百字拆成两小批，内容变了才有过关机会。
@@ -1755,7 +1683,7 @@ object AutoTranslate {
                 }.getOrNull()
                 // 补救这一批还是被拒：三千字这个尺寸要再折一半才过得去。
                 // 5.13.74 日志里三千九百五十二字整批被拒，补救拆成两千二百七十四字与一千六百七十字，
-                // 小的那批过了、两千二百七十四字那批又被拒；那批内容没进冷却，界面下一窗整块重发
+                // 小的那批过了、两千二百七十四字那批又被拒；那批内容不进隔离，界面下一窗整块重发
                 // 才成功，用户白等八十八秒。就地再折一半，同窗内就能把这段正文补上。
                 val stillRefused = refused && chunk.size > 1 &&
                     result?.exceptionOrNull()?.let { isContentRefusal(it) } == true
@@ -1896,12 +1824,10 @@ object AutoTranslate {
             label = label,
             sections = sources.size,
         ).getOrElse { error ->
-            shortStatus.fail(pendingKeys)
             return Result.failure(error)
         }
         val parts = splitSections(translated)
         if (parts.size != sources.size) {
-            shortStatus.fail(pendingKeys)
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
@@ -1920,7 +1846,6 @@ object AutoTranslate {
             persistShort(rows, source)
         }
         if (result.isNotEmpty()) bumpRevision()
-        shortStatus.succeed(pendingKeys)
         return Result.success(result)
     }
 
@@ -1971,7 +1896,6 @@ object AutoTranslate {
                     cachedBodyTextBySource(source) == null &&
                     cachedShortTextBySource(source) == null
             }
-            .filter { (key, _) -> !bodyStatus.coolingDown(key, settings.failureCooldownMillis) }
             .filter { (_, source) -> needsTranslation(source) }
             .distinctBy { it.first }
         if (pending.isEmpty()) return Result.success(emptyMap())
@@ -2012,7 +1936,7 @@ object AutoTranslate {
         return try {
             val whole = runBodyBatch(client, settings, pending, pendingKeys, priority, label)
             if (whole.isSuccess || pending.size <= 1) return whole
-            // 额度很紧：拆半与逐条补翻都要再花名额，先认这次失败，冷却过后由界面重来
+            // 额度很紧：拆半与逐条补翻都要再花名额，先认这次失败，由界面下次重来
             if (tightQuota(settings)) return whole
             val half = pending.size / 2
             val merged = LinkedHashMap<String, String>()
@@ -2102,12 +2026,10 @@ object AutoTranslate {
             label = label,
             sections = sources.size,
         ).getOrElse { error ->
-            bodyStatus.fail(pendingKeys)
             return Result.failure(error)
         }
         val parts = splitSections(translated)
         if (parts.size != sources.size) {
-            bodyStatus.fail(pendingKeys)
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
@@ -2126,11 +2048,6 @@ object AutoTranslate {
             persistLong(rows, source)
         }
         if (result.isNotEmpty()) bumpRevision()
-        // 只把真正翻到的键记为成功：一条请求里成了一半时，剩下的那些仍算失败，
-        // 上层才能把漏掉的几条挑出来重发，而不是整批记成功让它们继续挂原文
-        bodyStatus.succeed(result.keys.toList())
-        val untouched = pendingKeys.filter { key -> result[key] == null }
-        if (untouched.isNotEmpty()) bodyStatus.fail(untouched)
         return Result.success(result)
     }
 

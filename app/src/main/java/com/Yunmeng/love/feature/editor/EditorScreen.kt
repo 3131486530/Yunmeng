@@ -429,6 +429,8 @@ fun EditorScreen(
                 title = stringResource(R.string.editor_word_count, wordCount),
                 subtitle = null,
                 onBack = leaveEditor,
+                // 写稿时不看翻译额度，标题行只放字数与撤销重做这类编辑动作
+                showQuotaChip = false,
                 actions = {
                     EditorIconButton(
                         icon = Icons.AutoMirrored.Filled.Undo,

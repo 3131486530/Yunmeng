@@ -38,6 +38,8 @@ import com.Yunmeng.love.R
  *
  * @param onBack 为 null 时不显示返回按钮（根页面使用）
  * @param subtitle 可选的第二行小字说明
+ * @param showQuotaChip 是否在标题行右侧显示翻译额度牌：书架、章节编辑器与阅读模式这些
+ * 沉浸窗口里不看额度，用它们自己的动作按钮占满这一行。
  */
 @Composable
 internal fun KakuyomuCompactTopBar(
@@ -48,6 +50,7 @@ internal fun KakuyomuCompactTopBar(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     actions: @Composable () -> Unit = {},
+    showQuotaChip: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     // 状态栏区域与顶栏同色：顶栏自身绘制完成后，再用同色块向上覆盖状态栏那一段。
@@ -103,7 +106,10 @@ internal fun KakuyomuCompactTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // 额度牌挂在全站统一头部上：翻得慢的时候能直接看到还剩几次、还要等几秒，
                             // 页面的 actions 仍排在其右侧，不改变原有按钮位置。
-                            TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
+                            // 书架、章节编辑器与阅读模式传 showQuotaChip = false，这些页面不看额度。
+                            if (showQuotaChip) {
+                                TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
+                            }
                             actions()
                         }
                     }

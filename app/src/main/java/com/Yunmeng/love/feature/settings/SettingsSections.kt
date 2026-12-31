@@ -749,21 +749,6 @@ internal fun TranslateSection(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = translateDraft.failureCooldownSeconds.toString(),
-                onValueChange = translateViewModel::setFailureCooldownSeconds,
-                label = { Text(text = stringResource(R.string.settings_translate_cooldown)) },
-                supportingText = {
-                    Text(text = stringResource(R.string.settings_translate_cooldown_hint))
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
             val translateBusy = translateStatus is TranslateStatus.Running ||
                 translateStatus is TranslateStatus.Queued
             Spacer(modifier = Modifier.height(8.dp))

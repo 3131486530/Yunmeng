@@ -622,6 +622,8 @@ private fun ReaderTopBar(
 ) {
     KakuyomuCompactTopBar(
         title = title,
+        // 阅读模式顶栏不显示翻译额度牌：读书时这一行只留返回、朗读与目录
+        showQuotaChip = false,
         // 顶栏吃掉落在自己身上的触摸，避免点击穿透到正文被当成翻页。
         modifier = modifier.consumeReaderOverlayTouches(),
         onBack = onBack,

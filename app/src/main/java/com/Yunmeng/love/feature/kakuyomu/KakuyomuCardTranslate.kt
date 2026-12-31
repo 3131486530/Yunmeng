@@ -325,23 +325,15 @@ private fun TranslationStatusNotice(
     items: List<Pair<String, String>>,
 ) {
     val statusRevision = AutoTranslate.statusRevision.intValue
-    val cooldownSeconds = settings?.failureCooldownSeconds ?: TranslateSettings.DEFAULT_FAILURE_COOLDOWN_SECONDS
-    val cooldownMillis = cooldownSeconds.coerceAtLeast(0) * 1000L
-    val failed = remember(statusRevision, cooldownMillis) {
-        AutoTranslate.hasRecentFailure(cooldownMillis)
-    }
     // 只看这一页还有没有该翻没翻的条目：别的页面排队、或者这页本来就全是中文，
-    // 都不该在顶上挂着「正在翻译」。
-    val running = remember(statusRevision, cooldownMillis, items, failed) {
-        !failed && AutoTranslate.hasUntranslatedShort(items, cooldownMillis)
+    // 都不该在顶上挂着「正在翻译」。失败不再单独记状态，也不再冷却这段时间。
+    val running = remember(statusRevision, items) {
+        AutoTranslate.hasUntranslatedShort(items)
     }
     val text = when {
         settings == null -> null
         !settings.configured -> stringResource(R.string.translate_status_unconfigured)
         running -> stringResource(R.string.translate_status_running)
-        failed && cooldownSeconds > 0 ->
-            stringResource(R.string.translate_status_failed_cooldown, cooldownSeconds)
-        failed -> stringResource(R.string.translate_status_failed)
         else -> null
     }
     if (text == null) return

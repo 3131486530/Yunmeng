@@ -336,6 +336,8 @@ private fun BookshelfTopBar(
 ) {
     KakuyomuCompactTopBar(
         title = if (batchMode) stringResource(R.string.bookshelf_selected_count, selectedCount) else stringResource(R.string.bookshelf_title),
+        // 书架是常用页面，顶部只留书名与批量操作，不显示翻译额度牌
+        showQuotaChip = false,
         actions = {
             if (batchMode) {
                                 EditorIconButton(

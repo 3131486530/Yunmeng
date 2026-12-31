@@ -113,16 +113,6 @@ class TranslateSettingsViewModel(
         resetStatus()
     }
 
-    /** 失败冷却秒数：只接受纯数字，0 表示失败后立刻可以重试。 */
-    fun setFailureCooldownSeconds(value: String) {
-        val digits = value.filter { it.isDigit() }.take(4)
-        val parsed = digits.toIntOrNull() ?: 0
-        _draft.value = _draft.value.copy(
-            failureCooldownSeconds = parsed.coerceIn(0, TranslateSettings.MAX_FAILURE_COOLDOWN_SECONDS),
-        )
-        resetStatus()
-    }
-
     fun saveAndTest() {
         val settings = _draft.value
         if (!settings.configured) {
