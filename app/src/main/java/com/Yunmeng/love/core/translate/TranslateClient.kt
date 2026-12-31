@@ -114,8 +114,17 @@ class TranslateClient(
         label: String = "",
         /** 这次请求装了几段内容。 */
         sections: Int = 1,
+        /**
+         * 这批内容的原文净字数：合批时会加编号行与分隔行，[text] 的长度比真正的内容长。
+         *
+         * 日志里的「字」一律按这个数写，和标签上的字数同一个口径；不传就退回 [text] 的长度。
+         */
+        sourceChars: Int = -1,
     ): Result<String> {
         val source = text.trim()
+        // 日志里的「字」按原文净字数记：以前记的是合并串长度，含编号与分隔行，
+        // 同一块在标签上一个数、在行内另一个数，对不上账
+        val charsForLog = if (sourceChars > 0) sourceChars else source.length
         if (source.isEmpty()) return Result.failure(TranslateException("没有可翻译的内容"))
         if (!settings.configured) {
             return Result.failure(
@@ -137,7 +146,7 @@ class TranslateClient(
                     tag,
                     pageTag,
                     sections,
-                    source.length,
+                    charsForLog,
                     priority,
                     0L,
                     0L,
@@ -162,7 +171,7 @@ class TranslateClient(
                 label = tag,
                 page = pageTag,
                 sections = sections,
-                chars = source.length,
+                chars = charsForLog,
                 priority = priority,
                 windowSerial = slot.windowSerial,
                 requestedAtMillis = requestedAtWall,
@@ -183,7 +192,7 @@ class TranslateClient(
                         label = tag,
                         page = pageTag,
                         sections = sections,
-                        chars = source.length,
+                        chars = charsForLog,
                         priority = priority,
                         waitMillis = slotAt - requestedAt,
                         costMillis = SystemClock.elapsedRealtime() - slotAt,

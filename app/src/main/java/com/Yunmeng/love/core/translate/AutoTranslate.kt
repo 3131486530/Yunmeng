@@ -409,6 +409,23 @@ object AutoTranslate {
     private const val MIN_REFILL_CHARS = 12
 
     /**
+     * 本窗还剩这么多席时，一两条零星漏段也补。
+     *
+     * 零星不补的判据是「几个字不值得占一窗一个名额」，但名额本就要作废时这句话反过来了：
+     * 5.13.90 实机 #11/#12/#19 各漏一两条，日志写「零星未补」，那几席随后照样空转。
+     * 剩余够多就补一次，补不回来也不亏；剩余不多仍不补，把席位留给真正在等的内容。
+     */
+    private const val REFILL_LOOSE_REMAINING = 4
+
+    /**
+     * 「在飞」登记的存活时间：比一次请求最长耗时再长一点。
+     *
+     * 到点自动失效，不靠成对登记与注销：请求被取消、抛异常、走进补救分支都留不下永久挡板，
+     * 最坏只是漏挡一次重复提交（内容没翻成时由界面重排再来）。
+     */
+    private const val INFLIGHT_TTL_MILLIS = 90_000L
+
+    /**
      * 原文回显里，单条多长以内、最多几条可以按「同形免翻」收尾。
      *
      * 以前是给整批一个额度（5%、最少 2 条）：作品详情 20 条短章名漏 4 条，4 超过 maxOf(2,1)=2，
@@ -1608,14 +1625,17 @@ object AutoTranslate {
             val partChars = part.shorts.sumOf { it.second.length } + part.bodies.sumOf { it.second.length }
             // 大块档位是「允许切到多大」，不代表这块真装了大块：五段八十二字的小微批也走同一档，
             // 打上「整屏」就会被当成一万三千字那一刀（5.13.89 实机 #8 正是这样被误读的）。
-            // 段数与字数都在小微批口径内就标「小批」，块尾一律附本块字数，一眼看清这块到底装了多少。
+            // 段数与字数都在小微批口径内就标「小批」。
+            // 块尾不再附字数：装批时的净字数与真正发出去的字数会因跳过已缓存而对不上，
+            // 同一个块在日志里出现两个「字」没法对账。字数统一由 sendMergedPart 按实发原文净字数写，
+            // 这里只管分档。
             val tag = when {
                 level >= 2 && part.size <= MERGE_TINY_SECTIONS && partChars <= MERGE_TINY_CHARS ->
-                    "合批·$origin 小批 ${partChars}字"
-                level >= 2 -> "合批·$origin 整屏 ${partChars}字"
-                level == 1 -> "合批·$origin 大块 ${partChars}字"
-                parts.size == 1 -> "合批·$origin ${partChars}字"
-                else -> "合批·$origin 块${index + 1}/${parts.size} ${partChars}字"
+                    "合批·$origin 小批"
+                level >= 2 -> "合批·$origin 整屏"
+                level == 1 -> "合批·$origin 大块"
+                parts.size == 1 -> "合批·$origin"
+                else -> "合批·$origin 块${index + 1}/${parts.size}"
             }
             sendables += MergedSend(part, priority && index == 0, tag, level)
         }
@@ -1780,6 +1800,41 @@ object AutoTranslate {
      * 合批只省请求，不改变任何一类内容落在哪一层缓存、进哪个 kind 的库表：
      * 短文本写短文本缓存与短文本原文索引，正文写正文缓存与正文原文索引。
      */
+    /** 正在飞的原文指纹 → 登记时刻。只给合批用：合批是同一段内容被重复提交的高发路径。 */
+    private val inflightSources = HashMap<String, Long>()
+
+    /** 这段原文是不是已经在别的合批请求里飞着。 */
+    private fun sourceInFlight(source: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return synchronized(inflightSources) {
+            val at = inflightSources[source]
+            when {
+                at == null -> false
+                now - at > INFLIGHT_TTL_MILLIS -> {
+                    inflightSources.remove(source)
+                    false
+                }
+                else -> true
+            }
+        }
+    }
+
+    /** 请求回来了：把这几段原文从在飞表里去掉。 */
+    private fun clearSourcesInFlight(sources: List<String>) {
+        synchronized(inflightSources) {
+            sources.forEach { inflightSources.remove(it) }
+        }
+    }
+
+    /** 请求已经发出：把这批原文登记成在飞，[INFLIGHT_TTL_MILLIS] 后自动失效。 */
+    private fun markSourcesInFlight(sources: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(inflightSources) {
+            inflightSources.entries.removeAll { now - it.value > INFLIGHT_TTL_MILLIS }
+            sources.forEach { inflightSources[it] = now }
+        }
+    }
+
     private suspend fun sendMergedPart(
         client: TranslateClient,
         settings: TranslateSettings,
@@ -1799,28 +1854,38 @@ object AutoTranslate {
         // 这期间同屏别的块可能已经把这批内容翻好写进缓存了。实机日志里企划列表两条
         // 「短9/正0 段=9 字=346」相隔十五秒各花一个名额，发的是同一屏同一批标题：
         // 装批时两处都还没有缓存，真正发出去时都已经有了。发出前再核一遍，命中就不再花名额。
-        val doneShorts = part.shorts.filter { (key, source) -> translatedAlready(key, source, isBody = false) }
-        val doneBodies = part.bodies.filter { (key, source) -> translatedAlready(key, source, isBody = true) }
+        // 已经在飞的原文不再重复提交：实机日志里企划列表三点一秒内连发三条
+        // （#14 整屏、#15 首屏块、#16 整屏），发出前只查了缓存、没查在飞，
+        // 第一条还没回来时同一批标题又发了一遍。在飞按原文指纹挡，命中就按完成收尾交给界面重排。
+        val busyShorts = part.shorts.filter { (_, source) -> sourceInFlight(source) }
+        val busyBodies = part.bodies.filter { (_, source) -> sourceInFlight(source) }
+        val skippedBusy = busyShorts.size + busyBodies.size
+        val pending = if (skippedBusy == 0) {
+            part
+        } else {
+            shortStatus.end(busyShorts.map { it.first })
+            bodyStatus.end(busyBodies.map { it.first })
+            MergedPart(
+                shorts = part.shorts.filterNot { it in busyShorts },
+                bodies = part.bodies.filterNot { it in busyBodies },
+            )
+        }
+        if (pending.size == 0) return
+        val doneShorts = pending.shorts.filter { (key, source) -> translatedAlready(key, source, isBody = false) }
+        val doneBodies = pending.bodies.filter { (key, source) -> translatedAlready(key, source, isBody = true) }
         if (doneShorts.isNotEmpty() || doneBodies.isNotEmpty()) {
             // 已经翻好的按完成收尾：界面照缓存渲染，状态不能卡在排队中
             shortStatus.end(doneShorts.map { it.first })
             bodyStatus.end(doneBodies.map { it.first })
         }
         val live = MergedPart(
-            shorts = part.shorts.filterNot { it in doneShorts },
-            bodies = part.bodies.filterNot { it in doneBodies },
+            shorts = pending.shorts.filterNot { it in doneShorts },
+            bodies = pending.bodies.filterNot { it in doneBodies },
         )
         if (live.size == 0) return
         // 装批到真正发出之间被同屏别的块翻好、这里跳过没送的条数。
         // 以前只体现在「短X/正Y」比入队时小，谁也说不清是没提交还是跳过了。
-        val skippedCached = part.size - live.size
-        // 日志标签一处定义、三处复用：标签加了后缀而备注还用旧串，备注就永远挂不到那一行上。
-        val batchLabel = buildString {
-            append(tag).append(" 短").append(live.shorts.size).append("/正").append(live.bodies.size)
-            if (skippedCached > 0) {
-                append(" 跳过").append(skippedCached).append("条已缓存")
-            }
-        }
+        val skippedCached = pending.size - live.size
         // 同一段原文可能既当短文本、又当正文提交过：只翻一次，译文回写给两个通道各自的键
         val targets = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
         live.shorts.forEach { (key, source) ->
@@ -1831,6 +1896,23 @@ object AutoTranslate {
         }
         val sources = targets.keys.toList()
         if (sources.isEmpty()) return
+        // 从这一刻起这段原文算在飞：后面再装到同一段内容的合批会把它跳过
+        markSourcesInFlight(sources)
+        // 日志标签一处定义、三处复用：标签加了后缀而备注还用旧串，备注就永远挂不到那一行上。
+        // 字数写实发原文净字数，行内「字=」也是同一个数（见 client.translate 的 sourceChars）：
+        // 5.13.90 日志里 #16 标签写 2501 字、行内写 2603 字，差的就是编号行与分隔行，
+        // 看日志的人只能猜哪个是原文。
+        val liveChars = sources.sumOf { it.length }
+        val batchLabel = buildString {
+            append(tag).append(' ').append(liveChars).append("字")
+            append(" 短").append(live.shorts.size).append("/正").append(live.bodies.size)
+            if (skippedCached > 0) {
+                append(" 跳过").append(skippedCached).append("条已缓存")
+            }
+            if (skippedBusy > 0) {
+                append(" 跳过").append(skippedBusy).append("条在飞")
+            }
+        }
         val shortKeys = live.shorts.map { it.first }
         val bodyKeys = live.bodies.map { it.first }
         shortStatus.begin(shortKeys)
@@ -1877,8 +1959,12 @@ object AutoTranslate {
             priority = priority,
             label = batchLabel,
             sections = sources.size,
+            sourceChars = liveChars,
             onReply = { reason, _ -> finishReason = reason },
         )
+        // 请求已经回来（成功、失败、被截都算）：这段原文不再算在飞，
+        // 失败时下一次重排能立刻重来，不用等登记过期
+        clearSourcesInFlight(sources)
         val truncated = finishReason.equals("length", ignoreCase = true)
         // 要了 8,192 还是被截，说明服务端不按这个上限给：把整屏降到它能装下的量，别让尾部每次都白丢
         var lowered = false
@@ -2072,8 +2158,10 @@ object AutoTranslate {
             val missedScope = missed.toHashSet()
             val missedChars = (live.shorts.filter { it.second in missedScope } +
                 live.bodies.filter { it.second in missedScope }).sumOf { it.second.length }
+            // 本窗剩余席位够多时，一两条零星漏段也补：这几席本来就要作废，攥着不用才是净亏
+            val looseRefill = quotaRemaining() >= REFILL_LOOSE_REMAINING
             val worthRefill = missed.isNotEmpty() &&
-                (missed.size >= 3 || missedChars >= REFILL_MIN_CHARS)
+                (missed.size >= 3 || missedChars >= REFILL_MIN_CHARS || looseRefill)
             // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
             // 还是缓存写对了而界面没读出来（标注全是「未生效」而界面照样有译文，问题就在显示侧）
             TranslateUsageLog.annotate(
@@ -2103,9 +2191,15 @@ object AutoTranslate {
                         // 现在只写候选条数，实发几条由补漏那一步回来再补一句「补漏实况」。
                         if (worthRefill) {
                             append("·补漏候选").append(missed.size).append("条")
+                            // 一两条也补的来历写出来：本窗余几席，一看就知道是不是拿作废席位换的
+                            if (missed.size < 3 && missedChars < REFILL_MIN_CHARS) {
+                                append("（本窗余").append(quotaRemaining()).append("席）")
+                            }
                         } else {
                             append("·零星未补（不足3段且低于")
-                                .append(MIN_REFILL_CHARS).append("字）")
+                                .append(REFILL_MIN_CHARS).append("字、本窗余")
+                                .append(quotaRemaining()).append("席不足")
+                                .append(REFILL_LOOSE_REMAINING).append("）")
                         }
                     }
                     if (missed.isNotEmpty()) {
@@ -3324,8 +3418,10 @@ object AutoTranslate {
      * 3963 字就切成一八零零 + 一八零零两块并发，等最慢一块的时间近乎减半，名额一分不多花。
      */
     private fun splitEpisodeChunks(body: String): List<String> {
-        // 阈值仍是「一块二」：三千字出头的话整块翻，不为省几秒白花名额
-        if (body.length <= EPISODE_CHUNK_CHARS * 6 / 5) return listOf(body)
+        // 阈值从「一块二」收到「一块」：三千三百字那话按一块二仍整块翻，
+        // 5.13.90 实机 #45 三千二百七十四字一块发了十点零秒；切两块并发等最慢那块约五六秒，
+        // 只多花一个名额。三千字以内仍整块翻，不为几秒白花席位。
+        if (body.length <= EPISODE_CHUNK_CHARS) return listOf(body)
         // 单行过长先硬拆：不先拆的话等额切也切不动它，一块里仍会塞进一整段超长文
         val lines = body.lines().flatMap { line ->
             if (line.length <= EPISODE_CHUNK_CHARS) listOf(line) else line.chunked(EPISODE_CHUNK_CHARS)
