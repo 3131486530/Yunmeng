@@ -11,6 +11,7 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.core.database.entity.NovelEntity
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
@@ -1368,6 +1369,64 @@ class EditorViewModel(
         reseatActive(cursor)
     }
 
+    // ---- 目录侧滑栏：作品信息、章节列表与手动排序 ----
+
+    /** 侧滑目录顶部要显示的作品名与统计，直接读元信息表，不经过正文。 */
+    val novel: StateFlow<NovelEntity?> = novelDao.observeById(novelId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    /** 侧滑目录里的章节列表：与创作台同源的查询，顺序即 position。 */
+    val chapters: StateFlow<List<ChapterEntity>> = chapterDao.observeByNovel(novelId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /**
+     * 长按拖动后的落位：把第 fromIndex 章移动到 toIndex。
+     *
+     * 位置列有 `(novel_id, position)` 唯一索引，整批重排分两段写：
+     * 先全部落到负数临时区，再落到 0..n，中途不会撞上还被占用的序号。
+     * 只有拖动结束时写一次，拖动过程中不动数据库，避免列表边拖边闪。
+     */
+    fun moveChapter(fromIndex: Int, toIndex: Int) {
+        val list = chapters.value
+        if (fromIndex == toIndex) return
+        if (fromIndex !in list.indices || toIndex !in list.indices) return
+        val ordered = ArrayList<ChapterEntity>(list.size)
+        ordered += list
+        val moved = ordered.removeAt(fromIndex)
+        ordered.add(toIndex, moved)
+        val ids = ordered.map { it.id }
+        viewModelScope.launch {
+            writeMutex.withLock {
+                ids.forEachIndexed { index, id ->
+                    chapterDao.updatePosition(id, ORDER_TEMP_BASE - index)
+                }
+                ids.forEachIndexed { index, id ->
+                    chapterDao.updatePosition(id, index)
+                }
+            }
+            refreshNovelStats(System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * 目录里删除章节：与创作台一致，移入回收站而不是物理删除。
+     *
+     * 删完回调一次，由页面决定是切到别的章节还是新建一章，ViewModel 不碰导航。
+     */
+    fun deleteChapter(targetId: Long, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            val current = chapterDao.findMetaIncludingDeleted(targetId)
+            if (current == null || current.deletedAt != 0L) {
+                onDeleted()
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            chapterDao.markDeleted(targetId, chapterDao.minPosition(novelId) - 1, now)
+            refreshNovelStats(now)
+            onDeleted()
+        }
+    }
+
     // ---- 新建章节与标题 ----
 
     /**
@@ -1527,6 +1586,12 @@ class EditorViewModel(
 
         /** 片间重叠上限：查询词很长时最多留这么多字符的重叠，跨片命中不漏。 */
         const val FIND_OVERLAP_MAX = 16_384
+
+        /**
+         * 拖动排序的临时位置区基准：先整批挪到比任何真实序号都小的负值，
+         * 再整批落到 0..n，绕开 (novel_id, position) 唯一索引。
+         */
+        const val ORDER_TEMP_BASE = -1_000_000
 
         /** 分片整理的单片字数：一片整理完立刻换进块模型，峰值内存只与片长有关。 */
         const val FORMAT_CHUNK_CHARS = 65_536

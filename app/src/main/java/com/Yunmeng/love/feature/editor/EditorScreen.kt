@@ -64,12 +64,15 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardReturn
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -140,6 +143,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
@@ -246,6 +250,11 @@ fun EditorScreen(
         .collectAsStateWithLifecycle(initialValue = ParagraphFormatSettings())
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    // 目录侧滑栏：只从左侧向右滑或点顶栏目录图标打开，正文手势不受影响
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val directoryChapters by viewModel.chapters.collectAsStateWithLifecycle()
+    val directoryNovel by viewModel.novel.collectAsStateWithLifecycle()
+    var pendingDeleteChapter by remember { mutableStateOf<ChapterEntity?>(null) }
     // 正文按块摊在 LazyColumn 上，滚动状态由列表持有；
     // 顶层只拿它记断点位置，不读每帧变化，敲字时这一层不跟着重组
     val listState = rememberLazyListState()
@@ -500,6 +509,40 @@ fun EditorScreen(
     val titleCanUndo by viewModel.titleCanUndo.collectAsStateWithLifecycle()
     val titleCanRedo by viewModel.titleCanRedo.collectAsStateWithLifecycle()
 
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        // 沉浸写作时禁掉手势，避免误触；正常模式只认从左边框向右滑
+        gesturesEnabled = !minimalMode,
+        drawerContent = {
+            ModalDrawerSheet {
+                EditorChapterDrawer(
+                    novelTitle = directoryNovel?.title.orEmpty(),
+                    chapterCount = directoryNovel?.chapterCount ?: directoryChapters.size,
+                    totalWords = directoryNovel?.wordCount ?: 0,
+                    chapters = directoryChapters,
+                    currentChapterId = chapterId,
+                    onOpenChapter = { targetId ->
+                        scope.launch { drawerState.close() }
+                        if (targetId != chapterId) onOpenChapter(targetId)
+                    },
+                    onDeleteChapter = { target -> pendingDeleteChapter = target },
+                    onMoveChapter = viewModel::moveChapter,
+                    onNewChapter = {
+                        scope.launch { drawerState.close() }
+                        viewModel.createChapter(onCreated = onOpenChapter)
+                    },
+                    onOpenOutline = {
+                        scope.launch { drawerState.close() }
+                        onOpenOutline()
+                    },
+                    onOpenGraph = {
+                        scope.launch { drawerState.close() }
+                        onOpenGraph()
+                    },
+                )
+            }
+        },
+    ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -528,9 +571,9 @@ fun EditorScreen(
 
                     if (!minimalMode) {
                         EditorIconButton(
-                            icon = Icons.Filled.MenuBook,
-                            label = stringResource(R.string.editor_read_chapter),
-                            onClick = onReadChapter,
+                            icon = Icons.AutoMirrored.Filled.List,
+                            label = stringResource(R.string.editor_toc),
+                            onClick = { scope.launch { drawerState.open() } },
                         )
                     }
                     if (!minimalMode) Box {
@@ -895,6 +938,43 @@ fun EditorScreen(
                 onNotice = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
             )
         }
+    }
+    }
+
+    val deleteTarget = pendingDeleteChapter
+    if (deleteTarget != null) {
+        ExpressiveAlertDialog(
+            onDismissRequest = { pendingDeleteChapter = null },
+            title = { Text(text = stringResource(R.string.writer_delete_chapter)) },
+            text = {
+                val targetTitle = deleteTarget.title.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.novel_untitled)
+                Text(text = stringResource(R.string.writer_delete_chapter_message, targetTitle))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteChapter = null
+                    viewModel.deleteChapter(deleteTarget.id) {
+                        // 删掉的正是当前章：切到剩下最近的一章，一章不剩就现建一章，页面不空转
+                        if (deleteTarget.id == chapterId) {
+                            val next = directoryChapters.firstOrNull { it.id != deleteTarget.id }
+                            if (next != null) {
+                                onOpenChapter(next.id)
+                            } else {
+                                viewModel.createChapter(onCreated = onOpenChapter)
+                            }
+                        }
+                    }
+                }) {
+                    Text(text = stringResource(R.string.action_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteChapter = null }) {
+                    Text(text = stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 
     if (showNameGen) {

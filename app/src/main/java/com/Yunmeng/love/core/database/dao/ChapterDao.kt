@@ -20,6 +20,15 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ChapterDao {
 
+    /**
+     * 改写章节在作品内的位置，拖动手动排序用。
+     *
+     * `(novel_id, position)` 是唯一索引，逐行直接写到目标序号会在中途撞上还被占用的位置，
+     * 所以调用方先整批落到负数临时区，再整批落到 0..n。
+     */
+    @Query("UPDATE chapters SET position = :position WHERE id = :id")
+    suspend fun updatePosition(id: Long, position: Int)
+
     /** 全书章节元信息，正文列用空串占位，避免列表查询把正文读进游标。 */
     @Query("SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 ORDER BY novel_id ASC, position ASC")
     fun observeAllMeta(): Flow<List<ChapterEntity>>

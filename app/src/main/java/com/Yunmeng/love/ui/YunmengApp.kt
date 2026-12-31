@@ -49,6 +49,7 @@ import com.Yunmeng.love.feature.recycle.RecycleBinScreen
 import com.Yunmeng.love.feature.search.SearchScreen
 import com.Yunmeng.love.feature.settings.SettingsScreen
 import com.Yunmeng.love.feature.stats.StatsScreen
+import com.Yunmeng.love.feature.workspace.NovelEntryScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
 import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.CompactBottomBar
@@ -122,7 +123,7 @@ fun YunmengApp() {
                 entryProvider<NavKey> {
                 entry<Route.Bookshelf> {
                     BookshelfScreen(
-                        onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) },
+                        onOpenNovel = { novelId -> backStack.add(Route.NovelEntry(novelId)) },
                         onOpenStats = { backStack.add(Route.Stats) },
                         onOpenRecycle = { backStack.add(Route.Recycle) },
                         onOpenSettings = { backStack.add(Route.Settings) },
@@ -337,7 +338,7 @@ fun YunmengApp() {
                     )
                 }
                 entry<Route.Workspace> {
-                    WorkspaceScreen(onOpenNovel = { novelId -> backStack.add(Route.Writer(novelId)) })
+                    WorkspaceScreen(onOpenNovel = { novelId -> backStack.add(Route.NovelEntry(novelId)) })
                 }
                 entry<Route.ReaderHome> {
                     ReaderScreen(onOpenNovel = { novelId -> backStack.add(Route.Reader(novelId)) })
@@ -350,6 +351,17 @@ fun YunmengApp() {
                         onBack = { backStack.removeLastOrNull() },
                     )
                 }
+                entry<Route.NovelEntry>(clazzContentKey = { it.toString() }) { key ->
+                    val novelId = key.novelId ?: 0L
+                    NovelEntryScreen(
+                        novelId = novelId,
+                        onEnterChapter = { targetNovelId, targetChapterId ->
+                            // 中转页自己换成编辑器：返回键从编辑器直接回书架，不会退回中转页再跳一次
+                            backStack.replaceTop(Route.Editor(novelId = targetNovelId, chapterId = targetChapterId))
+                        },
+                        onBack = { backStack.removeLastOrNull() },
+                    )
+                }
                 entry<Route.Writer>(clazzContentKey = { it.toString() }) { key ->
                     val novelId = key.novelId ?: 0L
                     WriterScreen(
@@ -357,9 +369,6 @@ fun YunmengApp() {
                         onBack = { backStack.removeLastOrNull() },
                         onOpenChapter = { chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
-                        },
-                        onReadChapter = { chapterId ->
-                            backStack.add(Route.Reader(novelId = novelId, chapterId = chapterId))
                         },
                         onOpenOutline = { backStack.add(Route.Outline(novelId = novelId)) },
                         onOpenGraph = { backStack.add(Route.Graph(novelId = novelId)) },
@@ -460,7 +469,7 @@ private fun NavKey.pageLabel(): String = when (this) {
     is Route.KakuyomuUserEventDetail -> "企划详情"
     is Route.KakuyomuPublication -> "书籍详情"
     is Route.Reader, is Route.ReaderHome -> "阅读器正文"
-    is Route.Writer, is Route.Workspace -> "写作台"
+    is Route.Writer, is Route.Workspace, is Route.NovelEntry -> "写作台"
     is Route.Outline -> "大纲"
     is Route.Graph -> "图谱"
     is Route.Editor -> "编辑器"

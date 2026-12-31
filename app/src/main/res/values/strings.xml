@@ -744,6 +744,7 @@
     <string name="editor_find_no_match">没有匹配结果</string>
     <string name="editor_toc">目录</string>
     <string name="editor_read_chapter">阅读本章</string>
+    <string name="editor_chapter_drag_hint">长按章节可拖动调整顺序</string>
     <string name="editor_style_add">导入字体</string>
     <string name="editor_style_font_delete">删除字体</string>
     <string name="editor_style_font_delete_hint">点击右侧删除按钮可移除导入的字体</string>

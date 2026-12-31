@@ -7,6 +7,7 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.text.ChapterTitleRule
 import java.io.InputStream
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +75,12 @@ class BookshelfViewModel(
         }
     }
 
-    fun createNovel(title: String, author: String = "", cover: (() -> InputStream?)? = null) {
+    fun createNovel(
+        title: String,
+        author: String = "",
+        cover: (() -> InputStream?)? = null,
+        onCreated: (Long) -> Unit = {},
+    ) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -94,6 +100,9 @@ class BookshelfViewModel(
                     updatedAt = now,
                 ),
             )
+            // 新建作品默认带好第一章：从书架点进来就能直接写，不必先手动建章
+            val seeded = seedFirstChapter(novelId = novelId, now = now)
+            if (seeded) onCreated(novelId)
             // 没选封面就用内置默认封面
             val source = cover ?: defaultCover ?: return@launch
             val name = coverStore.save(novelId = novelId, previous = null, open = source)
@@ -103,6 +112,36 @@ class BookshelfViewModel(
             }
             novelDao.setCoverName(id = novelId, coverName = name, now = now)
         }
+    }
+
+    /**
+     * 新建作品时落下的第一章。
+     *
+     * 标题统一走 [ChapterTitleRule]，与创作台、编辑器的新建规则完全一致（「第1章 」）；
+     * 落库后把章节数与字数写回作品行，书架列表不用等进编辑器才显示统计。
+     */
+    private suspend fun seedFirstChapter(novelId: Long, now: Long): Boolean {
+        runCatching {
+            chapterDao.upsert(
+                ChapterEntity(
+                    novelId = novelId,
+                    title = ChapterTitleRule.nextTitle(emptyList()),
+                    content = "",
+                    position = 0,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }.onFailure { return false }
+        val novel = novelDao.findById(novelId) ?: return true
+        novelDao.update(
+            novel.copy(
+                chapterCount = chapterDao.countOf(novelId),
+                wordCount = chapterDao.totalWordCount(novelId),
+                updatedAt = now,
+            ),
+        )
+        return true
     }
 
     /**

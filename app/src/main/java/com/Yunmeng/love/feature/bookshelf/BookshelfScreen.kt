@@ -313,7 +313,13 @@ fun BookshelfScreen(
                     val open: () -> InputStream? = { context.contentResolver.openInputStream(picked) }
                     open
                 }
-                viewModel.createNovel(title = title, author = author, cover = coverProvider)
+                // 建好就落进第一章：新作品不再停在书架等第二次点击
+                viewModel.createNovel(
+                    title = title,
+                    author = author,
+                    cover = coverProvider,
+                    onCreated = { newNovelId -> onOpenNovel(newNovelId) },
+                )
                 dialogCoverUri = null
                 showCreateDialog = false
             },

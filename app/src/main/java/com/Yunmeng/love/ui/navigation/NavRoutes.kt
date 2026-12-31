@@ -54,6 +54,15 @@ sealed interface Route : NavKey {
     @Serializable
     data class Writer(val novelId: Long) : Route
 
+    /**
+     * 点开一部作品：不再先落到章节目录，而是直接进章节编辑器。
+     *
+     * 这个目的地只做「找第一章（没有就建第一章）」这一件事，找到后立刻跳到 Editor，
+     * 自己不留栈；目录改为编辑器内向右滑出的侧滑栏。
+     */
+    @Serializable
+    data class NovelEntry(val novelId: Long) : Route
+
     @Serializable
     data class Outline(val novelId: Long) : Route
 
