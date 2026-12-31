@@ -415,11 +415,32 @@ internal fun EditorLineRuleColor.labelRes(): Int = when (this) {
     EditorLineRuleColor.Muted -> R.string.editor_style_line_rule_color_muted
 }
 
-/** 常驻滚动条宽度，细到不抢正文又不至于看不见。 */
+/** 滚动条手指热区宽度：视觉只画几 dp，热区得给足，不然拖不住。 */
+internal const val SCROLL_BAR_TOUCH_WIDTH_DP = 14
+
+/** 滚动条轨道宽度：画一条淡底槽，滑块才有「在这条轨道上走」的方向感。 */
+internal const val SCROLL_BAR_TRACK_WIDTH_DP = 6
+
+/** 滚动条滑块常态宽度。 */
+internal const val SCROLL_BAR_THUMB_WIDTH_DP = 8
+
+/** 滚动条滑块被按住时的宽度：变粗表示抓住了。 */
+internal const val SCROLL_BAR_THUMB_DRAG_WIDTH_DP = 12
+
+/** 轨道底色不透明度：看得见槽，又不和正文抢。 */
+internal const val SCROLL_BAR_TRACK_ALPHA = 0.12f
+
+/** 滑块不透明度：常态就足够醒目。 */
+internal const val SCROLL_BAR_THUMB_ALPHA = 0.9f
+
+/** 旧版常驻滚动条宽度与不透明度：块列表已改自绘滚动条，这两个值留给单篇滚动条调用方。 */
 internal const val SCROLL_BAR_WIDTH_DP = 3
 
-/** 常驻滚动条不透明度，滚动到哪一眼能看到，静止时也不刺眼。 */
+/** 旧版常驻滚动条不透明度。 */
 internal const val SCROLL_BAR_ALPHA = 0.45f
+
+/** 滑块最短高度：短章节也要看得见、摸得着。 */
+internal const val SCROLL_BAR_MIN_THUMB_DP = 48
 
 /** 跨块选区按块铺底色时的透明度：看得见选到哪，又不盖住正文。 */
 internal const val SELECTION_FILL_ALPHA = 0.16f

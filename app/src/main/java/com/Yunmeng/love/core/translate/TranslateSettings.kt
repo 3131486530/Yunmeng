@@ -49,24 +49,35 @@ data class TranslateSettings(
         const val MAX_REQUESTS_PER_MINUTE = 600
 
         /**
-         * 内置默认风格要求：用户没写风格提示词时用它，行为与旧版提示词一致。
+         * 内置默认风格要求：用户没写风格提示词时用它，也是设置页编辑框的预填内容。
          *
-         * 只包含语气、断句、人名一致这类软要求，结构约束另由 [TranslateClient] 固定拼装。
+         * 只包含语气、断句、人称、专名一致这类软要求，结构约束另由 [TranslateClient] 固定拼装。
          */
         const val DEFAULT_STYLE_PROMPT =
+            "请以下列要求翻译：保留原文的段落划分与换行，不合并段落、不拆分句子。" +
+                "对话部分使用符合角色身份的日常口语，禁止书面腔、敬语体或翻译腔。" +
+                "根据上下文自然呈现角色的说话方式，不额外添加语气词。" +
+                "内心独白和吐槽不得拉长、扩写或添加修饰，严格对应原文长度。" +
+                "联系上下文正确使用人称代词，不擅自添加原文没有的代词。人名与专有名词前后统一。" +
+                "不添加原文没有的内容，不省略原文信息，不做总结或解释。" +
+                "只输出简体中文，不要附加任何说明。"
+
+        /**
+         * 旧版内置风格要求：老用户 DataStore 里存的还是这些句子，读到就换成新的默认值。
+         *
+         * 不换的话，改默认提示词只对全新安装生效，升级上来的用户编辑框里还是旧内容。
+         * 第一句是最早的版本，后面两句是「日本轻小说风格」版本，都是曾经的默认值。
+         */
+        const val LEGACY_STYLE_PROMPT =
+            "要求：保留原文的段落划分与换行，保留语气与断句，人名与专有名词前后一致。"
+
+        /** 「日本轻小说风格」版本的默认风格要求，从它升级上来的用户同样换成新默认值。 */
+        const val LEGACY_STYLE_PROMPT_LIGHT_NOVEL =
             "以日本轻小说的风格进行翻译：保留原文的段落划分与换行，不合并段落、不拆分句子。" +
                 "对话部分保持口语化，体现角色性格和语气差异（如傲娇、冷淡、元气等）。" +
                 "内心独白和吐槽保持轻快、短促的节奏感。联系上下文正确使用人称代词，不擅自添加原文没有的代词。" +
                 "人名与专有名词前后统一。不添加原文没有的内容，不省略原文信息，不做总结或解释。" +
                 "只输出简体中文，不要附加任何说明。"
-
-        /**
-         * 旧版内置风格要求：老用户 DataStore 里存的还是这一句，读到就换成新的默认值。
-         *
-         * 不换的话，改默认提示词只对全新安装生效，升级上来的用户编辑框里还是旧内容。
-         */
-        const val LEGACY_STYLE_PROMPT =
-            "要求：保留原文的段落划分与换行，保留语气与断句，人名与专有名词前后一致。"
     }
 }
 
@@ -87,7 +98,7 @@ class TranslatePreferences(private val context: Context) {
                 ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
             stylePrompt = preferences[KEY_STYLE_PROMPT]
                 ?.trim()
-                ?.takeIf { it.isNotBlank() && it != TranslateSettings.LEGACY_STYLE_PROMPT }
+                ?.takeIf { it.isNotBlank() && it !in LEGACY_STYLE_PROMPTS }
                 ?: TranslateSettings.DEFAULT_STYLE_PROMPT,
         )
     }
@@ -107,6 +118,12 @@ class TranslatePreferences(private val context: Context) {
     }
 
     private companion object {
+        /** 历史上出现过的内置默认值，读到就换成当前默认，避免升级后编辑框还是旧文案。 */
+        val LEGACY_STYLE_PROMPTS = setOf(
+            TranslateSettings.LEGACY_STYLE_PROMPT,
+            TranslateSettings.LEGACY_STYLE_PROMPT_LIGHT_NOVEL,
+        )
+
         val KEY_ENDPOINT = stringPreferencesKey("endpoint")
         val KEY_API_KEY = stringPreferencesKey("api_key")
         val KEY_MODEL = stringPreferencesKey("model")
