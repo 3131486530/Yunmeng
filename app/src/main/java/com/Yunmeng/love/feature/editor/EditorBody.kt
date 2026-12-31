@@ -573,6 +573,8 @@ private fun EditorBlock(
     maxActiveHeight: Dp,
     /** 文本变化时上报光标是否停在块尾：章末滚底走这条通道，完全不依赖布局测量。 */
     onCaretAtEnd: (Boolean) -> Unit,
+    /** 新增换行或光标刚落到块尾时上报：只有它触发章末滚底。 */
+    onTailEdit: () -> Unit,
 ) {
     // 本块在整章里的起点：前缀和是 O(1)，这里直接读而不是缓存，
     // 前面块的字数一变后面的起点就跟着动，缓存的旧起点会把命中高亮画到别处
@@ -637,6 +639,7 @@ private fun EditorBlock(
                 layoutState = blockLayoutState,
                 maxHeight = maxActiveHeight,
                 onCaretAtEnd = onCaretAtEnd,
+                onTailEdit = onTailEdit,
             )
         } else {
             InactiveBlock(
