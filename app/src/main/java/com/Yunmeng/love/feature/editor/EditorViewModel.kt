@@ -1385,6 +1385,9 @@ class EditorViewModel(
      * 位置列有 `(novel_id, position)` 唯一索引，整批重排分两段写：
      * 先全部落到负数临时区，再落到 0..n，中途不会撞上还被占用的序号。
      * 只有拖动结束时写一次，拖动过程中不动数据库，避免列表边拖边闪。
+     *
+     * 位置落定后再按新顺序校正标题里的「第 N 章」序号：调换的是序号数字，
+     * 不是章节正文，所以第 1 章挪到第 3 位就改叫「第 3 章」，正文原样留在自己身上。
      */
     fun moveChapter(fromIndex: Int, toIndex: Int) {
         val list = chapters.value
@@ -1395,7 +1398,10 @@ class EditorViewModel(
         val moved = ordered.removeAt(fromIndex)
         ordered.add(toIndex, moved)
         val ids = ordered.map { it.id }
+        val titles = ordered.map { it.title }
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            var renamedCurrentTitle: String? = null
             writeMutex.withLock {
                 ids.forEachIndexed { index, id ->
                     chapterDao.updatePosition(id, ORDER_TEMP_BASE - index)
@@ -1403,9 +1409,31 @@ class EditorViewModel(
                 ids.forEachIndexed { index, id ->
                     chapterDao.updatePosition(id, index)
                 }
+                // 只改标题序号这一列：走 updateTitle，不整行 update，正文快照列不会被空串覆盖
+                ids.forEachIndexed { index, id ->
+                    val renamed = ChapterTitleRule.renumberTitle(titles[index], index + 1)
+                    if (renamed != null) {
+                        chapterDao.updateTitle(id, renamed, now)
+                        if (id == chapterId) renamedCurrentTitle = renamed
+                    }
+                }
             }
-            refreshNovelStats(System.currentTimeMillis())
+            // 正在编辑的这一章若被改了序号，编辑器里的标题要跟着走，否则下次提交标题会把旧序号写回去
+            renamedCurrentTitle?.let { applyRenamedTitle(it, now) }
+            refreshNovelStats(now)
         }
+    }
+
+    /** 标题被外部改写（拖动排序后序号跟着位置变）时，同步章节元信息与编辑器里的标题状态。 */
+    private fun applyRenamedTitle(title: String, now: Long) {
+        _chapter.value = _chapter.value?.copy(title = title, updatedAt = now)
+        if (titleState.text.toString() != title) {
+            titleState.edit {
+                replace(0, length, title)
+                selection = TextRange(title.length)
+            }
+        }
+        titleState.undoState.clearHistory()
     }
 
     /**

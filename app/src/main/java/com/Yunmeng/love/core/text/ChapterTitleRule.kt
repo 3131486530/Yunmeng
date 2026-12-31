@@ -59,6 +59,29 @@ object ChapterTitleRule {
         return "第" + numeral + "章" + SEPARATOR
     }
 
+    /**
+     * 把标题里的「第 N 章」序号改成 index，拖动排序后让标题序号跟着位置走。
+     *
+     * 只改序号数字本身，标题里其余文字不动，正文更不碰；数字写法与原标题保持一致
+     * （原标题用中文数字就继续写中文数字）。标题里没有「第 N 章」或序号已经等于 index
+     * 时返回 null，调用方据此跳过这次写库。
+     */
+    fun renumberTitle(title: String, index: Int): String? {
+        if (index <= 0) return null
+        ARABIC_PATTERN.find(title)?.let { match ->
+            val current = match.groupValues.getOrNull(1)?.toIntOrNull()
+            if (current == index) return null
+            return title.replaceRange(match.range, "第" + index + "章")
+        }
+        CHINESE_PATTERN.find(title)?.let { match ->
+            val current = match.groupValues.getOrNull(1)?.let { parseChineseNumber(it) }
+            if (current == index) return null
+            val numeral = chineseNumberOf(index) ?: index.toString()
+            return title.replaceRange(match.range, "第" + numeral + "章")
+        }
+        return null
+    }
+
     /** 解析「十二」「二十三」「一百零五」这类中文数字，超出千位返回 null。 */
     private fun parseChineseNumber(raw: String): Int? {
         if (raw.isEmpty()) return null

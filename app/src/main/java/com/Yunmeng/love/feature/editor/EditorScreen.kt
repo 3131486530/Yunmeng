@@ -522,13 +522,17 @@ fun EditorScreen(
         drawerState = drawerState,
         // 沉浸写作时禁掉手势，避免误触；正常模式只认从左边框向右滑
         gesturesEnabled = !minimalMode,
+        // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
+        scrimColor = Color.Transparent,
         drawerContent = {
-            // 直角、surface 同色、无抬升：与顶部工具栏同一套样式，右侧留出的宽度露正文
+            // 直角、surface 同色、无抬升：与顶部工具栏同一套样式，右侧留出的宽度露正文。
+            // 面板自己的 insets 清空，状态栏交给抽屉内的标题行处理，顶栏才能贴到屏幕顶。
             ModalDrawerSheet(
                 modifier = Modifier.requiredWidth(drawerWidth),
                 drawerShape = RectangleShape,
                 drawerContainerColor = MaterialTheme.colorScheme.surface,
                 drawerTonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0),
             ) {
                 EditorChapterDrawer(
                     novelTitle = directoryNovel?.title.orEmpty(),

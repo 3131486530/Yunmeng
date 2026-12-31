@@ -6,12 +6,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -109,7 +113,8 @@ fun EditorChapterDrawer(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 标题行照顶部工具栏：同样的 surface 底、8dp 阴影、直角，右侧只放一个图标动作
+        // 标题行照顶部工具栏：同样的 surface 底、8dp 阴影、直角，右侧只放一个图标动作。
+        // 底铺到屏幕最顶，内容只避开状态栏，和章节编辑器顶栏一样与状态栏连成一体。
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surface,
@@ -120,6 +125,7 @@ fun EditorChapterDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -148,13 +154,6 @@ fun EditorChapterDrawer(
                 )
             }
         }
-
-        Text(
-            text = stringResource(R.string.editor_chapter_drag_hint),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-        )
 
         if (chapters.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -230,6 +229,7 @@ fun EditorChapterDrawer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
             TextButton(onClick = onOpenOutline, modifier = Modifier.weight(1f)) {
