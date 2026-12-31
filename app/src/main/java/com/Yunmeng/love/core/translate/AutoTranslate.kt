@@ -307,6 +307,9 @@ object AutoTranslate {
      */
     private const val MERGED_SEND_PARALLEL = 4
 
+    /** 漏掉的内容少于这个字数、又只有一两条时，不单开补漏请求：几个字不值得占一窗一个名额。 */
+    private const val REFILL_MIN_CHARS = 120
+
     /** 被模型拒绝生成后重发正文时按多少字切：切小才过得去，六千字整批重发只会再被拒一次。 */
     private const val REFUSED_BODY_CHARS = 3_000
 
@@ -1645,20 +1648,30 @@ object AutoTranslate {
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
         if (missed.isNotEmpty()) {
+            // 零星几个字的漏不值得单开一次请求：一窗只有九个名额，为三个字花掉一个是百分之十一，
+            // 补回来用户也几乎看不出差别（5.13.78 实机日志：三字、五字的短文本各补漏一次，
+            // 三条补漏占掉三个名额）。这类内容不写缓存、也不补，界面下次进来照常重排。
+            val missedScope = missed.toHashSet()
+            val missedChars = (live.shorts.filter { it.second in missedScope } +
+                live.bodies.filter { it.second in missedScope }).sumOf { it.second.length }
+            val worthRefill = missed.size >= 3 || missedChars >= REFILL_MIN_CHARS
             // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
             // 还是缓存写对了而界面没读出来（标注全是「未生效」而界面照样有译文，问题就在显示侧）
             TranslateUsageLog.annotate(
                 label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
                 sections = sources.size,
-                extra = "译文未生效 ${missed.size}/${sources.size}（空${emptyCount} 原文回显${echoCount}）",
+                extra = "译文未生效 ${missed.size}/${sources.size}（空${emptyCount} 原文回显${echoCount}）" +
+                    if (worthRefill) "" else "·零星未补",
             )
-            refillMissedContent(
-                client = client,
-                settings = settings,
-                part = live,
-                missed = missed,
-                priority = priority,
-            )
+            if (worthRefill) {
+                refillMissedContent(
+                    client = client,
+                    settings = settings,
+                    part = live,
+                    missed = missed,
+                    priority = priority,
+                )
+            }
         }
     }
 
