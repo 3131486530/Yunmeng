@@ -28,6 +28,15 @@ object TextMetrics {
         return count
     }
 
+    /**
+     * 两个字符连在一起是否仍算同一个词。
+     *
+     * 正文按块存放后，一个拉丁词可能正好被块边界切开；整章字数用块字数累加时，
+     * 用这个判断把跨块重复计入的词扣掉，口径与整篇扫描保持一致。
+     */
+    fun continuesToken(left: Char, right: Char): Boolean =
+        !isCjk(left) && !isCjk(right) && left.isLetterOrDigit() && right.isLetterOrDigit()
+
     private fun isCjk(char: Char): Boolean {
         val code = char.code
         return (code in 0x3040..0x30FF) ||

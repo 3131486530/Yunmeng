@@ -20,11 +20,14 @@ import com.Yunmeng.love.core.editor.LineEditingEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
+import com.Yunmeng.love.core.editor.block.BlockDocument
+import com.Yunmeng.love.core.editor.block.ChapterBlockRepository
+import com.Yunmeng.love.core.editor.block.ReconcileOutcome
 import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.core.text.ChapterTitleRule
-import com.Yunmeng.love.core.text.TextMetrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,7 +40,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import com.Yunmeng.love.core.database.dao.readChapterContent
 
 enum class SaveState {
     Idle,
@@ -99,11 +101,9 @@ class EditorViewModel(
      *
      * 原来 UI 直接订阅整篇正文的 String，每敲一个字都要复制全文再逐字扫一遍算字数，
      * 而且订阅点在整屏最外层，改一个字就带着顶栏、正文、底栏、面板一起重组。
-     * 这里改成只在输入停顿后算一次字数，UI 只依赖一个 Int。
+     * 正文改成块模型之后，字数由块模型增量累加，敲一个字只算一格，UI 只依赖一个 Int。
      */
     val wordCount: StateFlow<Int> = _wordCount.asStateFlow()
-
-    private var wordCountJob: Job? = null
 
     /** 查找命中刷新的去抖任务。 */
     private var matchJob: Job? = null
@@ -127,13 +127,16 @@ class EditorViewModel(
     val matches: StateFlow<FindMatches> = _matches.asStateFlow()
     val activeMatchIndex: StateFlow<Int> = _activeMatchIndex.asStateFlow()
 
-    private var savedSnapshot: String = ""
+    /** 正文块模型：整章不再靠一个 String 持有，一次编辑只重排动过的那一块。 */
+    private val document = BlockDocument()
+    private val blocks = ChapterBlockRepository(chapterDao)
     private var saveJob: Job? = null
+    private var resyncJob: Job? = null
     private var loaded = false
     private val writeMutex = Mutex()
 
-    /** 上一轮已处理过的正文文本，用于判断换行是不是这次编辑新插入的。 */
-    private var lastObservedText: String? = null
+    /** 程序化整章改写期间挡住增量比对，避免同一次改动被当成一次超大编辑去重建。 */
+    private var suppressReconcile = false
 
     private val _contentLoaded = MutableStateFlow(false)
 
@@ -161,22 +164,21 @@ class EditorViewModel(
             // 元信息与正文分开取：正文按块拼接，单章再大也不会撑爆游标窗口
             val chapter = chapterDao.findMeta(chapterId)
             if (chapter != null) {
-                val content = chapterDao.readChapterContent(chapterId)
                 _chapter.value = chapter
                 _wordCount.value = chapter.wordCount
-                savedSnapshot = content
                 // 标题排版成本极低，先落标题，进页面时顶栏不会空着等正文
                 titleState.edit {
                     replace(0, length, chapter.title)
                     selection = TextRange(chapter.title.length)
                 }
                 titleState.undoState.clearHistory()
+                // 正文按块取：旧章节第一次打开会在这里一次性切片入库，之后只读块
+                val content = withContext(Dispatchers.IO) { blocks.open(chapterId, document) }
                 loadChapterContent(content)
                 // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
                 textState.undoState.clearHistory()
-                // 装完之后把基准对齐到全文，
-                // 否则第一次用户输入会拿 null 当上一次正文去判断换行是不是新插入的
-                lastObservedText = content
+                // 字数直接用块模型累加的结果，打开页面不再对整章扫一遍
+                _wordCount.value = document.totalWords
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle
@@ -224,34 +226,40 @@ class EditorViewModel(
 
     private fun observeTextChanges() {
         viewModelScope.launch {
-            // 只盯正文文本本身。原来把光标位置一起包进 Pair，点击定位、方向键移动光标都会
-            // 命中一次通知，进而跑一整套自动保存与查找刷新，长章节里光点一下都发涩；
-            // 这里按文本内容去重，光标位置在处理时才读当前值。
-            snapshotFlow { textState.text.toString() }
+            // 只盯正文长度与光标位置，不再每次通知都把整章复制成一个 String。
+            // 千万字章节里 toString() 一次就是几十兆、几十毫秒，逐键复制正是最大的卡顿来源。
+            snapshotFlow { textState.text.length to textState.selection.end }
                 .drop(1)
-                .collect { text ->
+                .collect { (_, caret) ->
                     // 快照通知可能在某次编辑块还没关的时候就送到，这时再去改文本就是嵌套编辑。
                     // Dispatchers.Main（非 immediate）会重新派发一次，把处理挪到当前编辑块之后。
-                    withContext(Dispatchers.Main) { handleTextChanged(text) }
+                    withContext(Dispatchers.Main) { handleTextChanged(caret) }
                 }
         }
     }
 
-    private fun handleTextChanged(text: String) {
-        if (!loaded) return
-        // 内容与上一轮相同说明只是光标或选区变了，不必重跑下游逻辑
-        if (text == lastObservedText) return
-        val caret = textState.selection.end
-        val previous = lastObservedText
-        lastObservedText = text
-        // 成对符号回车跳出兜底：输入法不一定走 InputTransformation，
-        // 这里直接在文本落地后校验一次，命中就把多出来的换行删掉
-        if (repairBracketExit(previous, text, caret)) return
-        scheduleAutoSave(text)
-        scheduleWordCount(text)
-        // 查找面板没展开时正文变化不需要任何全文检索；
-        // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
-        if (findPanelVisible) scheduleMatchRefresh()
+    /**
+     * 正文变化处理：把改动落进块模型，只有动过的块变脏。
+     *
+     * 拿整章文本与块模型比对会退化成一次「光标附近窗口内的比对」，
+     * 成本与章节总字数无关；万一改动超出窗口（撤销、输入法整段改写、超大粘贴），
+     * 等输入停下再整章重建一次块。
+     */
+    private fun handleTextChanged(caret: Int) {
+        if (!loaded || suppressReconcile) return
+        val caretAt = caret.coerceIn(0, textState.text.length)
+        when (document.reconcileFrom(textState.text, caretAt)) {
+            ReconcileOutcome.Unchanged -> Unit
+            ReconcileOutcome.Patched -> {
+                _wordCount.value = document.totalWords
+                repairBracketExit(caretAt)
+                scheduleAutoSave()
+                // 查找面板没展开时正文变化不需要任何全文检索；
+                // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
+                if (findPanelVisible) scheduleMatchRefresh()
+            }
+            ReconcileOutcome.Resync -> scheduleResync()
+        }
     }
 
     /**
@@ -259,40 +267,26 @@ class EditorViewModel(
      *
      * 光标左边是这次编辑新插入的换行、光标右侧同一行内有闭符号、左侧有对应开符号时，
      * 说明用户想在括号里换行却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边，
-     * 光标与闭符号之间隔着正文也算命中。判断换行是否为这次新插入的，避免撤销、
-     * 光标移动时把用户原有换行吞掉。
+     * 光标与闭符号之间隔着正文也算命中。只认本次编辑刚插入的那个换行，
+     * 避免撤销、光标移动时把用户原有换行吞掉。
      */
-    private fun repairBracketExit(previous: String?, text: String, caret: Int): Boolean {
-        if (caret < 2 || caret > text.length) return false
+    private fun repairBracketExit(caret: Int) {
+        if (document.lastInsertedText != "\n") return
         val newlineIndex = caret - 1
-        if (text[newlineIndex] != '\n') return false
-        if (previous != null && newlineIndex < previous.length && previous[newlineIndex] == '\n') return false
-        val closeIndex = EditorBracketRule.exitCloseIndex(text, newlineIndex)
-        if (closeIndex < caret) return false
+        if (newlineIndex < 0 || newlineIndex >= textState.text.length) return
+        val source = textState.text
+        val closeIndex = EditorBracketRule.exitCloseIndex(source, newlineIndex)
+        if (closeIndex < caret) return
         editText {
             replace(newlineIndex, caret, "")
             selection = TextRange(closeIndex.coerceIn(0, length))
         }
-        return true
+        // 界面上这次改动直接同步进块模型，省掉一次整章重建
+        document.replace(newlineIndex, 1, "")
     }
 
-    /**
-     * 字数统计去抖。
-     *
-     * 统计要逐字扫全文，连续输入时每个按键都算一遍纯属浪费；等输入停顿再算一次，
-     * 顶栏数字落后两百毫秒用户看不出来，但长章节的输入手感差别很明显。
-     */
-    private fun scheduleWordCount(text: String) {
-        wordCountJob?.cancel()
-        wordCountJob = viewModelScope.launch {
-            delay(WORD_COUNT_DELAY_MS)
-            _wordCount.value = TextMetrics.countWords(text)
-        }
-    }
-
-    private fun scheduleAutoSave(text: String) {
-        // 先比长度：绝大多数按键长度都会变，可以直接跳过整篇逐字比较
-        if (text.length == savedSnapshot.length && text == savedSnapshot) {
+    private fun scheduleAutoSave() {
+        if (!document.hasDirty) {
             saveJob?.cancel()
             _saveState.value = SaveState.Saved
             return
@@ -301,7 +295,24 @@ class EditorViewModel(
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DELAY_MS)
-            persist(text)
+            persist()
+        }
+    }
+
+    /**
+     * 块模型跟不上这次编辑时的兜底：等输入停下，整章取一次文本重建块。
+     *
+     * 只有撤销、输入法整段改写、超大粘贴这类整章级改动会走到这里，常规输入不会。
+     */
+    private fun scheduleResync() {
+        if (resyncJob?.isActive == true) return
+        _saveState.value = SaveState.Pending
+        resyncJob = viewModelScope.launch {
+            delay(RESYNC_DELAY_MS)
+            val text = textState.text.toString()
+            document.reset(text)
+            _wordCount.value = document.totalWords
+            persist()
         }
     }
 
@@ -342,10 +353,11 @@ class EditorViewModel(
         val title = rawTitle.trim('\n', '\r')
         val current = _chapter.value ?: return
         if (title.isBlank() || title == current.title) return
-        val updated = current.copy(title = title, updatedAt = System.currentTimeMillis())
-        _chapter.value = updated
+        val now = System.currentTimeMillis()
+        _chapter.value = current.copy(title = title, updatedAt = now)
         viewModelScope.launch {
-            writeMutex.withLock { chapterDao.update(updated) }
+            // 只写标题列：正文已按块保存，整行 update 会用空 content 覆盖掉快照列
+            writeMutex.withLock { chapterDao.updateTitle(chapterId, title, now) }
         }
     }
 
@@ -425,9 +437,15 @@ class EditorViewModel(
 
     fun saveNow() {
         saveJob?.cancel()
-        val snapshot = textState.text.toString()
-        if (snapshot == savedSnapshot) return
-        viewModelScope.launch { persist(snapshot) }
+        viewModelScope.launch {
+            // 退出、手动保存时整章核对一次：撤销、输入法直改这类没被增量捕获的改动在这里补齐
+            val text = textState.text.toString()
+            if (!document.matches(text)) {
+                document.reset(text)
+                _wordCount.value = document.totalWords
+            }
+            persist()
+        }
     }
 
     /**
@@ -446,11 +464,7 @@ class EditorViewModel(
             blankLine = false,
         )
         if (output.text == current) return ParagraphFormatOutcome.Unchanged
-        editText {
-            replace(0, length, output.text)
-            val target = output.cursor.coerceIn(0, length)
-            selection = TextRange(target)
-        }
+        replaceWholeText(output.text, output.cursor)
         refreshMatches()
         return ParagraphFormatOutcome.Applied
     }
@@ -544,15 +558,33 @@ class EditorViewModel(
         return match
     }
 
+    /**
+     * 程序化整章改写：一次性换掉正文并把块模型对齐。
+     *
+     * 整理段落、替换全部这类操作本来就是整章级改写，直接重建块比逐块比对更省，
+     * 也免去撤销回去时块模型与正文长歪。
+     */
+    private fun replaceWholeText(text: String, caret: Int) {
+        suppressReconcile = true
+        try {
+            editText {
+                replace(0, length, text)
+                selection = TextRange(caret.coerceIn(0, length))
+            }
+            document.reset(text)
+            _wordCount.value = document.totalWords
+        } finally {
+            suppressReconcile = false
+        }
+        scheduleAutoSave()
+    }
+
     /** 替换当前选中的命中。 */
     fun replaceCurrent(replacement: String): Boolean {
         val match = activeMatch() ?: return false
         val current = textState.text.toString()
         val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
-        editText {
-            replace(0, length, newText)
-            selection = TextRange(caret.coerceIn(0, length))
-        }
+        replaceWholeText(newText, caret)
         _activeMatchIndex.value = -1
         refreshMatches()
         return true
@@ -572,10 +604,7 @@ class EditorViewModel(
             caseSensitive = _caseSensitive.value,
             matches = found,
         ) ?: return 0
-        editText {
-            replace(0, length, replaced)
-            selection = TextRange(0)
-        }
+        replaceWholeText(replaced, 0)
         _activeMatchIndex.value = -1
         refreshMatches()
         return found.count
@@ -595,10 +624,7 @@ class EditorViewModel(
     fun deleteCurrentLine(): Boolean {
         val current = textState.text.toString()
         val result = LineEditingEngine.deleteLine(current, textState.selection.end) ?: return false
-        editText {
-            replace(0, length, result.text)
-            selection = TextRange(result.cursor.coerceIn(0, length))
-        }
+        replaceWholeText(result.text, result.cursor)
         refreshMatches()
         return true
     }
@@ -607,10 +633,7 @@ class EditorViewModel(
     fun moveCurrentLine(up: Boolean): Boolean {
         val current = textState.text.toString()
         val result = LineEditingEngine.moveLine(current, textState.selection.end, up) ?: return false
-        editText {
-            replace(0, length, result.text)
-            selection = TextRange(result.cursor.coerceIn(0, length))
-        }
+        replaceWholeText(result.text, result.cursor)
         refreshMatches()
         return true
     }
@@ -621,25 +644,38 @@ class EditorViewModel(
         editText { selection = TextRange(cursor.coerceIn(0, max)) }
     }
 
-    private suspend fun persist(text: String) {
+    private suspend fun persist() {
+        // 保存一旦开始就不许被下一次自动保存取消：脏块已经取走，中途取消会把这批改动丢掉
+        withContext(NonCancellable) {
+            persistLocked()
+        }
+    }
+
+    /**
+     * 保存正文：只写脏块，章节行只补字数与时间。
+     *
+     * 块化之前这里每次自动保存都比较并回写整章 content，千万字章节等于每按几下键
+     * 就写几十兆；现在一次输入通常只脏一到两块，写库成本与章节总字数无关。
+     */
+    private suspend fun persistLocked() {
         writeMutex.withLock {
             val current = _chapter.value ?: return
-            if (text == savedSnapshot) {
+            if (!document.loaded || !document.hasDirty) {
                 _saveState.value = SaveState.Saved
                 return
             }
             _saveState.value = SaveState.Saving
             val now = System.currentTimeMillis()
-            val newWordCount = TextMetrics.countWords(text)
+            val newWordCount = document.totalWords
+            val batch = document.takeBatch()
+            // 只把动过的块写回块表：常规输入一到两块，单次写库成本与章节总字数无关
+            withContext(Dispatchers.IO) { blocks.persist(chapterId, batch) }
+            // 写库期间又被改过的块重新标脏，下一轮自动保存接着写
+            val pending = document.applyBatch(batch)
             _wordCount.value = newWordCount
-            val updated = current.copy(
-                content = text,
-                wordCount = newWordCount,
-                updatedAt = now,
-            )
-            chapterDao.update(updated)
-            _chapter.value = updated
-            savedSnapshot = text
+            // 正文已经按块写好，章节行只补字数与时间，不再回写整章 content
+            chapterDao.updateWordCount(chapterId, newWordCount, now)
+            _chapter.value = current.copy(wordCount = newWordCount, updatedAt = now)
             // 统计只累加净增字数：删改不扣减，撤销回退也不产生负数。
             val added = newWordCount - current.wordCount
             if (added > 0) {
@@ -647,6 +683,7 @@ class EditorViewModel(
             }
             refreshNovelStats(now)
             _saveState.value = SaveState.Saved
+            if (pending) scheduleAutoSave()
         }
     }
 
@@ -665,7 +702,8 @@ class EditorViewModel(
     }
 
     private companion object {
-        const val WORD_COUNT_DELAY_MS = 250L
+        /** 块模型跟不上改动时，等输入停下这么久再整章重建，避开连续输入。 */
+        const val RESYNC_DELAY_MS = 450L
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L

@@ -13,6 +13,7 @@ import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
+import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
@@ -29,6 +30,7 @@ import androidx.sqlite.execSQL
     entities = [
         NovelEntity::class,
         ChapterEntity::class,
+        ChapterBlockEntity::class,
         ReadProgressEntity::class,
         GeneratedNameEntity::class,
         WritingStatEntity::class,
@@ -37,7 +39,7 @@ import androidx.sqlite.execSQL
         GraphEdgeEntity::class,
         TranslationCacheEntity::class,
 ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -213,6 +215,35 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 -> v9：新增章节正文块表。
+         *
+         * 千万字级正文不再整章一行存放：一章切成几千字一块，编辑只重写动过的块，
+         * 读正文按块拼，单行不会顶到游标窗口上限。旧章节的正文不在这里搬，
+         * 首次打开编辑器时按块切片入库一次，content 列保留成导入导出的快照。
+         * 外键挂到 chapters(id)，章节被删或同步整块替换时块一起清掉。
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `chapter_blocks` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`chapter_id` INTEGER NOT NULL, " +
+                        "`pos` INTEGER NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`char_count` INTEGER NOT NULL, " +
+                        "`word_count` INTEGER NOT NULL, " +
+                        "`updated_at` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`chapter_id`) REFERENCES `chapters`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                connection.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_chapter_blocks_chapter_id_pos` " +
+                        "ON `chapter_blocks` (`chapter_id`, `pos`)",
+                )
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -237,6 +268,7 @@ abstract class YunmengDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
+                    MIGRATION_8_9,
                 )
                 .build()
     }

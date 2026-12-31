@@ -5,6 +5,7 @@ import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Update
+import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -92,10 +93,59 @@ interface ChapterDao {
     @Query("DELETE FROM chapters WHERE deleted_at != 0 AND id IN (:ids)")
     suspend fun purgeRecycledBatch(ids: List<Long>): Int
 
+    /**
+     * 全文检索标题与正文。
+     *
+     * 正文改成块表存放后 content 列只是导出快照，新写的章节正文只在 chapter_blocks 里，
+     * 所以块表也要一起搜；没切过块的旧章节仍走 content 列，两条路都不落空。
+     */
     @Query(
-        "SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%') ORDER BY updated_at DESC LIMIT :limit",
+        "SELECT id, novel_id, title, position, word_count, created_at, updated_at, deleted_at, '' AS content FROM chapters WHERE deleted_at = 0 AND (title LIKE '%' || :keyword || '%' OR content LIKE '%' || :keyword || '%' OR EXISTS (SELECT 1 FROM chapter_blocks b WHERE b.chapter_id = chapters.id AND b.text LIKE '%' || :keyword || '%')) ORDER BY updated_at DESC LIMIT :limit",
     )
     suspend fun search(keyword: String, limit: Int): List<ChapterEntity>
+
+    // ---- 块化正文 ----
+
+    /**
+     * 只改标题。
+     *
+     * 正文以块表为准，章节行上的 content 只剩导入导出的快照用途；
+     * 改标题若走整行 update，会拿元信息里的空 content 把快照列抹掉。
+     */
+    @Query("UPDATE chapters SET title = :title, updated_at = :now WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String, now: Long)
+
+    /** 这章切了多少块；0 表示还没切块，正文仍在 content 列。 */
+    @Query("SELECT COUNT(*) FROM chapter_blocks WHERE chapter_id = :chapterId")
+    suspend fun blockCount(chapterId: Long): Int
+
+    /** 按顺序键分页读块：单块几千字，分批读不会顶到游标窗口上限。 */
+    @Query("SELECT * FROM chapter_blocks WHERE chapter_id = :chapterId AND pos > :afterPos ORDER BY pos ASC LIMIT :limit")
+    suspend fun blocksAfter(chapterId: Long, afterPos: Long, limit: Int): List<ChapterBlockEntity>
+
+    /** 新块入库，返回各块的主键，供编辑器的块模型回填。 */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBlocks(blocks: List<ChapterBlockEntity>): List<Long>
+
+    /** 只改写这一块的正文与字数：常规输入一次只动一到两块。 */
+    @Query("UPDATE chapter_blocks SET text = :text, char_count = :charCount, word_count = :wordCount, updated_at = :now WHERE id = :id")
+    suspend fun updateBlockText(id: Long, text: String, charCount: Int, wordCount: Int, now: Long)
+
+    /** 整章重建时清掉旧块（首次切片、整理段落、替换全部）。 */
+    @Query("DELETE FROM chapter_blocks WHERE chapter_id = :chapterId")
+    suspend fun deleteBlocks(chapterId: Long)
+
+    @Query("DELETE FROM chapter_blocks WHERE id IN (:ids)")
+    suspend fun deleteBlocksByIds(ids: List<Long>)
+
+    /**
+     * 只更新章节字数与时间。
+     *
+     * 正文已经按块写好，章节行不必再回写整章 content：一次 UPDATE 只改两个字段，
+     * 千万字章节也不会出现「按一次键就写几十兆」的写放大。
+     */
+    @Query("UPDATE chapters SET word_count = :wordCount, updated_at = :now WHERE id = :id")
+    suspend fun updateWordCount(id: Long, wordCount: Int, now: Long)
 
     /** 云同步整块替换作品时，清空该作品下的全部章节（含回收站墓碑）。 */
     @Query("DELETE FROM chapters WHERE novel_id = :novelId")

@@ -154,7 +154,6 @@ import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
-import com.Yunmeng.love.core.text.TextMetrics
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
@@ -267,11 +266,9 @@ fun EditorScreen(
     BackHandler(onBack = leaveEditor)
 
     val bodyLoaded by viewModel.contentLoaded.collectAsStateWithLifecycle()
-    // 顶栏字数：正文还在分批装载时直接显示整章字数，避免进页瞬间字数一路往上跳。
-    // 装载完成后再切回实时统计，两者口径都是 TextMetrics.countWords。
-    val settledWordCount = remember(chapter?.id, chapter?.content) {
-        chapter?.content?.let { TextMetrics.countWords(it) }
-    }
+    // 顶栏字数：正文还在装载时直接用章节行上的字数，避免进页瞬间显示 0 或一路往上跳。
+    // 装载完成后再切回块模型累加出来的实时字数，两者口径都是 TextMetrics.countWords。
+    val settledWordCount = remember(chapter?.id, chapter?.wordCount) { chapter?.wordCount }
     val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
 
     // 上次退出的光标位置决定进页后落到哪里，读一次就够。

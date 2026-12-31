@@ -231,6 +231,8 @@ class SyncEngine(
         source.chapters.forEach { chapter ->
             val occupied = chapterDao.findMetaIncludingDeleted(chapter.id)
             val id = if (keepIds && (occupied == null || occupied.novelId == novelId)) chapter.id else 0L
+            // 覆盖同一章前先清掉旧块：正文以块表为准，留着旧块会把导入进来的正文挡住
+            if (id != 0L && occupied != null) chapterDao.deleteBlocks(id)
             val inserted = chapterDao.upsert(chapter.toEntity(novelId = novelId, id = id))
             chapterIdMap[chapter.id] = inserted
         }

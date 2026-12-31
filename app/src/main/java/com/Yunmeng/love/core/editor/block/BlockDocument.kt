@@ -1,0 +1,410 @@
+package com.Yunmeng.love.core.editor.block
+
+import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
+import com.Yunmeng.love.core.text.TextMetrics
+
+/** 目标块长：一块约一到两屏，块内改动只重排这一块。 */
+const val BLOCK_TARGET_CHARS = 4096
+
+/** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
+const val BLOCK_MAX_CHARS = 8192
+
+/** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
+const val BLOCK_MIN_CHARS = 1024
+
+/** 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。 */
+const val BLOCK_POS_STEP = 1L shl 12
+
+/**
+ * 编辑点两侧参与比对的字符数。
+ *
+ * 一次按键只改动光标附近几十个字符，拿光标前后各这么长的窗口去比对整章文本，
+ * 足够定位改动区间，成本与章节总字数无关。
+ */
+private const val RECONCILE_WINDOW = 4096
+
+/** 正文里的一个块。id 为 0 表示还没落库。 */
+class DocumentBlock(
+    var id: Long,
+    var pos: Long,
+    var text: String,
+    var wordCount: Int,
+)
+
+/**
+ * 一次落库要写的块与要删的块。
+ *
+ * 在主线程拍成不可变快照后交给后台写：后台读到的正文与主线程后续编辑互不影响，
+ * 写库期间又被改过的块会在 [BlockDocument.applyBatch] 里重新标脏，下一轮再写。
+ */
+class BlockBatch(
+    val writes: List<BlockWrite>,
+    val deletedIds: List<Long>,
+    val fullReplace: Boolean,
+)
+
+/** 一块要写库的正文快照。[id] 为 0 表示新块，落库后由 [assignedId] 带回真实主键。 */
+class BlockWrite(val block: DocumentBlock, val id: Long, val text: String, val wordCount: Int) {
+    var assignedId: Long = 0L
+}
+
+/** 一次正文变化与块模型比对的结果。 */
+enum class ReconcileOutcome {
+    /** 正文没变，只是光标或选区动了。 */
+    Unchanged,
+
+    /** 已经在块模型里完成局部替换，只脏了一两块。 */
+    Patched,
+
+    /** 改动范围超出光标窗口，块模型跟不上，需要等输入停下后整章重建。 */
+    Resync,
+}
+
+/**
+ * 章节正文的块模型。
+ *
+ * 只做「整章正文 ↔ 块列表」的镜像与增量维护：把一次编辑落成一两块的局部替换，
+ * 并按块长做分裂与合并。真正的读写交给 [ChapterBlockRepository]，界面刷新交给 ViewModel。
+ */
+class BlockDocument {
+
+    private val blocks = ArrayList<DocumentBlock>()
+    private val starts = ArrayList<Int>()
+    private val dirty = LinkedHashSet<DocumentBlock>()
+    private val deletedIds = ArrayList<Long>()
+    private var fullReplace = false
+
+    /** 整章字符数与字数，随块增量维护，界面直接读这两个值，不必再扫全文。 */
+    var totalChars = 0
+        private set
+
+    var totalWords = 0
+        private set
+
+    /** 是否已经从库里读过块：没读过时不做增量维护。 */
+    var loaded = false
+        private set
+
+    /** 这次编辑插进来的文本，只留很短的片段，用于判断换行是不是刚敲的。 */
+    var lastInsertedText: String? = null
+        private set
+
+    val blockCount: Int get() = blocks.size
+
+    /** 是否有改动还没落库。 */
+    val hasDirty: Boolean get() = dirty.isNotEmpty() || deletedIds.isNotEmpty() || fullReplace
+
+    /** 块列表，供界面按块渲染使用。 */
+    fun blockAt(index: Int): DocumentBlock? = blocks.getOrNull(index)
+
+    /** 从库里的块装载，正文与字数都按库里存的来。 */
+    fun load(entities: List<ChapterBlockEntity>) {
+        blocks.clear()
+        dirty.clear()
+        deletedIds.clear()
+        fullReplace = false
+        lastInsertedText = null
+        entities.forEach { entity ->
+            // 老数据可能没写字数：只在明显对不上时补算一次
+            val words = if (entity.wordCount > 0 || entity.text.isEmpty()) {
+                entity.wordCount
+            } else {
+                TextMetrics.countWords(entity.text)
+            }
+            blocks.add(DocumentBlock(entity.id, entity.pos, entity.text, words))
+        }
+        recompute()
+        loaded = true
+    }
+
+    /**
+     * 整章重建：切片后全部落库，旧的块一次性删掉。
+     *
+     * 只用于旧章节首次切片、整理段落、替换全部这类整章改写，常规输入走 [replace]。
+     */
+    fun reset(text: String) {
+        val oldIds = blocks.map { it.id }.filter { it > 0L }
+        blocks.clear()
+        dirty.clear()
+        deletedIds.clear()
+        deletedIds.addAll(oldIds)
+        fullReplace = true
+        lastInsertedText = null
+        var pos = BLOCK_POS_STEP
+        var start = 0
+        while (start < text.length) {
+            val end = cutAt(text, start)
+            val piece = text.substring(start, end)
+            val block = DocumentBlock(0L, pos, piece, TextMetrics.countWords(piece))
+            blocks.add(block)
+            dirty.add(block)
+            pos += BLOCK_POS_STEP
+            start = end
+        }
+        if (blocks.isEmpty()) {
+            // 空章也留一个空块，编辑器与保存路径都不必处理 null 态
+            val block = DocumentBlock(0L, BLOCK_POS_STEP, "", 0)
+            blocks.add(block)
+            dirty.add(block)
+        }
+        recompute()
+        loaded = true
+    }
+
+    /**
+     * 把文档里 `[start, start + removed)` 换成 [inserted]，只重排受影响的块。
+     *
+     * 返回 false 表示坐标越界、模型没跟上，调用方应改为整章重建。
+     */
+    fun replace(start: Int, removed: Int, inserted: CharSequence): Boolean {
+        if (!loaded) return false
+        if (start < 0 || removed < 0 || start + removed > totalChars) return false
+        if (blocks.isEmpty()) {
+            val text = inserted.toString()
+            if (text.isEmpty()) return false
+            val block = DocumentBlock(0L, BLOCK_POS_STEP, text, TextMetrics.countWords(text))
+            blocks.add(block)
+            dirty.add(block)
+            lastInsertedText = if (inserted.length <= 8) text else null
+            recompute()
+            return true
+        }
+        val first = indexOfOffset(start)
+        val tail = start + removed
+        var last = first
+        while (last < blocks.lastIndex && starts[last] + blocks[last].text.length < tail) last++
+        val localStart = (start - starts[first]).coerceIn(0, blocks[first].text.length)
+        val localEnd = (tail - starts[last]).coerceIn(0, blocks[last].text.length)
+        val head = blocks[first].text
+        val tailText = blocks[last].text
+        val builder = StringBuilder(localStart + inserted.length + tailText.length - localEnd)
+        builder.append(head, 0, localStart)
+        builder.append(inserted)
+        builder.append(tailText, localEnd, tailText.length)
+        val merged = builder.toString()
+        for (index in last downTo first + 1) {
+            val removedBlock = blocks.removeAt(index)
+            dirty.remove(removedBlock)
+            if (removedBlock.id > 0L) deletedIds.add(removedBlock.id)
+        }
+        val block = blocks[first]
+        block.text = merged
+        block.wordCount = TextMetrics.countWords(merged)
+        dirty.add(block)
+        normalize(first)
+        lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
+        recompute()
+        return true
+    }
+
+    /**
+     * 拿整章文本与块模型比对，把改动落成局部替换。
+     *
+     * 只比光标前后各一个窗口：左侧按同一偏移比对、右侧按长度差平移比对，
+     * 得到改动区间后再交给 [replace]。改动顶到窗口边缘说明这次编辑超出一个窗口
+     * （撤销、输入法整段改写、超大粘贴），返回 [ReconcileOutcome.Resync] 由调用方重建。
+     */
+    fun reconcileFrom(source: CharSequence, caret: Int): ReconcileOutcome {
+        if (!loaded) return ReconcileOutcome.Resync
+        val length = source.length
+        if (blocks.isEmpty()) {
+            if (length == 0) return ReconcileOutcome.Unchanged
+            reset(source.toString())
+            return ReconcileOutcome.Patched
+        }
+        val delta = length - totalChars
+        val caretAt = caret.coerceIn(0, length)
+        val windowStart = (caretAt - RECONCILE_WINDOW).coerceAtLeast(0)
+        val windowEnd = (caretAt + RECONCILE_WINDOW).coerceAtMost(length)
+        val docEnd = (windowEnd - delta).coerceIn(0, totalChars)
+        if (docEnd < windowStart) return ReconcileOutcome.Resync
+        val curLen = windowEnd - windowStart
+        val docLen = docEnd - windowStart
+        val limit = minOf(curLen, docLen)
+        var prefix = 0
+        while (prefix < limit && source[windowStart + prefix] == charAt(windowStart + prefix)) prefix++
+        var suffix = 0
+        val maxSuffix = limit - prefix
+        while (suffix < maxSuffix && source[windowEnd - 1 - suffix] == charAt(docEnd - 1 - suffix)) suffix++
+        val changeStart = windowStart + prefix
+        val changeCurEnd = windowEnd - suffix
+        val changeDocEnd = docEnd - suffix
+        val leftClipped = windowStart > 0 && changeStart == windowStart
+        val rightClipped = windowEnd < length && changeCurEnd == windowEnd
+        if (leftClipped || rightClipped) return ReconcileOutcome.Resync
+        if (changeStart == changeCurEnd && changeStart == changeDocEnd) return ReconcileOutcome.Unchanged
+        val removed = changeDocEnd - changeStart
+        if (removed < 0) return ReconcileOutcome.Resync
+        val inserted = source.subSequence(changeStart, changeCurEnd)
+        return if (replace(changeStart, removed, inserted)) {
+            ReconcileOutcome.Patched
+        } else {
+            ReconcileOutcome.Resync
+        }
+    }
+
+    /** 整章正文拼回一个 String，只给导出、复制全部、退出回传这类一次性场景用。 */
+    fun snapshotText(): String {
+        if (totalChars == 0) return ""
+        val builder = StringBuilder(totalChars)
+        blocks.forEach { builder.append(it.text) }
+        return builder.toString()
+    }
+
+    /** 整章文本是否与块模型完全一致，用于保存前核对有没有漏掉的改动。 */
+    fun matches(text: String): Boolean {
+        if (text.length != totalChars) return false
+        var offset = 0
+        blocks.forEach { block ->
+            val blockText = block.text
+            if (!text.regionMatches(offset, blockText, 0, blockText.length)) return false
+            offset += blockText.length
+        }
+        return true
+    }
+
+    /** 把当前脏块与待删块拍成一份快照，调用后模型不再持有这些改动。 */
+    fun takeBatch(): BlockBatch {
+        val writes = ArrayList<BlockWrite>(dirty.size)
+        dirty.forEach { writes.add(BlockWrite(it, it.id, it.text, it.wordCount)) }
+        dirty.clear()
+        val batch = BlockBatch(writes, ArrayList(deletedIds), fullReplace)
+        deletedIds.clear()
+        fullReplace = false
+        return batch
+    }
+
+    /**
+     * 落库回填：新块拿到真实主键；写库期间又被改过的块重新标脏。
+     *
+     * @return 是否还有改动需要下一轮保存
+     */
+    fun applyBatch(batch: BlockBatch): Boolean {
+        var pending = false
+        batch.writes.forEach { write ->
+            if (write.id == 0L && write.assignedId > 0L) write.block.id = write.assignedId
+            if (write.block.text !== write.text && blocks.contains(write.block)) {
+                dirty.add(write.block)
+                pending = true
+            }
+        }
+        return pending
+    }
+
+    /** 单个字符，越界返回 \u0000，供比对逻辑使用。 */
+    private fun charAt(offset: Int): Char {
+        if (offset < 0 || offset >= totalChars) return '\u0000'
+        val index = indexOfOffset(offset)
+        return blocks[index].text[offset - starts[index]]
+    }
+
+    /** 该偏移落在哪一块上；偏移等于总长时返回最后一块。 */
+    private fun indexOfOffset(offset: Int): Int {
+        var low = 0
+        var high = blocks.lastIndex
+        while (low < high) {
+            val mid = (low + high + 1) ushr 1
+            if (starts[mid] <= offset) low = mid else high = mid - 1
+        }
+        return low
+    }
+
+    /** 超长块按目标块长分裂，过短的块并进后一块。 */
+    private fun normalize(index: Int) {
+        var cursor = index.coerceIn(0, blocks.lastIndex)
+        while (blocks[cursor].text.length > BLOCK_MAX_CHARS) {
+            val next = split(cursor)
+            // 切不开（无可切点）就停手，避免死循环
+            if (next == cursor) break
+            cursor = next
+        }
+        if (blocks[cursor].text.length < BLOCK_MIN_CHARS && cursor < blocks.lastIndex) {
+            val right = blocks[cursor + 1]
+            if (blocks[cursor].text.length + right.text.length <= BLOCK_MAX_CHARS) {
+                val left = blocks[cursor]
+                left.text = left.text + right.text
+                left.wordCount = TextMetrics.countWords(left.text)
+                dirty.add(left)
+                blocks.removeAt(cursor + 1)
+                dirty.remove(right)
+                if (right.id > 0L) deletedIds.add(right.id)
+            }
+        }
+    }
+
+    /** 把 [index] 处的块一分为二，返回后一块的下标。 */
+    private fun split(index: Int): Int {
+        val block = blocks[index]
+        val text = block.text
+        val end = cutInside(text)
+        if (end <= 0 || end >= text.length) return index
+        val head = text.substring(0, end)
+        val tail = text.substring(end)
+        block.text = head
+        block.wordCount = TextMetrics.countWords(head)
+        dirty.add(block)
+        var pos = block.pos + BLOCK_POS_STEP
+        val nextPos = if (index < blocks.lastIndex) blocks[index + 1].pos else block.pos + BLOCK_POS_STEP * 2
+        if (pos >= nextPos) {
+            renumber()
+            pos = block.pos + BLOCK_POS_STEP
+        }
+        val created = DocumentBlock(0L, pos, tail, TextMetrics.countWords(tail))
+        blocks.add(index + 1, created)
+        dirty.add(created)
+        return index + 1
+    }
+
+    /** 顺序键空隙用尽时整章按间隔重编号，之后块间插入又留出空间。 */
+    private fun renumber() {
+        blocks.forEachIndexed { index, block ->
+            block.pos = (index + 1) * BLOCK_POS_STEP
+            dirty.add(block)
+        }
+    }
+
+    /** 在本块里取切点：优先落在换行之后，找不到就硬切，绝不切开代理对。 */
+    private fun cutInside(text: String): Int {
+        if (text.length <= BLOCK_TARGET_CHARS) return text.length
+        var scan = BLOCK_TARGET_CHARS
+        while (scan > BLOCK_MIN_CHARS && text[scan] != '\n') scan--
+        var end = if (scan > BLOCK_MIN_CHARS) scan + 1 else BLOCK_TARGET_CHARS
+        if (end < text.length && Character.isLowSurrogate(text[end])) end++
+        return end.coerceAtMost(text.length)
+    }
+
+    /** 在整章文本的 [start] 之后取一个块的结束位置，口径与 [cutInside] 一致。 */
+    private fun cutAt(text: String, start: Int): Int {
+        val limit = start + BLOCK_TARGET_CHARS
+        if (limit >= text.length) return text.length
+        var scan = limit
+        while (scan > start + BLOCK_MIN_CHARS && text[scan] != '\n') scan--
+        var end = if (scan > start + BLOCK_MIN_CHARS) scan + 1 else limit
+        if (end < text.length && Character.isLowSurrogate(text[end])) end++
+        return end.coerceAtMost(text.length)
+    }
+
+    /** 重算块起点、总字符数与总字数；跨块拼接的单词扣掉重复计入的那一次。 */
+    private fun recompute() {
+        starts.clear()
+        var offset = 0
+        var words = 0
+        var stitch = 0
+        blocks.forEachIndexed { index, block ->
+            starts.add(offset)
+            words += block.wordCount
+            offset += block.text.length
+            if (index > 0) {
+                val previous = blocks[index - 1].text
+                val current = block.text
+                if (previous.isNotEmpty() && current.isNotEmpty() &&
+                    TextMetrics.continuesToken(previous[previous.length - 1], current[0])
+                ) {
+                    stitch++
+                }
+            }
+        }
+        totalChars = offset
+        totalWords = words - stitch
+    }
+}
