@@ -183,9 +183,13 @@ object AutoTranslate {
      * 二十四字的上限放得太低，5.13.74 日志里还有「短4/正0 段=4 字=40」与
      * 「短2/正0 段=2 字=24」两批照发，四十字与二十四字各占一个名额；
      * 上面那窗九个名额正好被这两批顶满，企划列表第四块因此干等二十八秒才发出。
-     * 提到六十个字，四条以内的小尾巴一起等，等不到再发。
+     * 5.13.75 提到六十个字、静默期放到七百毫秒，5.13.75 的实机日志证明还是不够：
+     * 「短4/正0 段=4 字=40」与「短2/正0 段=2 字=71」照样各花一个名额，两批合计一百一十一字
+     * 顶掉一窗里最后两个空位，企划列表块二、块三两块因此整整干等二十七点五秒。
+     * 静默期只是「多等一会儿」，页面本来就没有后续内容可等，等满照样单发。
+     * 现在改成口径放宽到一百二十字，并且名额紧张时不再单发、攥着等后面那一批一起走。
      */
-    private const val MERGE_TINY_CHARS = 60
+    private const val MERGE_TINY_CHARS = 120
 
     /**
      * 极短小批的静默期：比常规静默期长，给同屏后续内容留出赶上来一起走的时间。
@@ -193,6 +197,18 @@ object AutoTranslate {
      * 只影响「队列里就一两条几十字以内的短文本」这一种情形，整屏内容照旧两百四十毫秒就发。
      */
     private const val MERGE_TINY_QUIET_MILLIS = 700L
+
+    /**
+     * 名额紧张时极短小批的持有上限：不再「等一会儿就发」，而是攥着等同一窗口里后来那批一起走。
+     *
+     * 一窗九个名额，几十个字的小尾巴占掉一个，代价常常是同一屏的大块整窗干等六十一秒；
+     * 5.13.75 日志里那两块干等二十七点五秒就是这么来的。这些碎片本来就不值一个名额，
+     * 二十秒内只要有别的内容进队就会被一起带走，真的什么都没有才单发一次。
+     */
+    private const val MERGE_TINY_HOLD_MILLIS = 20_000L
+
+    /** 窗口里剩余名额不超过这个数就算紧张：极短小批此时不单独发，留着搭后面那批的车。 */
+    private const val MERGE_TINY_TIGHT_REMAINING = 4
 
     /**
      * 整页内容不多时，首屏那几条不必单独发：不值得为几段内容多花一个名额。
@@ -1240,6 +1256,17 @@ object AutoTranslate {
         chars <= MERGE_TINY_CHARS
     }
 
+    /**
+     * 当前窗口还剩几个名额：顶栏那份快照就是每次过闸门当场更新的，和用户看到的一致。
+     *
+     * 限流关掉（没配上每分钟上限）时按「很宽裕」处理，不让极短小批白等二十秒。
+     */
+    private fun quotaRemaining(): Int {
+        val quota = TranslateQuotaMonitor.state.value
+        if (!quota.enabled || quota.limit <= 0) return Int.MAX_VALUE
+        return (quota.limit - quota.used).coerceAtLeast(0)
+    }
+
     /** 这段原文上次合批时把整批带歪过：不再跟别的内容挤一个请求。 */
     private fun mergeBlocked(source: String): Boolean = synchronized(mergeQuarantine) {
         mergeQuarantine.contains(sourceFingerprint(source))
@@ -1272,9 +1299,17 @@ object AutoTranslate {
                 var waited = 0L
                 // 静默期：两路里只要有新内容进来就重新计时，等到不再有内容进来才发；
                 // 万一一直有新内容，最多等 MERGE_MAX_WINDOW_MILLIS，首屏不能被无限拖住。
-                // 队列里只剩一两条几十字的短文本时不算「一屏」，多等一会儿把同屏后续内容带上一起走
+                // 队列里只剩几条几十字的短文本时不算「一屏」，多等一会儿把同屏后续内容带上一起走；
+                // 名额紧张时干脆不单发，攥着等同一窗口里后来那批一起走（等到就一起发，等不到二十秒后单发）。
+                // 一旦有别的正经内容进队，tinyBatchPending() 立刻变假，静默期回到常规口径，
+                // 那批内容两百四十毫秒就发出去，不会被这里拖住。
                 while (true) {
-                    val quietTarget = if (tinyBatchPending()) MERGE_TINY_QUIET_MILLIS else MERGE_QUIET_MILLIS
+                    val tiny = tinyBatchPending()
+                    val quietTarget = when {
+                        tiny && quotaRemaining() <= MERGE_TINY_TIGHT_REMAINING -> MERGE_TINY_HOLD_MILLIS
+                        tiny -> MERGE_TINY_QUIET_MILLIS
+                        else -> MERGE_QUIET_MILLIS
+                    }
                     val quietLimit = if (quietTarget > MERGE_MAX_WINDOW_MILLIS) {
                         quietTarget
                     } else {

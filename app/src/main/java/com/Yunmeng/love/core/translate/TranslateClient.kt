@@ -5,6 +5,7 @@ import com.Yunmeng.love.core.net.YunmengHttp
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -98,7 +99,12 @@ class TranslateClient(
             // 名额序号由闸门当场带回来：两条并发请求的完成时刻可能相差好几秒，
             // 事后读快照会把它们记成同一个已用数，日志里就核对不出一屏到底花了几次
             val usedAtSlot = slot.used
-            val outcome = withContext(Dispatchers.IO) { executeOnce(settings, source, instruction) }
+            // 名额一过闸门就已经花掉了：用户这时划走页面会取消整个协程，请求半路被掐断，
+            // 名额白花、日志还缺一行（5.13.75 日志里两窗各缺一个号的来历）。
+            // 这里让请求跑完并照常记账，最坏只是白算一次，不会白花一个名额也查不出花在哪。
+            val outcome = withContext(Dispatchers.IO + NonCancellable) {
+                executeOnce(settings, source, instruction)
+            }
             val finishedAt = SystemClock.elapsedRealtime()
             // 每条真正发出去的请求都留一行：一屏花了几次、每次是谁花的，长按顶栏额度牌就能整份复制
             logUsage(
