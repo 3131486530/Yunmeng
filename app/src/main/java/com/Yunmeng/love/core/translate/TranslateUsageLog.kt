@@ -75,6 +75,14 @@ object TranslateUsageLog {
 
     private var flightSeq = 0L
 
+    /**
+     * 同时在飞的最高条数：这一窗到底把几个名额压在了同时在线上。
+     *
+     * 逐条记录只写每条自己的耗时，一屏四块是不是真并发发出去，得拿发起与完成时刻两两比才看得出来；
+     * 峰值一行就能回答「九个名额的窗口里，最多有几条在飞」。
+     */
+    private var peakFlights = 0
+
     /** 一条还在飞的请求：过闸门那一刻记下，落账时撤掉。 */
     private data class Flight(
         val id: Long,
@@ -174,6 +182,7 @@ object TranslateUsageLog {
             used = used,
             limit = limit,
         )
+        if (flights.size > peakFlights) peakFlights = flights.size
         id
     }
 
@@ -227,6 +236,8 @@ object TranslateUsageLog {
         synchronized(lock) {
             entries.clear()
             seq = 0
+            // 峰值跟着一份日志走：清空了还留着上一份的数字，下一份日志头会写着不属于它的峰值
+            peakFlights = 0
         }
     }
 
@@ -286,6 +297,8 @@ object TranslateUsageLog {
                 .append(" 失败").append(failed)
                 .append(" 其中取消").append(cancelled)
                 .append(" 其中补漏").append(refilled).append(" 条")
+                .append(" 其中补救").append(snapshot.count { it.label.contains("补救") }).append(" 条")
+                .append(" 在飞峰值=").append(peakFlights)
             if (flying.isNotEmpty()) {
                 builder.append(" 另有在飞").append(flying.size).append("条（还没跑完，未计入上面的记录）")
             }
@@ -354,6 +367,11 @@ object TranslateUsageLog {
                     .append(" 取消").append(cancelCount)
                     .append(" 耗时合计=").append(tenthsOf(list.sumOf { it.costMillis })).append('s')
                     .append(" 字数合计=").append(list.sumOf { it.chars })
+                    // 补救条数单列：这一窗有几个名额是花在「补救·话评论」这类第二次尝试上
+                    .append(" 补救").append(list.count { it.label.contains("补救") })
+                    // 空转席：这一窗的上限减去落账条数，就是作废没用的名额。
+                    // 整窗突发的固有代价是常有人问「为什么只用了七次」——直接把空转席写出来
+                    .append(" 空转席=").append((list.first().limit - list.size).coerceAtLeast(0))
             }
             builder.append('\n')
         }

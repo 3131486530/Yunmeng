@@ -1605,11 +1605,17 @@ object AutoTranslate {
         parts.forEachIndexed { index, part ->
             // 剩下各块里只有第一块算「用户正盯着的那一屏」，后面的不再抢首屏名额
             val level = if (bigChunk && index == 0) bigLevel else 0
+            val partChars = part.shorts.sumOf { it.second.length } + part.bodies.sumOf { it.second.length }
+            // 大块档位是「允许切到多大」，不代表这块真装了大块：五段八十二字的小微批也走同一档，
+            // 打上「整屏」就会被当成一万三千字那一刀（5.13.89 实机 #8 正是这样被误读的）。
+            // 段数与字数都在小微批口径内就标「小批」，块尾一律附本块字数，一眼看清这块到底装了多少。
             val tag = when {
-                level >= 2 -> "合批·$origin 整屏"
-                level == 1 -> "合批·$origin 大块"
-                parts.size == 1 -> "合批·$origin"
-                else -> "合批·$origin 块${index + 1}/${parts.size}"
+                level >= 2 && part.size <= MERGE_TINY_SECTIONS && partChars <= MERGE_TINY_CHARS ->
+                    "合批·$origin 小批 ${partChars}字"
+                level >= 2 -> "合批·$origin 整屏 ${partChars}字"
+                level == 1 -> "合批·$origin 大块 ${partChars}字"
+                parts.size == 1 -> "合批·$origin ${partChars}字"
+                else -> "合批·$origin 块${index + 1}/${parts.size} ${partChars}字"
             }
             sendables += MergedSend(part, priority && index == 0, tag, level)
         }
@@ -3015,6 +3021,79 @@ object AutoTranslate {
         return Result.success(main)
     }
 
+    /**
+     * 一批评论译文的对齐结论：能不能用、逐条文本、以及不齐时能自证的说明。
+     *
+     * [note] 恒带「行=N 首段=X字」：段数不符到底是模型把十条并成了一段、还是只交了前三条，
+     * 看行数与首段字数就能分清，不用再对着段数猜。
+     */
+    private class CommentAlignment(
+        val texts: List<String>,
+        val aligned: Boolean,
+        val note: String,
+    )
+
+    /**
+     * 判定一批评论译文能不能用。
+     *
+     * [allowLineFallback] 时，若模型只交回一段、段内却用空行分好，就按非空行回落一次：
+     * 5.13.89 实机日志 #3 十条评论只回一段、行切正好十行，整批却按「段数不符 1/10」退回原文。
+     * 回落只认行数恰好等于条数，多一行少一行都不猜——猜错会把译文错位贴到别的评论上。
+     */
+    private fun alignComments(
+        sources: List<String>,
+        raw: String?,
+        parts: List<String>?,
+        allowLineFallback: Boolean,
+    ): CommentAlignment {
+        if (sources.isEmpty()) return CommentAlignment(emptyList(), false, "")
+        var picked = parts
+        var byLine = false
+        if ((picked == null || picked.size != sources.size) && allowLineFallback && sources.size > 1) {
+            val lines = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size == sources.size) {
+                picked = lines
+                byLine = true
+            }
+        }
+        val texts = sources.mapIndexed { index, source ->
+            val text = picked?.getOrNull(index)?.trim().orEmpty()
+            if (text.isEmpty() || looksUntranslated(source, text)) "" else text
+        }
+        val aligned = picked != null && picked.size == sources.size && texts.all { it.isNotEmpty() }
+        val lineCount = raw.orEmpty().lines().count { it.isNotBlank() }
+        val firstLen = picked?.firstOrNull()?.trim()?.length ?: 0
+        val note = buildString {
+            if (byLine) append("按行对齐 ")
+            if (picked == null) append("对不齐 ")
+            else if (picked.size != sources.size) {
+                append("段数不符 ").append(picked.size).append('/').append(sources.size).append(' ')
+            }
+            append("行=").append(lineCount).append(" 首段=").append(firstLen).append("字")
+        }.trim()
+        return CommentAlignment(texts, aligned, note)
+    }
+
+    /** 话评论一批送翻：分隔行与 instruction 里的条数都按实发条数现算，补救的半批同样适用。 */
+    private suspend fun requestComments(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        comments: List<String>,
+        priority: Boolean,
+        label: String,
+    ): String = client.translate(
+        settings = settings,
+        text = comments.joinToString(separator = "\n$SECTION_SEPARATOR\n"),
+        instruction = buildString {
+            append("输入用单独一行 $SECTION_SEPARATOR 分成 ${comments.size} 条彼此独立的读者评论，")
+            append("请按同样的顺序、同样的分隔行输出 ${comments.size} 条译文，")
+            append("只保留 ${comments.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
+        },
+        priority = priority,
+        label = label,
+        sections = comments.size,
+    ).getOrThrow()
+
     /** 分块路径：正文各块并行翻，评论单独一批同时发，最后按原顺序拼回整话。 */
     private suspend fun translateEpisodePieces(
         client: TranslateClient,
@@ -3061,18 +3140,13 @@ object AutoTranslate {
                 } else {
                     async {
                         gate.withPermit {
-                            client.translate(
+                            requestComments(
+                                client = client,
                                 settings = settings,
-                                text = pendingComments.joinToString(separator = "\n$SECTION_SEPARATOR\n"),
-                                instruction = buildString {
-                                    append("输入用单独一行 $SECTION_SEPARATOR 分成 ${pendingComments.size} 条彼此独立的读者评论，")
-                                    append("请按同样的顺序、同样的分隔行输出 ${pendingComments.size} 条译文，")
-                                    append("只保留 ${pendingComments.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
-                                },
+                                comments = pendingComments,
                                 priority = priority,
                                 label = "话评论${episodeTag}",
-                                sections = pendingComments.size,
-                            ).getOrThrow()
+                            )
                         }
                     }
                 }
@@ -3099,6 +3173,9 @@ object AutoTranslate {
                 sections = 1,
                 sources = listOf(chunks[index]),
                 texts = listOf(bodyPart),
+                // 本块装了多少字一并写出来：切块是不是等额，看这两行字数就知道，
+                // 不用再拿总字数减来减去（5.13.89 的 3018+945 就是这一眼才看出来的）
+                extra = "块字=${chunks[index].length}",
             )
         }
         val head0 = pieces.first.firstOrNull().orEmpty()
@@ -3111,36 +3188,110 @@ object AutoTranslate {
         // 段数对上还不够：模型把评论原样吐回来（kana 还占一半以上）或者交空段，
         // 以前照样写进缓存并记成功，界面永远读到日文原文——这正是 5.13.78 修过的假成功。
         // 现在逐条过 looksUntranslated，有任何一条是空段或原文回显，整批判为没翻。
-        val freshTexts = parts
-            ?.take(pendingComments.size)
-            ?.mapIndexed { index, raw ->
-                val text = raw.trim()
-                if (text.isEmpty() || looksUntranslated(pendingComments[index], text)) "" else text
+        // 5.13.90 补一道行级回落：模型把十条评论合成一段交回来、段内却用空行分得清清楚楚时
+        // （5.13.89 实机 #3 就是输出只有一段、行切正好十行），先按非空行对一次，
+        // 对得上就零名额救回整批；对不上再谈补救。
+        var commentAlign = alignComments(pendingComments, pieces.second, parts, allowLineFallback = true)
+        var commentNote = commentAlign.note
+        var refillNote = ""
+        // 行切也对不齐才拆半补救：两半边各一席、各一次请求，与合批通道的拆半口径一致。
+        // 只在「本窗还剩两席以上」时动手：只剩一席时补了这半边、那半边照样空着，
+        // 白花一个名额还让用户白等一回；宁可整批退回原文，等下一窗整窗重来。
+        if (!commentAlign.aligned && pendingComments.size >= 2) {
+            val quotaNow = TranslateQuotaMonitor.state.value
+            // 限流没开时 remainingAt 返回 0，会把这个分支误判成「一席都没有」，所以先看开关
+            val remaining = if (!quotaNow.enabled || quotaNow.limit <= 0) {
+                Int.MAX_VALUE
+            } else {
+                quotaNow.remainingAt()
             }
-            .orEmpty()
-        val freshAligned = parts != null &&
-            parts.size == pendingComments.size &&
-            freshTexts.size == pendingComments.size &&
-            freshTexts.all { it.isNotEmpty() }
+            if (remaining >= 2) {
+                val half = (pendingComments.size + 1) / 2
+                val groups = listOf(pendingComments.take(half), pendingComments.drop(half))
+                    .filter { it.isNotEmpty() }
+                val refills = coroutineScope {
+                    groups.mapIndexed { index, group ->
+                        async {
+                            val label = "补救·话评论${episodeTag} 块${index + 1}/${groups.size}"
+                            try {
+                                val raw = requestComments(
+                                    client = client,
+                                    settings = settings,
+                                    comments = group,
+                                    priority = priority,
+                                    label = label,
+                                )
+                                Triple(
+                                    label,
+                                    group,
+                                    alignComments(group, raw, splitSections(raw), allowLineFallback = true),
+                                )
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll()
+                }
+                var sentBatches = 0
+                var okBatches = 0
+                // 按位置收，不按原文收：同一话里两条一模一样的评论不该被当成只补回了一条
+                val refilled = MutableList<String?>(pendingComments.size) { null }
+                refills.forEachIndexed { groupIndex, item ->
+                    if (item == null) return@forEachIndexed
+                    val label = item.first
+                    val group = item.second
+                    val alignment = item.third
+                    sentBatches++
+                    if (alignment.aligned) okBatches++
+                    val offset = if (groupIndex == 0) 0 else groups[0].size
+                    group.forEachIndexed { index, _ ->
+                        val text = alignment.texts.getOrElse(index) { "" }
+                        if (text.isNotEmpty() && offset + index < refilled.size) {
+                            refilled[offset + index] = text
+                        }
+                    }
+                    // 补救请求也要自己证自己：哪半边、几条、行切对不对、补回多少
+                    annotateEpisodeResult(
+                        label = label,
+                        sections = group.size,
+                        sources = group,
+                        texts = alignment.texts,
+                        extra = alignment.note,
+                    )
+                }
+                val refilledCount = refilled.count { it != null }
+                if (refilledCount == pendingComments.size) {
+                    // 两半边都对齐才算救回来：半套译文照样不写缓存、不上屏
+                    commentAlign = CommentAlignment(
+                        texts = refilled.map { it.orEmpty() },
+                        aligned = true,
+                        note = "补救成功 实发${sentBatches}批 补回${refilledCount}/${pendingComments.size}",
+                    )
+                    commentNote = "段数不符·补救${okBatches}/${groups.size}批后全对齐"
+                } else {
+                    refillNote = "补救·候选${pendingComments.size}条 实发${sentBatches}批 " +
+                        "成功${okBatches}批 补回${refilledCount}/${pendingComments.size}"
+                }
+            } else {
+                refillNote = "补救未发·本窗剩余${remaining}席（不足2席）"
+            }
+        }
+        val freshTexts = commentAlign.texts
+        val freshAligned = commentAlign.aligned
         if (pendingComments.isNotEmpty()) {
             annotateEpisodeResult(
                 label = "话评论${episodeTag}",
                 sections = pendingComments.size,
                 sources = pendingComments,
                 texts = freshTexts,
-                extra = when {
-                    parts == null -> "对不齐"
-                    parts.size != pendingComments.size ->
-                        "段数不符 ${parts.size}/${pendingComments.size}"
-                    else -> ""
-                },
-            )
-        }
-        if (skippedDuplicates > 0 && pendingComments.isNotEmpty()) {
-            TranslateUsageLog.annotate(
-                label = "话评论${episodeTag}",
-                sections = pendingComments.size,
-                extra = "并发重复跳过 ${skippedDuplicates} 条（同一话的评论在别处正在翻，这批没重复花名额）",
+                extra = listOf(
+                    // 并发重复跳过也挂在这一行上：以前单独打一行，现在合成一行，还是能看出省了几条
+                    if (skippedDuplicates > 0) "并发跳过${skippedDuplicates}条" else "",
+                    commentNote,
+                    refillNote,
+                ).filter { it.isNotBlank() }.joinToString("·"),
             )
         }
         if (freshAligned) {
@@ -3164,38 +3315,52 @@ object AutoTranslate {
         return Result.success(first.copy(text = bodyText, comments = translatedComments))
     }
 
-    /** 正文按段落切块：优先在换行处断开，单行过长时硬切；块数有上限，多余的并进最后一块。 */
+    /**
+     * 正文按段落切块：块数按目标字数定，块长按总字数摊平，切点落在段落边界上。
+     *
+     * 以前是顺序装满三千就断：3963 字被切成 3018 + 945，最慢那块仍要把三千字从头生成到尾
+     * （5.13.89 实机 #9 一块 11.7 秒），跟整话一块翻省不了几秒。改成等额切：块数仍是
+     * 「总字数 ÷ 三千」向上取整（上限 [EPISODE_MAX_CHUNKS]），每块目标 = 总字数 ÷ 块数，
+     * 3963 字就切成一八零零 + 一八零零两块并发，等最慢一块的时间近乎减半，名额一分不多花。
+     */
     private fun splitEpisodeChunks(body: String): List<String> {
-        // 阈值从「一块半」收到「一块二」：5.13.88 实机日志里 3965 字那话只切了一块，
-        // 一块从头生成到尾要十几秒；按一块二（三千六）切就变两块并发，等最慢那块即可，
-        // 代价是一个名额。三千字出头的话仍整块翻，不为省几秒白花名额。
+        // 阈值仍是「一块二」：三千字出头的话整块翻，不为省几秒白花名额
         if (body.length <= EPISODE_CHUNK_CHARS * 6 / 5) return listOf(body)
+        // 单行过长先硬拆：不先拆的话等额切也切不动它，一块里仍会塞进一整段超长文
+        val lines = body.lines().flatMap { line ->
+            if (line.length <= EPISODE_CHUNK_CHARS) listOf(line) else line.chunked(EPISODE_CHUNK_CHARS)
+        }
+        val text = lines.joinToString("\n")
+        val total = text.length
+        val count = minOf(
+            EPISODE_MAX_CHUNKS,
+            (total + EPISODE_CHUNK_CHARS - 1) / EPISODE_CHUNK_CHARS,
+        )
+        if (count <= 1) return listOf(text)
+        // 每行末的字位置：切点只能落在这里，切在行中间会把一句话撕成两半
+        val ends = ArrayList<Int>(lines.size)
+        var acc = 0
+        lines.forEachIndexed { index, line ->
+            acc += line.length + if (index == lines.size - 1) 0 else 1
+            ends += acc
+        }
+        val cuts = mutableListOf<Int>()
+        for (i in 1 until count) {
+            val target = (total.toLong() * i / count).toInt()
+            val pick = ends.firstOrNull { it >= target } ?: total
+            val lower = cuts.lastOrNull() ?: 0
+            val cut = if (pick <= lower) lower + 1 else pick
+            if (cut in (lower + 1) until total) cuts += cut
+        }
+        if (cuts.isEmpty()) return listOf(text)
         val chunks = mutableListOf<String>()
-        val builder = StringBuilder()
-        body.lines().forEach { line ->
-            var rest = line
-            while (rest.length > EPISODE_CHUNK_CHARS) {
-                if (builder.isNotEmpty()) {
-                    chunks += builder.toString()
-                    builder.clear()
-                }
-                chunks += rest.take(EPISODE_CHUNK_CHARS)
-                rest = rest.drop(EPISODE_CHUNK_CHARS)
-            }
-            if (builder.isNotEmpty() && builder.length + rest.length + 1 > EPISODE_CHUNK_CHARS) {
-                chunks += builder.toString()
-                builder.clear()
-            }
-            if (builder.isNotEmpty()) builder.append('\n')
-            builder.append(rest)
+        var start = 0
+        cuts.forEach { cut ->
+            chunks += text.substring(start, cut)
+            start = cut
         }
-        if (builder.isNotEmpty()) chunks += builder.toString()
-        if (chunks.size > EPISODE_MAX_CHUNKS) {
-            val keep = chunks.take(EPISODE_MAX_CHUNKS - 1)
-            val tail = chunks.drop(EPISODE_MAX_CHUNKS - 1).joinToString("\n")
-            return keep + tail
-        }
-        return chunks
+        chunks += text.substring(start)
+        return chunks.map { it.trim('\n') }.filter { it.isNotBlank() }
     }
 
     /**
