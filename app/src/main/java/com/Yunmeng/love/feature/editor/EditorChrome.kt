@@ -421,6 +421,9 @@ internal const val SCROLL_BAR_WIDTH_DP = 3
 /** 常驻滚动条不透明度，滚动到哪一眼能看到，静止时也不刺眼。 */
 internal const val SCROLL_BAR_ALPHA = 0.45f
 
+/** 跨块选区按块铺底色时的透明度：看得见选到哪，又不盖住正文。 */
+internal const val SELECTION_FILL_ALPHA = 0.16f
+
 /** 滑块最短高度，短章节也要能被看到、被摸到。 */
 private const val MIN_SCROLL_BAR_THUMB_DP = 28
 

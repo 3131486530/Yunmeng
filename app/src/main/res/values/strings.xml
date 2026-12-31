@@ -816,6 +816,17 @@
     <string name="editor_export_failed">导出失败，请重试</string>
     <string name="editor_copy_all_done">已复制全文</string>
     <string name="editor_copy_all_empty">正文还是空的</string>
+    <string name="editor_selection_summary">已选 %1$d 块 · %2$s 字</string>
+    <string name="editor_selection_copy">复制</string>
+    <string name="editor_selection_cut">剪切</string>
+    <string name="editor_selection_delete">删除</string>
+    <string name="editor_selection_all">全选本章</string>
+    <string name="editor_selection_clear">取消</string>
+    <string name="editor_selection_copied">已复制选中内容</string>
+    <string name="editor_selection_cut_done">已剪切选中内容</string>
+    <string name="editor_selection_deleted">已删除选中内容</string>
+    <string name="editor_selection_too_long">选中内容过长，请缩小范围再复制</string>
+    <string name="editor_import_progress">正在导入 %1$d%%</string>
     <string name="editor_quick_style">排版样式</string>
     <string name="editor_quick_configure">快捷功能栏</string>
     <string name="editor_quick_configure_hint">功能栏里已显示的项</string>

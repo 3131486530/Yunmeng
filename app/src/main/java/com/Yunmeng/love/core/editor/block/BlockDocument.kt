@@ -429,6 +429,106 @@ class BlockDocument {
     }
 
     /**
+     * 在整章偏移 [offset] 处开一个插入槽：把该偏移所在的块一分为二，返回槽位右侧块的下标。
+     *
+     * 超大粘贴先用它把插入点对齐到块边界，之后每一片正文各自成块插到返回下标之前，
+     * 分帧进行。返回下标那块的内容此时还没动过，等于「插入点右侧的原有正文」。
+     * 返回 -1 表示块模型还没装载。
+     */
+    fun openSplice(offset: Int): Int {
+        if (!loaded) return -1
+        val target = offset.coerceIn(0, totalChars)
+        if (blocks.isEmpty()) {
+            // 空文档：先摆一个空块当槽位，不标脏，等真插进片来才写库
+            blocks.add(DocumentBlock(0L, BLOCK_POS_STEP, "", 0))
+            recompute()
+            return 0
+        }
+        val index = indexOfOffset(target)
+        val text = blocks[index].text
+        val local = (target - starts[index]).coerceIn(0, text.length)
+        if (local <= 0) return index
+        if (local >= text.length) {
+            if (index < blocks.lastIndex) return index + 1
+            // 插入点在章末：造一个空块当右侧槽位，新片统一插在它前面
+            val created = DocumentBlock(0L, nextPosAfter(index), "", 0)
+            blocks.add(created)
+            dirty.add(created)
+            recompute()
+            return blocks.lastIndex
+        }
+        val head = text.substring(0, local)
+        val tail = text.substring(local)
+        val block = blocks[index]
+        block.text = head
+        block.wordCount = TextMetrics.countWords(head)
+        dirty.add(block)
+        val created = DocumentBlock(0L, nextPosAfter(index), tail, TextMetrics.countWords(tail))
+        blocks.add(index + 1, created)
+        dirty.add(created)
+        recompute()
+        return index + 1
+    }
+
+    /**
+     * 在 [index] 之前塞入一块新正文，返回新块下标。
+     *
+     * 只加块、不动前缀和：一批片插完由调用方调 [recomputeNow] 统一对齐一次，
+     * 分帧导入每帧只算一次，成本与这一帧进了多少片无关。
+     */
+    fun insertPiece(index: Int, text: String): Int {
+        if (!loaded || text.isEmpty()) return -1
+        val at = index.coerceIn(0, blocks.size)
+        val pos = when {
+            blocks.isEmpty() -> BLOCK_POS_STEP
+            at == 0 -> {
+                val first = blocks.first().pos
+                if (first > 1L) {
+                    first / 2
+                } else {
+                    renumber()
+                    (blocks.first().pos / 2).coerceAtLeast(1L)
+                }
+            }
+            at >= blocks.size -> {
+                val last = blocks.last().pos
+                val candidate = last + BLOCK_POS_STEP
+                if (candidate > last) {
+                    candidate
+                } else {
+                    renumber()
+                    blocks.last().pos + BLOCK_POS_STEP
+                }
+            }
+            else -> nextPosAfter(at - 1)
+        }
+        val block = DocumentBlock(0L, pos, text, TextMetrics.countWords(text))
+        blocks.add(at, block)
+        dirty.add(block)
+        return at
+    }
+
+    /** 按当前块列表把前缀和、总字数、总字数重算一次：分帧插入只在帧末调它。 */
+    fun recomputeNow() {
+        if (loaded) recompute()
+    }
+
+    /** [index] 之后的顺序键：空隙用尽时整章重编号。 */
+    private fun nextPosAfter(index: Int): Long {
+        val safe = index.coerceIn(0, blocks.lastIndex)
+        val base = blocks[safe].pos
+        if (safe >= blocks.lastIndex) return base + BLOCK_POS_STEP
+        var pos = (base + blocks[safe + 1].pos) / 2
+        if (pos <= base) {
+            renumber()
+            val left = blocks[safe].pos
+            pos = (left + blocks[safe + 1].pos) / 2
+            if (pos <= left) pos = left + 1
+        }
+        return pos
+    }
+
+    /**
      * 把 [index] 块整块并进前一块，[index] 必须大于 0。
      *
      * 只给「块首退格」用：光标在第一块的开头再退一格，语义上就是跨块合并，

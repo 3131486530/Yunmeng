@@ -245,6 +245,8 @@ internal fun ColumnScope.EditorBodyArea(
     listState: LazyListState,
     /** 整章正文是否已经装完，装完才有完整内容可以定位。 */
     bodyLoaded: Boolean,
+    /** 正文区的轻提示：选区过大、剪切失败这类话说给用户听，不弹对话框。 */
+    onNotice: (String) -> Unit,
 ) {
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
     // 滚动条按字数画与定位：块数换不成位置，字数可以
@@ -329,6 +331,11 @@ internal fun ColumnScope.EditorBodyArea(
     val activeSeed by viewModel.activeSeed
     val pendingCaret by viewModel.pendingCaret
     val scrollNonce by viewModel.scrollNonce
+    // 跨块选区与粘贴导入进度：两个都是低频状态，只在建立选区、导入时才触发重组
+    val selection by viewModel.selection
+    val importProgress by viewModel.importProgress
+    val selectedBlockCount = remember(selection) { viewModel.selectedBlockCount() }
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     // 块内不需要滚动：每块自己排版、自己画线，滚动全部交给外层列表
     val blockScrollState = remember { ScrollState(0) }
 
@@ -377,6 +384,8 @@ internal fun ColumnScope.EditorBodyArea(
                         index = index,
                         text = blockText,
                         isActive = isActive,
+                        // 跨块选区按块加底色：只有可见的十几块会跟着选区变化重组一次
+                        selected = viewModel.isBlockSelected(index),
                         activeSeed = activeSeed,
                         pendingCaret = pendingCaret,
                         trimTail = isActive && !visuals.autoBlankLine &&
@@ -414,6 +423,62 @@ internal fun ColumnScope.EditorBodyArea(
                     .fillMaxWidth(),
             )
         }
+        // 粘贴导入横幅：上百万字要分帧灌进块模型，进度顶在正文上沿，用户能看见还在写
+        val importing = importProgress
+        if (importing != null) {
+            EditorImportBanner(
+                percent = importing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(innerPadding)
+                    .padding(top = BODY_OVERLAY_PADDING_DP.dp),
+            )
+        }
+        // 跨块选区操作条：选区只对齐块边界，复制、剪切、删除都只碰这一条区间
+        val blockSelection = selection
+        if (blockSelection != null && importing == null) {
+            val noticeCopied = stringResource(R.string.editor_selection_copied)
+            val noticeCut = stringResource(R.string.editor_selection_cut_done)
+            val noticeDeleted = stringResource(R.string.editor_selection_deleted)
+            val noticeTooLong = stringResource(R.string.editor_selection_too_long)
+            EditorSelectionBar(
+                summary = stringResource(
+                    R.string.editor_selection_summary,
+                    selectedBlockCount,
+                    blockSelection.length.toString(),
+                ),
+                onCopy = {
+                    // 复制前才把区间拼成整串，日常不持有整章副本；超上限就提示缩小范围
+                    val text = viewModel.selectionText()
+                    if (text == null) {
+                        onNotice(noticeTooLong)
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Yunmeng", text))
+                        onNotice(noticeCopied)
+                    }
+                },
+                onCut = {
+                    val text = viewModel.selectionText()
+                    if (text == null) {
+                        onNotice(noticeTooLong)
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Yunmeng", text))
+                        viewModel.deleteSelection()
+                        onNotice(noticeCut)
+                    }
+                },
+                onDelete = {
+                    viewModel.deleteSelection()
+                    onNotice(noticeDeleted)
+                },
+                onSelectAll = { viewModel.selectWholeChapter() },
+                onClear = { viewModel.clearSelection() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(innerPadding)
+                    .padding(top = BODY_OVERLAY_PADDING_DP.dp),
+            )
+        }
         EditorListScrollBar(
             listState = listState,
             color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
@@ -443,6 +508,7 @@ private fun EditorBlock(
     index: Int,
     text: String,
     isActive: Boolean,
+    selected: Boolean,
     activeSeed: Long,
     pendingCaret: Int,
     trimTail: Boolean,
@@ -493,46 +559,54 @@ private fun EditorBlock(
         if (visuals.focusDimmed && !isActive) bodyStyle.copy(color = visuals.dimColor) else bodyStyle
     }
 
-    if (isActive) {
-        ActiveBlock(
-            index = index,
-            seed = activeSeed,
-            seedText = text,
-            pendingCaret = pendingCaret,
-            trimTail = trimTail,
-            visuals = visuals,
-            viewModel = viewModel,
-            style = itemStyle,
-            inputTransformation = inputTransformation,
-            localMatches = localMatches,
-            localActiveMatch = localActiveMatch,
-            matchColor = matchColor,
-            activeMatchColor = activeMatchColor,
-            lineRuleEnabled = lineRuleEnabled,
-            lineRuleColor = lineRuleColor,
-            lineRuleAlpha = lineRuleAlpha,
-            lineRuleStyle = lineRuleStyle,
-            caretHeight = caretHeight,
-            blockScrollState = blockScrollState,
-            layoutState = blockLayoutState,
-        )
-    } else {
-        InactiveBlock(
-            index = index,
-            text = text,
-            visuals = visuals,
-            viewModel = viewModel,
-            style = itemStyle,
-            localMatches = localMatches,
-            localActiveMatch = localActiveMatch,
-            matchColor = matchColor,
-            activeMatchColor = activeMatchColor,
-            lineRuleEnabled = lineRuleEnabled,
-            lineRuleColor = lineRuleColor,
-            lineRuleAlpha = lineRuleAlpha,
-            lineRuleStyle = lineRuleStyle,
-            layoutState = blockLayoutState,
-        )
+    // 选区底色按块铺：跨块选区只对齐块边界，一块要么整块在选区内、要么完全在外
+    val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = SELECTION_FILL_ALPHA)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (selected) selectionFill else Color.Transparent),
+    ) {
+        if (isActive) {
+            ActiveBlock(
+                index = index,
+                seed = activeSeed,
+                seedText = text,
+                pendingCaret = pendingCaret,
+                trimTail = trimTail,
+                visuals = visuals,
+                viewModel = viewModel,
+                style = itemStyle,
+                inputTransformation = inputTransformation,
+                localMatches = localMatches,
+                localActiveMatch = localActiveMatch,
+                matchColor = matchColor,
+                activeMatchColor = activeMatchColor,
+                lineRuleEnabled = lineRuleEnabled,
+                lineRuleColor = lineRuleColor,
+                lineRuleAlpha = lineRuleAlpha,
+                lineRuleStyle = lineRuleStyle,
+                caretHeight = caretHeight,
+                blockScrollState = blockScrollState,
+                layoutState = blockLayoutState,
+            )
+        } else {
+            InactiveBlock(
+                index = index,
+                text = text,
+                visuals = visuals,
+                viewModel = viewModel,
+                style = itemStyle,
+                localMatches = localMatches,
+                localActiveMatch = localActiveMatch,
+                matchColor = matchColor,
+                activeMatchColor = activeMatchColor,
+                lineRuleEnabled = lineRuleEnabled,
+                lineRuleColor = lineRuleColor,
+                lineRuleAlpha = lineRuleAlpha,
+                lineRuleStyle = lineRuleStyle,
+                layoutState = blockLayoutState,
+            )
+        }
     }
 }
 
@@ -600,23 +674,27 @@ private fun InactiveBlock(
         modifier = Modifier
             .fillMaxWidth()
             .pointerInput(index, text) {
-                detectTapGestures { position ->
-                    val layout = layoutState.value
-                    val displayOffset = layout?.getOffsetForPosition(position) ?: 0
-                    // 显示坐标反查源坐标：插入点表把源坐标映射成显示坐标，
-                    // 反过来二分查找满足 caretMap(s) <= 显示坐标 的最大 s
-                    var low = 0
-                    var high = text.length
-                    while (low < high) {
-                        val middle = (low + high + 1) ushr 1
-                        if (displayLayout.caretMap(middle) <= displayOffset) {
-                            low = middle
-                        } else {
-                            high = middle - 1
+                detectTapGestures(
+                    // 长按选块：跨块选区以块为单位，连续长按几块就是选中一大段
+                    onLongPress = { viewModel.selectBlock(blockPos) },
+                    onTap = { position ->
+                        val layout = layoutState.value
+                        val displayOffset = layout?.getOffsetForPosition(position) ?: 0
+                        // 显示坐标反查源坐标：插入点表把源坐标映射成显示坐标，
+                        // 反过来二分查找满足 caretMap(s) <= 显示坐标 的最大 s
+                        var low = 0
+                        var high = text.length
+                        while (low < high) {
+                            val middle = (low + high + 1) ushr 1
+                            if (displayLayout.caretMap(middle) <= displayOffset) {
+                                low = middle
+                            } else {
+                                high = middle - 1
+                            }
                         }
-                    }
-                    viewModel.activateAt(blockPos, low)
-                }
+                        viewModel.activateAt(blockPos, low)
+                    },
+                )
             },
     ) {
         BasicTextField(
@@ -886,6 +964,73 @@ internal fun EditorListScrollBar(
             topLeft = Offset(0f, thumbTop),
             size = androidx.compose.ui.geometry.Size(width, thumbHeight),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(width / 2f),
+        )
+    }
+}
+
+/** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
+private val BODY_OVERLAY_PADDING_DP = 6.dp
+
+/**
+ * 跨块选区操作条。
+ *
+ * 千万字正文里拖选整章不现实，选区按块边界成立：长按选中一块，继续长按相邻块就是并集。
+ * 操作条只说清选了多少，按钮都作用在这一条区间上，不复制正文本身。
+ */
+@Composable
+private fun EditorSelectionBar(
+    summary: String,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onDelete: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onCopy) { Text(stringResource(R.string.editor_selection_copy)) }
+                TextButton(onClick = onCut) { Text(stringResource(R.string.editor_selection_cut)) }
+                TextButton(onClick = onDelete) { Text(stringResource(R.string.editor_selection_delete)) }
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = onSelectAll) { Text(stringResource(R.string.editor_selection_all)) }
+                TextButton(onClick = onClear) { Text(stringResource(R.string.editor_selection_clear)) }
+            }
+        }
+    }
+}
+
+/** 粘贴导入进度：百分比按已挂载字数算，导入期间正文下方照常可以滚。 */
+@Composable
+private fun EditorImportBanner(
+    percent: Int,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Text(
+            text = stringResource(R.string.editor_import_progress, percent),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
 }

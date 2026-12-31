@@ -19,6 +19,8 @@ import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
+import com.Yunmeng.love.core.editor.block.BLOCK_MIN_CHARS
+import com.Yunmeng.love.core.editor.block.BLOCK_TARGET_CHARS
 import com.Yunmeng.love.core.editor.block.BlockDocument
 import com.Yunmeng.love.core.editor.block.ChapterBlockRepository
 import com.Yunmeng.love.core.stats.WritingDay
@@ -41,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 enum class SaveState {
     Idle,
@@ -55,6 +58,26 @@ enum class ParagraphFormatOutcome {
     Empty,
     Unchanged,
 }
+
+/**
+ * 跨块选区：整章偏移区间 `[start, end)`。
+ *
+ * 只在块边界上成立——跨块整章拖选不做原生手柄，改成「按块选、整块扩」：
+ * 选区两端永远对齐块首尾，界面按块加底色，复制与删除都按整段区间走，
+ * 逐字跨块精确定位交给块内的输入框选区，两条路径互不干扰。
+ */
+data class BlockSelection(val start: Int, val end: Int) {
+    val length: Int get() = end - start
+}
+
+/** 一次插入超过这个字数就改走分片导入，不再走逐键路径。 */
+private const val STREAM_IMPORT_MIN_CHARS = 65_536
+
+/** 分片导入一帧挂进块模型的上限：千万字约二十帧挂完，每帧只让出一次。 */
+private const val IMPORT_FRAME_CHARS = 262_144
+
+/** 单次复制或剪切选区的字数上限：整章级剪贴板会当场拼出一份完整正文。 */
+const val SELECTION_TEXT_LIMIT = 2_000_000
 
 /** 光标在哪一块的哪个位置：块下标 + 块内偏移。 */
 data class BlockCursor(val block: Int, val offset: Int) {
@@ -186,6 +209,25 @@ class EditorViewModel(
 
     /** 提交入口重入保护：程序化插入与输入法回调可能同时进来。 */
     private var committing = false
+
+    // ---- 跨块选择 ----
+
+    private val _selection = mutableStateOf<BlockSelection?>(null)
+
+    /** 跨块选区，null 表示没有选择。只在块边界上成立。 */
+    val selection: State<BlockSelection?> = _selection
+
+    // ---- 粘贴分片导入 ----
+
+    /** 正在挂片：期间不吃任何编辑、换块与撤销，避免块下标在导入中途被打乱。 */
+    private var importing = false
+
+    private var importJob: Job? = null
+
+    private val _importProgress = mutableStateOf<Int?>(null)
+
+    /** 分片导入进度（0..100），null 表示没有在导入。 */
+    val importProgress: State<Int?> = _importProgress
 
     private val undoStack = ArrayList<UndoEntry>()
     private val redoStack = ArrayList<UndoEntry>()
@@ -339,8 +381,12 @@ class EditorViewModel(
      */
     fun activateAt(pos: Long, localOffset: Int) {
         if (!loaded) return
+        // 分片导入还在挂块：块下标每帧都在动，此刻换块只会定位到错的地方
+        if (importing) return
         // 换块前先把上一块的最新文本收干净，块边界才不会丢字符
         syncActive()
+        // 点正文即放弃跨块选区：光标落到这里，选集再留着就和光标位置自相矛盾
+        if (_selection.value != null) _selection.value = null
         // 块写超长只在切块时切，按键路径上不切：块边界一动，输入框缓冲里的坐标就和块模型对不上。
         // 具体的切分放在 reseatActive 里，与「按偏移重新定位」是同一步，不必在这里切两遍
         val index = document.indexOfPos(pos)
@@ -369,6 +415,9 @@ class EditorViewModel(
      */
     fun onBufferTextChanged(state: TextFieldState, index: Int, fullText: String, selection: TextRange) {
         if (state !== activeBuffer || index != _activeIndex.value) return
+        // 导入期间块文本与光标都由导入协程掌管：那一帧的缓冲只是槽位块快照，
+        // 回写会把已经挂上的片冲掉，光标也会被快照的 0 位置拉回块首
+        if (importing) return
         _caret.value = BlockCursor(index, selection.end.coerceIn(0, fullText.length))
         commitBuffer(index, fullText)
     }
@@ -381,6 +430,8 @@ class EditorViewModel(
 
     /** 把当前缓冲的最新文本同步进块模型；没有活动缓冲时什么都不做。 */
     private fun syncActive() {
+        // 导入期间的块文本由导入协程负责，缓冲这一刻的文本只是槽位块的快照
+        if (importing) return
         val state = activeBuffer ?: return
         val index = _activeIndex.value
         val text = state.text.toString()
@@ -413,6 +464,14 @@ class EditorViewModel(
         val inserted = newText.substring(prefix, newText.length - suffix)
         val blockStart = document.startOf(index)
         val start = blockStart + prefix
+        // 正文一改，跨块选区就作废：选区的整章偏移是旧正文上的坐标，留着会删错地方
+        _selection.value = null
+        // 一次性粘进来几十万字：逐键路径会先把整段并进一块再当场切开，
+        // 拼接、分裂、撤销各留一份副本，主线程要卡好几秒。改走分片导入，块模型逐帧变长
+        if (inserted.length > STREAM_IMPORT_MIN_CHARS) {
+            beginStreamImport(start = start, removed = removed, text = inserted)
+            return
+        }
         committing = true
         try {
             if (!document.replace(start, removed, inserted, normalize = false)) {
@@ -439,6 +498,225 @@ class EditorViewModel(
         scheduleAutoSave()
         // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
         if (findPanelVisible) scheduleMatchRefresh()
+    }
+
+    // ---- 跨块选择与整段操作 ----
+
+    /**
+     * 长按某一块：建立跨块选区。
+     *
+     * 没有选区时选中这一整块；已有选区时把这一块并进去（按块边界取并集），
+     * 于是连续长按几块就能一次选中一大段，不必靠拖动手柄跨越几千个块。
+     */
+    fun selectBlock(pos: Long) {
+        if (!loaded || importing) return
+        syncActive()
+        val index = document.indexOfPos(pos)
+        if (index < 0) return
+        val start = document.startOf(index)
+        val end = start + document.textAt(index).length
+        val current = _selection.value
+        _selection.value = if (current == null) {
+            BlockSelection(start, end)
+        } else {
+            BlockSelection(minOf(current.start, start), maxOf(current.end, end))
+        }
+    }
+
+    /** 选中整章：千万字也只落一条区间，此刻不复制任何正文。 */
+    fun selectWholeChapter() {
+        if (!loaded || importing) return
+        syncActive()
+        val total = document.totalChars
+        _selection.value = if (total <= 0) null else BlockSelection(0, total)
+    }
+
+    /** 清掉选区，正文不动。 */
+    fun clearSelection() {
+        _selection.value = null
+    }
+
+    /** 选区覆盖了几块，界面提示用。 */
+    fun selectedBlockCount(): Int {
+        val sel = _selection.value ?: return 0
+        if (sel.length <= 0) return 0
+        val first = document.indexOf(sel.start.coerceIn(0, document.totalChars))
+        val last = document.indexOf((sel.end - 1).coerceIn(0, document.totalChars))
+        return (last - first + 1).coerceAtLeast(0)
+    }
+
+    /** 块 [index] 是否整块落在选区内：界面据此给整块加底色。 */
+    fun isBlockSelected(index: Int): Boolean {
+        val sel = _selection.value ?: return false
+        val start = document.startOf(index)
+        val end = start + document.textAt(index).length
+        return end > start && start >= sel.start && end <= sel.end
+    }
+
+    /**
+     * 选区文本：超过单次上限返回 null。
+     *
+     * 整章级选区复制会当场拼出一份完整正文，和「日常编辑不拼整章」这条边界冲突，
+     * 所以单次复制留个上限，超了就提示缩小范围，而不是把内存顶爆。
+     */
+    fun selectionText(): String? {
+        val sel = _selection.value ?: return null
+        if (sel.length <= 0 || sel.length > SELECTION_TEXT_LIMIT) return null
+        val start = sel.start.coerceIn(0, document.totalChars)
+        val end = sel.end.coerceIn(start, document.totalChars)
+        if (end <= start) return null
+        return document.region(start, end)
+    }
+
+    /** 选区是否大到不能一次复制或剪切。 */
+    fun selectionTooLong(): Boolean = (_selection.value?.length ?: 0) > SELECTION_TEXT_LIMIT
+
+    /**
+     * 删除选区整段正文，返回删掉的字数，-1 表示没有选区或模型没跟上。
+     *
+     * 不进撤销栈：一条撤销记录要为剪掉的整段留一份反向文本，千万字级直接爆内存。
+     */
+    fun deleteSelection(): Int {
+        // 先把缓冲收干净再读选区：缓冲若真带来改动，整章坐标会平移，旧区间就删偏了
+        syncActive()
+        val sel = _selection.value ?: return -1
+        if (sel.length <= 0) return -1
+        val start = sel.start.coerceIn(0, document.totalChars)
+        val end = sel.end.coerceIn(start, document.totalChars)
+        _selection.value = null
+        if (end <= start) return -1
+        if (!document.replace(start, end - start, "")) {
+            document.splitOversized()
+            return -1
+        }
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
+        finishDocumentEdit(start)
+        return end - start
+    }
+
+    // ---- 粘贴分片导入 ----
+
+    /**
+     * 一次性插入超长正文（粘贴整章、导入大段素材）的分片导入。
+     *
+     * 先把插入点对齐到块边界、拿到右侧槽位块，再在协程里按块长切片：
+     * 每帧把一批新块挂到槽位之前，帧末统一重算前缀和、刷新块数与字数。
+     * 原有块的正文顺序一个字节都没动，写到哪就在哪，界面能看着文字一段段长出来，
+     * 主线程每帧只做一次 O(块数) 的重算。
+     */
+    private fun beginStreamImport(start: Int, removed: Int, text: String) {
+        importJob?.cancel()
+        committing = true
+        val cleared = try {
+            removed <= 0 || document.replace(start, removed, "", normalize = false)
+        } finally {
+            committing = false
+        }
+        if (!cleared) {
+            // 旧内容没删干净：坐标和块模型对不上，退回整章路径，宁可卡一下也不能写乱正文
+            if (document.replace(start, removed, text)) {
+                finishDocumentEdit(start + text.length)
+            }
+            return
+        }
+        val right = document.openSplice(start)
+        if (right < 0) {
+            // 块模型还没装载：退回整块原位替换，宁可卡一下也不能丢字
+            if (document.replace(start, 0, text)) finishDocumentEdit(start + text.length)
+            return
+        }
+        importing = true
+        _selection.value = null
+        // 这一笔不进撤销栈：一条反向记录要背着整段原文
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
+        _importProgress.value = 0
+        _activeIndex.value = right.coerceIn(0, (document.blockCount - 1).coerceAtLeast(0))
+        activeText = document.textAt(_activeIndex.value)
+        _pendingCaret.value = 0
+        _caret.value = BlockCursor(_activeIndex.value, 0)
+        _blockCount.value = document.blockCount
+        _totalChars.value = document.totalChars
+        _wordCount.value = document.totalWords
+        // 立刻换一代缓冲：粘贴进来的那一大段还留在旧输入框里，不换掉会与块模型对不上
+        _activeSeed.value += 1
+        _blocksVersion.value += 1
+        importJob = viewModelScope.launch {
+            var cursor = 0
+            var slot = right
+            var frameIndex = 0
+            val total = text.length
+            try {
+                while (cursor < total) {
+                    var frameChars = 0
+                    while (cursor < total && frameChars < IMPORT_FRAME_CHARS) {
+                        val end = pieceEnd(text, cursor)
+                        if (end <= cursor) {
+                            cursor = total
+                            break
+                        }
+                        val piece = text.substring(cursor, end)
+                        val at = document.insertPiece(slot, piece)
+                        if (at < 0) {
+                            cursor = total
+                            break
+                        }
+                        slot = at + 1
+                        frameChars += piece.length
+                        cursor = end
+                    }
+                    document.recomputeNow()
+                    // 槽位块下标随插入整体后移，活动块跟着走，缓冲与块文本始终一致；
+                    // 已经插到章尾时槽位不再对应任何块，光标落在最后一块的末尾
+                    val frameBlocks = document.blockCount
+                    val atEnd = slot >= frameBlocks
+                    val active = if (atEnd) (frameBlocks - 1).coerceAtLeast(0) else slot
+                    val caret = if (atEnd) document.textAt(active).length else 0
+                    _activeIndex.value = active
+                    activeText = document.textAt(active)
+                    _pendingCaret.value = caret
+                    _caret.value = BlockCursor(active, caret)
+                    _activeSeed.value += 1
+                    _blockCount.value = frameBlocks
+                    _totalChars.value = document.totalChars
+                    _wordCount.value = document.totalWords
+                    _blocksVersion.value += 1
+                    _scrollNonce.value += 1
+                    _importProgress.value = ((cursor.toLong() * 100L) / total).toInt().coerceIn(0, 100)
+                    // 边导边存：几百万字要导好几秒，中途被杀进程也只丢最后这一小段
+                    if (frameIndex % 8 == 0) scheduleAutoSave()
+                    frameIndex++
+                    yield()
+                }
+            } finally {
+                importing = false
+                _importProgress.value = null
+                // 光标落到插入内容的末尾：槽位块的开头就是这一段的结束；
+                // 插到章尾时槽位已经在最后一块之后，直接落整章末尾
+                val tail = if (slot >= document.blockCount) {
+                    document.totalChars
+                } else {
+                    document.startOf(slot)
+                }
+                reseatActive(tail)
+                scheduleAutoSave()
+            }
+        }
+    }
+
+    /** 从 [from] 起切一片：约一块长，优先切在换行之后，绝不切开代理对。 */
+    private fun pieceEnd(text: String, from: Int): Int {
+        val limit = from + BLOCK_TARGET_CHARS
+        if (limit >= text.length) return text.length
+        val floor = from + BLOCK_MIN_CHARS
+        var scan = limit
+        while (scan > floor && text[scan] != '\n') scan--
+        var end = if (scan > floor) scan + 1 else limit
+        if (end < text.length && Character.isLowSurrogate(text[end])) end++
+        return end.coerceAtMost(text.length)
     }
 
     // ---- 撤销重做 ----
@@ -500,6 +778,7 @@ class EditorViewModel(
     }
 
     fun undo() {
+        if (importing) return
         if (undoStack.isEmpty()) return
         syncActive()
         val entry = undoStack.removeAt(undoStack.lastIndex)
@@ -509,6 +788,7 @@ class EditorViewModel(
     }
 
     fun redo() {
+        if (importing) return
         if (redoStack.isEmpty()) return
         syncActive()
         val entry = redoStack.removeAt(redoStack.lastIndex)
@@ -537,6 +817,8 @@ class EditorViewModel(
      */
     private fun finishDocumentEdit(globalCaret: Int) {
         _wordCount.value = document.totalWords
+        // 整章级改动后旧选区的坐标已不可信，统一作废，避免按旧区间复制/删除
+        _selection.value = null
         // 超长块的切分放在 reseatActive 里做：那里切完会按偏移重新定位，
         // 块下标不会因为前面块被切开而错位
         reseatActive(globalCaret)
@@ -581,6 +863,8 @@ class EditorViewModel(
      * 千万字章节导出也不额外占一整份正文的内存。
      */
     suspend fun exportBlocks(write: (List<String>) -> Unit) {
+        // 导入中途块数每帧都在变，此时导出只会拿到半章
+        if (importing) return
         syncActive()
         val texts = ArrayList<String>(document.blockCount)
         for (index in 0 until document.blockCount) texts.add(document.textAt(index))
@@ -628,6 +912,7 @@ class EditorViewModel(
 
     /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
     fun insertSymbol(symbol: EditorSymbol) {
+        if (importing) return
         val state = activeBuffer ?: return
         val source = state.text
         val sel = state.selection
@@ -661,6 +946,8 @@ class EditorViewModel(
      * （[ParagraphFormatter.findSafeCut]），整理完立刻换进块模型，峰值内存只与片长有关。
      */
     fun formatParagraphs(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
+        // 分片导入还在往块模型里挂正文，此刻整章整理会与导入协程抢同一份块
+        if (importing) return ParagraphFormatOutcome.Empty
         syncActive()
         if (document.totalChars == 0) return ParagraphFormatOutcome.Empty
         val caret = globalCursor()
@@ -899,6 +1186,8 @@ class EditorViewModel(
      */
     private fun replaceWholeText(text: String, caret: Int) {
         document.reset(text)
+        // 整章换过一遍，旧选区上的整章坐标全部作废
+        _selection.value = null
         undoStack.clear()
         redoStack.clear()
         syncUndoFlags()
@@ -927,6 +1216,7 @@ class EditorViewModel(
      * 命中跨块属于极少数情况，才退回整章改写。
      */
     fun replaceAll(replacement: String): Int {
+        if (importing) return 0
         val query = _findQuery.value
         if (query.isEmpty()) return 0
         syncActive()

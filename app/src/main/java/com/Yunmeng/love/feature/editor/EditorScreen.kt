@@ -891,6 +891,8 @@ fun EditorScreen(
                 innerPadding = innerPadding,
                 listState = listState,
                 bodyLoaded = bodyLoaded,
+                // 选区复制、剪切、删除的提示统一走页面底部 snackbar，不额外弹对话框
+                onNotice = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
             )
         }
     }
