@@ -229,6 +229,16 @@ object AutoTranslate {
     private const val MERGE_TINY_TIGHT_REMAINING = 1
 
     /**
+     * 同时在跑的合批批次数：上一批还在生成时，队列里新到的内容不该干等着它回来。
+     *
+     * 5.13.92 实机日志 #26「整屏 3984字」队内等了 33.5 秒，等的既不是名额也不是静默期，
+     * 是同一屏上一批（#25 一万零一百零一字）还在飞——合批泵一次只装一批，第二批只能排在它后面。
+     * #11 那 11.2 秒同理：窗2 最后一个名额就在干等的时候作废了。
+     * 放到两批同时在跑，队伍不再被前一批堵住；额度仍然由闸门把关，并发不会因此多发一次。
+     */
+    private const val MERGED_BATCH_PARALLEL = 2
+
+    /**
      * 整页内容不多时，首屏那几条不必单独发：不值得为几段内容多花一个名额。
      *
      * 超过这两个口径（段数或字数）才把首屏条目切出来先发一次，
@@ -567,6 +577,13 @@ object AutoTranslate {
     private var mergeArrivalsDuringHold = 0
 
     private var mergeRunning = false
+
+    /** 合批泵里同时在飞的批次数上限：见 [MERGED_BATCH_PARALLEL]。 */
+    private val mergeBatchGate = Semaphore(MERGED_BATCH_PARALLEL)
+
+    /** 上一批合批收尾的时刻：队内等待里「等前批」那一段靠它算出来。 */
+    @Volatile
+    private var mergeLastSendEndedAt = 0L
 
     /** 上次合批把整批带歪过的原文指纹：这些内容下次只走自己的通道，不合批。 */
     private val mergeQuarantine = LinkedHashSet<String>()
@@ -1290,6 +1307,8 @@ object AutoTranslate {
         val tag: String,
         /** 大块档位：0 标准口径、1 七千字、2 整屏一刀。被拒时只关掉自己那一档。 */
         val level: Int,
+        /** 分块决策的一句话自证，只挂在第一块上，块块都写等于没写。 */
+        val note: String = "",
     )
 
     /** 汇合队列取出来的内容：两路条目、首屏条数、要不要抢名额。 */
@@ -1386,6 +1405,30 @@ object AutoTranslate {
         return (quota.limit - quota.used).coerceAtLeast(0)
     }
 
+    /**
+     * 本窗此刻还剩几席：窗口过期按满额算，与顶栏、闸门一个口径。
+     *
+     * [quotaRemaining] 直接拿快照里的 used 减，快照只在过闸门时更新；窗口已经翻过去却没有新请求
+     * 进来时它还会说「只剩一席」，用它判断要不要切块就会冤枉地把该并发的屏又切回一刀。
+     */
+    private fun quotaRemainingNow(): Int {
+        val quota = TranslateQuotaMonitor.state.value
+        if (!quota.enabled || quota.limit <= 0) return Int.MAX_VALUE
+        return quota.remainingAt()
+    }
+
+    /**
+     * 本窗口还剩多少毫秒到期：窗口已过期或没开限流时是 0。
+     *
+     * 攥批要等二十秒，得先确认这一窗还剩得下这二十秒；窗口寿命不够时长等只是在等新窗口，
+     * 攥批本来想省的席位照样作废。队列的「窗口到点就冲刷」也靠它判断。
+     */
+    private fun quotaWindowRemain(): Long {
+        val quota = TranslateQuotaMonitor.state.value
+        if (!quota.enabled || quota.limit <= 0) return 0L
+        return quota.windowRemainMillis()
+    }
+
     /** 这段原文上次合批时把整批带歪过：不再跟别的内容挤一个请求。 */
     private fun mergeBlocked(source: String): Boolean = synchronized(mergeQuarantine) {
         mergeQuarantine.contains(sourceFingerprint(source))
@@ -1422,10 +1465,22 @@ object AutoTranslate {
                 // 名额紧张时干脆不单发，攥着等同一窗口里后来那批一起走（等到就一起发，等不到二十秒后单发）。
                 // 一旦有别的正经内容进队，tinyBatchPending() 立刻变假，静默期回到常规口径，
                 // 那批内容两百四十毫秒就发出去，不会被这里拖住。
+                // 开始等之前先记下这一窗还剩多少寿命：等的时候窗口到点了就直接冲刷，
+                // 不再多等一个静默期。5.13.92 实机日志窗3 的起点比窗2 到点晚了 4.0 秒，
+                // 就是队列在窗口翻滚后又等满了静默期才发出去。
+                val windowRemainAtEntry = quotaWindowRemain()
+                var holdWaited = 0L
                 while (true) {
                     val tiny = tinyBatchPending()
+                    if (windowRemainAtEntry > 0L && quotaWindowRemain() <= 0L) break
+                    val tinyTight = tiny && quotaRemaining() <= MERGE_TINY_TIGHT_REMAINING
+                    // 攥批只在「这窗还剩得下这二十秒」时才划算：窗口寿命已经不够，
+                    // 等来的只是新窗口，攥批本来想省的席位照样作废，反倒白等。
+                    // 5.13.92 实机 #11 攥批 11.2 秒，窗2 最后一个名额就在这段时间里作废了。
+                    val holdForSeat = tinyTight && quotaWindowRemain() > MERGE_TINY_HOLD_MILLIS
                     val quietTarget = when {
-                        tiny && quotaRemaining() <= MERGE_TINY_TIGHT_REMAINING -> MERGE_TINY_HOLD_MILLIS
+                        holdForSeat -> MERGE_TINY_HOLD_MILLIS
+                        tinyTight -> MERGE_QUIET_MILLIS
                         tiny -> MERGE_TINY_QUIET_MILLIS
                         else -> MERGE_QUIET_MILLIS
                     }
@@ -1442,18 +1497,34 @@ object AutoTranslate {
                     if (quiet >= quietTarget) break
                     delay(MERGE_TICK_MILLIS)
                     waited += MERGE_TICK_MILLIS
+                    if (holdForSeat) holdWaited += MERGE_TICK_MILLIS
                 }
                 var heldMillis = 0L
                 var heldArrivals = 0
+                var waitPrevMillis = 0L
+                var holdWaitMillis = 0L
+                var quietWaitMillis = 0L
+                val drainedAt = SystemClock.elapsedRealtime()
                 val drained = synchronized(mergeLock) {
                     // 攥批自证：这一批从第一条进队到真正取出等了多久、期间又进队几次。
-                    // 日志里只有「等=0ms」时看不出这二十秒花在闸门还是花在攥批上。
+                    // 日志里只有「等=0ms」时看不出这几十秒花在闸门、花在等前一批还是花在攥批上。
                     val holdFrom = mergeFirstTouchedAt
                     heldMillis = if (holdFrom <= 0L) {
                         0L
                     } else {
-                        (SystemClock.elapsedRealtime() - holdFrom).coerceAtLeast(0L)
+                        (drainedAt - holdFrom).coerceAtLeast(0L)
                     }
+                    // 队内等待拆三段：等前一批收尾、等窗口（攥批）、等静默期。
+                    // 5.13.92 实机 #26 写「攥批 33.5s」，其实是上一批还没飞完，
+                    // 日志把等前批说成攥批，读的人只能自己推断。
+                    waitPrevMillis = if (holdFrom > 0L && mergeLastSendEndedAt > holdFrom) {
+                        (mergeLastSendEndedAt - holdFrom).coerceAtMost(heldMillis).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
+                    holdWaitMillis = holdWaited
+                        .coerceAtMost((heldMillis - waitPrevMillis).coerceAtLeast(0L))
+                    quietWaitMillis = (heldMillis - waitPrevMillis - holdWaitMillis).coerceAtLeast(0L)
                     heldArrivals = mergeArrivalsDuringHold
                     mergeFirstTouchedAt = 0L
                     mergeArrivalsDuringHold = 0
@@ -1483,27 +1554,38 @@ object AutoTranslate {
                     }
                     return
                 }
-                try {
-                    sendMergedBatch(
-                        client = client,
-                        settings = settings,
-                        shorts = shorts,
-                        bodies = bodies,
-                        priority = drained.priority,
-                        headShorts = drained.headShorts,
-                        headBodies = drained.headBodies,
-                        origin = drained.origin,
-                        heldMillis = heldMillis,
-                        heldArrivals = heldArrivals,
-                    )
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // 兜底：正常路径的失败在 sendMergedPart 里已经记过账
-                } finally {
-                    // 这几条已经发完了：从「排队中」摘掉，界面再滚回来可以重新排队
-                    synchronized(queuedShortKeys) { shorts.forEach { queuedShortKeys.remove(it.first) } }
-                    synchronized(queuedBodyKeys) { bodies.forEach { queuedBodyKeys.remove(it.first) } }
+                // 不在这里等这一批飞完：上一批还在生成时，队列里新到的内容只能排在它后面
+                // （5.13.92 实机 #26 队内 33.5 秒、#11 的 11.2 秒都是这么来的）。
+                // 批级并发到两批，队伍不再被前一批堵住；超过两批才在建批处等一下。
+                mergeBatchGate.acquire()
+                ioScope.launch {
+                    try {
+                        sendMergedBatch(
+                            client = client,
+                            settings = settings,
+                            shorts = shorts,
+                            bodies = bodies,
+                            priority = drained.priority,
+                            headShorts = drained.headShorts,
+                            headBodies = drained.headBodies,
+                            origin = drained.origin,
+                            heldMillis = heldMillis,
+                            heldArrivals = heldArrivals,
+                            waitPrevMillis = waitPrevMillis,
+                            holdWaitMillis = holdWaitMillis,
+                            quietWaitMillis = quietWaitMillis,
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // 兜底：正常路径的失败在 sendMergedPart 里已经记过账
+                    } finally {
+                        mergeLastSendEndedAt = SystemClock.elapsedRealtime()
+                        mergeBatchGate.release()
+                        // 这几条已经发完了：从「排队中」摘掉，界面再滚回来可以重新排队
+                        synchronized(queuedShortKeys) { shorts.forEach { queuedShortKeys.remove(it.first) } }
+                        synchronized(queuedBodyKeys) { bodies.forEach { queuedBodyKeys.remove(it.first) } }
+                    }
                 }
                 val more = synchronized(mergeLock) {
                     if (mergeShorts.isEmpty() && mergeBodies.isEmpty()) {
@@ -1541,6 +1623,12 @@ object AutoTranslate {
         heldMillis: Long = 0L,
         /** 攥着这段时间里又进队几次。 */
         heldArrivals: Int = 0,
+        /** 队内等待拆分：等前一批收尾的毫秒数。 */
+        waitPrevMillis: Long = 0L,
+        /** 队内等待拆分：等窗口（攥批）的毫秒数。 */
+        holdWaitMillis: Long = 0L,
+        /** 队内等待拆分：等静默期的毫秒数。 */
+        quietWaitMillis: Long = 0L,
     ) {
         // 按原文查库放在这里，而不是在两路各自的入口：
         // 入口先查库的话，一边查完另一边还没入队，汇合窗口白等，一屏照样发两次请求。
@@ -1594,16 +1682,31 @@ object AutoTranslate {
         val headPartBodies = if (splitHead) quickBodies else emptyList()
         val restShorts = if (splitHead) mergyShorts.drop(headParts.size) else mergyShorts
         val restBodies = if (splitHead) mergyBodies.drop(headPartBodies.size) else mergyBodies
-        // 先试整屏一刀：一屏内容装得下就一个名额解决，这是额度的最省法。
-        // 模型输出上限 65,536 token，一万三千字中文约一万八千 token，离上限还远，不会被截断；
-        // 代价是这一块生成要四十多秒，所以首屏那几条标题仍然单独先发，顶栏不至于陪着等。
-        // 整屏被拒过就退到七千两块并发，再被拒才退到四千二。
+        // 一刀还是切块，看本窗余席够不够标准口径那几块。
+        // 名额够的时候整屏一刀是亏的：一块生成要四十多秒，只花一个席位，剩下的席位在窗口里作废；
+        // 切块并发花三四个席位，把这一屏压到十几秒。整屏被拒过才退到七千两块，再被拒退到四千二。
+        // 5.13.92 实机三条长请求都是在这里白等的：首页 12950 字一刀 50.6 秒只花 1 席，
+        // 同一窗空转 7 席；企划列表 10101 字一刀 33.9 秒，窗4 空转 2 席；
+        // 企划详情 5736 字一刀 27.0 秒，窗5 空转 5 席。
+        // 三块四块并发能把这三条压到十几秒，多花的六个席位正好落在那十四席空转里。
+        // 余席不够（或整屏被拒）才退回一刀——那才是拿时间换额度。
+        val standardNeed = standardChunkCount(restShorts, restBodies) + if (splitHead) 1 else 0
+        val seatsNow = quotaRemainingNow()
+        val seatsScarce = seatsNow < standardNeed
         val bigLevel = when {
-            !hugeChunkBanned -> 2
-            !bigChunkBanned -> 1
+            !hugeChunkBanned && seatsScarce -> 2
+            hugeChunkBanned && !bigChunkBanned -> 1
             else -> 0
         }
         val tryBig = bigLevel > 0
+        // 分块决策写进统计行：余几席、要几块、这次为什么这么切，一眼对上，不用再拿耗时反推。
+        val seatsText = if (seatsNow >= Int.MAX_VALUE) "不限" else "${seatsNow}席"
+        val splitNote = when {
+            standardNeed <= 1 -> ""
+            bigLevel >= 2 -> "一刀省席(余${seatsText}<需${standardNeed}块)"
+            seatsScarce -> "降档省席(余${seatsText}<需${standardNeed}块·整屏已关)"
+            else -> "切块并发(余${seatsText}≥需${standardNeed}块)"
+        }
         val bigChars = if (bigLevel >= 2) hugeCharsLimit else BIG_FIRST_CHARS
         val bigSections = if (bigLevel >= 2) HUGE_FIRST_SECTIONS else BIG_FIRST_SECTIONS
         val parts = chunkMergedParts(
@@ -1626,6 +1729,7 @@ object AutoTranslate {
                 true,
                 "合批·首屏块/$origin",
                 0,
+                splitNote,
             )
         }
         parts.forEachIndexed { index, part ->
@@ -1646,14 +1750,21 @@ object AutoTranslate {
                 parts.size == 1 -> "合批·$origin"
                 else -> "合批·$origin 块${index + 1}/${parts.size}"
             }
-            sendables += MergedSend(part, priority && index == 0, tag, level)
+            val headFirst = sendables.isNotEmpty()
+            sendables += MergedSend(
+                part,
+                priority && index == 0,
+                tag,
+                level,
+                if (!headFirst && index == 0) splitNote else "",
+            )
         }
         // 各块并发发：串行发的时候第二块要等第一块生成完才动，一屏六七千字就拖成三十多秒；
         // 一分钟九个名额本来就够几条同时在飞。实测并发两条时，一屏四块加两次补救要 28.6 秒，
         // 其中两条一直在等别人腾槽位；放到三条，四块加补救能在 18 秒内走完，窗口也没被占满
         val gate = Semaphore(MERGED_SEND_PARALLEL)
         coroutineScope {
-            sendables.map { (part, isPriority, tag, level) ->
+            sendables.map { (part, isPriority, tag, level, note) ->
                 async {
                     gate.withPermit {
                         // 一块发不出去不能把同屏其它块一起中断：失败已在 sendMergedPart 里记过账
@@ -1667,6 +1778,10 @@ object AutoTranslate {
                                 bigLevel = level,
                                 heldMillis = heldMillis,
                                 heldArrivals = heldArrivals,
+                                waitPrevMillis = waitPrevMillis,
+                                holdWaitMillis = holdWaitMillis,
+                                quietWaitMillis = quietWaitMillis,
+                                note = note,
                             )
                         } catch (error: CancellationException) {
                             throw error
@@ -1704,6 +1819,17 @@ object AutoTranslate {
      * 跟「输出写不下」无关——模型单次输出上限是 65,536 token，一万三千字中文一万八千 token，
      * 远没到顶，所以块上限是按耗时与拒答概率定的，不是拿输出长度算的。
      */
+    /**
+     * 这一屏按标准口径（四千二 / 四十八段）要切成几块。
+     *
+     * 整屏一刀值不值当，看的就是本窗余席够不够这几块：够就切块并发，用本来要作废的席位
+     * 换掉二三十秒；不够才一刀，那才是拿时间换额度的场合。
+     */
+    private fun standardChunkCount(
+        shorts: List<Pair<String, String>>,
+        bodies: List<Pair<String, String>>,
+    ): Int = chunkMergedParts(shorts, bodies).size
+
     private fun chunkMergedParts(
         shorts: List<Pair<String, String>>,
         bodies: List<Pair<String, String>>,
@@ -1890,6 +2016,14 @@ object AutoTranslate {
         heldMillis: Long = 0L,
         /** 攥着这段时间里又进队几次。 */
         heldArrivals: Int = 0,
+        /** 队内等待拆分：等前一批收尾的毫秒数。 */
+        waitPrevMillis: Long = 0L,
+        /** 队内等待拆分：等窗口（攥批）的毫秒数。 */
+        holdWaitMillis: Long = 0L,
+        /** 队内等待拆分：等静默期的毫秒数。 */
+        quietWaitMillis: Long = 0L,
+        /** 分块决策的一句话自证：余几席、要几块、为什么这么切，只挂在第一块上。 */
+        note: String = "",
     ) {
         if (part.size == 0) return
         // 装批到真正发出之间可能隔着十几秒：在闸门里等名额、等前面的块腾出并发槽，都在这一段里。
@@ -1956,9 +2090,15 @@ object AutoTranslate {
         val busyHolders = (busyShorts.map { it.second } + busyBodies.map { it.second })
             .mapNotNull { source -> inflightHolder(source) }
             .distinct()
+        // 同一段原文可能既当短文本又当正文提交，装批时按原文去重，实发段数比条目数少。
+        // 以前只写「短42/正5 段=32」，读的人得自己算 42+5-32=15 才敢确认是去重不是丢条目。
+        val sameSourceMerged = (live.size - sources.size).coerceAtLeast(0)
         val batchLabel = buildString {
             append(tag).append(' ').append(liveChars).append("字 ").append(batchNo)
             append(" 短").append(live.shorts.size).append("/正").append(live.bodies.size)
+            if (sameSourceMerged > 0) {
+                append(" 并").append(sameSourceMerged).append("条同源")
+            }
             if (skippedCached > 0) {
                 append(" 跳过").append(skippedCached).append("条已缓存")
             }
@@ -2235,11 +2375,18 @@ object AutoTranslate {
                         append("·输出截断")
                         if (lowered) append("·下次整屏降").append(HUGE_FIRST_CHARS_TRUNCATED)
                     }
+                    if (note.isNotBlank()) append("·").append(note)
                     if (heldMillis >= MERGE_TINY_QUIET_MILLIS) {
-                        // 攥过批就把等了多久、期间等到了几条写出来：等到了是划算的搭车，
-                        // 一条没等到就是白等，看一眼就知道 next 该不该继续攥
-                        append("·攥批").append(heldMillis / 1000).append('.')
-                            .append((heldMillis % 1000) / 100).append("s·期间进队")
+                        // 队内等待拆开写：等前批、等窗口、等静默各多少毫秒。
+                        // 只写一个「攥批 33.5s」时，等上一批飞完和真在攥批分不清；
+                        // 等到了几条也一并写出，看一眼就知道下一批该不该继续攥。
+                        append("·队内").append(heldMillis / 1000).append('.')
+                            .append((heldMillis % 1000) / 100).append("s（等前批")
+                            .append(waitPrevMillis / 1000).append('.')
+                            .append((waitPrevMillis % 1000) / 100).append("s·攥批")
+                            .append(holdWaitMillis / 1000).append('.')
+                            .append((holdWaitMillis % 1000) / 100).append("s·静默")
+                            .append(quietWaitMillis).append("ms）·期间进队")
                             .append(heldArrivals).append("次")
                     }
                     if (exemptCount > 0) append("·免翻").append(exemptCount)
