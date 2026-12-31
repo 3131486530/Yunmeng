@@ -409,6 +409,15 @@ object AutoTranslate {
     private const val MIN_REFILL_CHARS = 12
 
     /**
+     * 本窗还剩 [REFILL_LOOSE_REMAINING] 席以上时，单条漏段的门槛降到三个字。
+     *
+     * 5.13.91 实机 #45 那条「かしけん」只有四个字，本窗还剩五席，却被十二字门槛挡在外面，
+     * 日志只写「过滤后没有可补内容」，看上去像压根没有可补的东西。那几个字补回来正好落在
+     * 用户一眼能看到的地方，席位本来也要作废，门槛跟着余席降下来才是真把空转席位用掉。
+     */
+    private const val MIN_REFILL_CHARS_LOOSE = 3
+
+    /**
      * 本窗还剩这么多席时，一两条零星漏段也补。
      *
      * 零星不补的判据是「几个字不值得占一窗一个名额」，但名额本就要作废时这句话反过来了：
@@ -1800,21 +1809,48 @@ object AutoTranslate {
      * 合批只省请求，不改变任何一类内容落在哪一层缓存、进哪个 kind 的库表：
      * 短文本写短文本缓存与短文本原文索引，正文写正文缓存与正文原文索引。
      */
-    /** 正在飞的原文指纹 → 登记时刻。只给合批用：合批是同一段内容被重复提交的高发路径。 */
-    private val inflightSources = HashMap<String, Long>()
+    /**
+     * 一条在飞记录：登记时刻 + 谁在飞它。
+     *
+     * 只记时刻时，日志里只能写「跳过10条在飞」，读的人还得自己翻上一行找是谁把这十条带走的；
+     * 补上持有者后一句话就能对上：跳过的内容正被「批#12 合批·页面 短23/正3」带着飞。
+     */
+    private class InflightMark(val at: Long, val holder: String)
+
+    /** 正在飞的原文指纹 → 在飞记录。只给合批用：合批是同一段内容被重复提交的高发路径。 */
+    private val inflightSources = HashMap<String, InflightMark>()
+
+    /** 合批请求的流水号：在飞标签靠它指认「是谁在飞」。 */
+    private var inflightBatchSerial = 0
 
     /** 这段原文是不是已经在别的合批请求里飞着。 */
     private fun sourceInFlight(source: String): Boolean {
         val now = SystemClock.elapsedRealtime()
         return synchronized(inflightSources) {
-            val at = inflightSources[source]
+            val mark = inflightSources[source]
             when {
-                at == null -> false
-                now - at > INFLIGHT_TTL_MILLIS -> {
+                mark == null -> false
+                now - mark.at > INFLIGHT_TTL_MILLIS -> {
                     inflightSources.remove(source)
                     false
                 }
                 else -> true
+            }
+        }
+    }
+
+    /** 这段原文正被谁带着飞：没在飞返回 null，日志指名道姓用。 */
+    private fun inflightHolder(source: String): String? {
+        val now = SystemClock.elapsedRealtime()
+        return synchronized(inflightSources) {
+            val mark = inflightSources[source]
+            when {
+                mark == null -> null
+                now - mark.at > INFLIGHT_TTL_MILLIS -> {
+                    inflightSources.remove(source)
+                    null
+                }
+                else -> mark.holder
             }
         }
     }
@@ -1827,12 +1863,18 @@ object AutoTranslate {
     }
 
     /** 请求已经发出：把这批原文登记成在飞，[INFLIGHT_TTL_MILLIS] 后自动失效。 */
-    private fun markSourcesInFlight(sources: List<String>) {
+    private fun markSourcesInFlight(sources: List<String>, holder: String) {
         val now = SystemClock.elapsedRealtime()
         synchronized(inflightSources) {
-            inflightSources.entries.removeAll { now - it.value > INFLIGHT_TTL_MILLIS }
-            sources.forEach { inflightSources[it] = now }
+            inflightSources.entries.removeAll { now - it.value.at > INFLIGHT_TTL_MILLIS }
+            sources.forEach { inflightSources[it] = InflightMark(now, holder) }
         }
+    }
+
+    /** 领一个合批流水号：在锁里自增，两条并发合批不会领到同一个号，日志里能一眼对上是哪一批。 */
+    private fun nextInflightSerial(): Int = synchronized(inflightSources) {
+        inflightBatchSerial += 1
+        inflightBatchSerial
     }
 
     private suspend fun sendMergedPart(
@@ -1896,21 +1938,37 @@ object AutoTranslate {
         }
         val sources = targets.keys.toList()
         if (sources.isEmpty()) return
-        // 从这一刻起这段原文算在飞：后面再装到同一段内容的合批会把它跳过
-        markSourcesInFlight(sources)
         // 日志标签一处定义、三处复用：标签加了后缀而备注还用旧串，备注就永远挂不到那一行上。
         // 字数写实发原文净字数，行内「字=」也是同一个数（见 client.translate 的 sourceChars）：
         // 5.13.90 日志里 #16 标签写 2501 字、行内写 2603 字，差的就是编号行与分隔行，
         // 看日志的人只能猜哪个是原文。
         val liveChars = sources.sumOf { it.length }
+        // 在飞身份先算出来，登记时一并记下：5.13.91 日志里 #44 只写「跳过10条在飞」，
+        // 那十条正被 #43 带着飞，日志却没说，读的人只能自己拿时间戳去猜。
+        val batchSerial = nextInflightSerial()
+        val batchNo = "批#" + batchSerial
+        // 从这一刻起这段原文算在飞：后面再装到同一段内容的合批会把它跳过
+        markSourcesInFlight(
+            sources,
+            "$batchNo ${tag.trim()} 短${live.shorts.size}/正${live.bodies.size}",
+        )
+        // 跳过的那几条此刻在谁手里：写出持有者标签，跳过与持有两行能直接对上
+        val busyHolders = (busyShorts.map { it.second } + busyBodies.map { it.second })
+            .mapNotNull { source -> inflightHolder(source) }
+            .distinct()
         val batchLabel = buildString {
-            append(tag).append(' ').append(liveChars).append("字")
+            append(tag).append(' ').append(liveChars).append("字 ").append(batchNo)
             append(" 短").append(live.shorts.size).append("/正").append(live.bodies.size)
             if (skippedCached > 0) {
                 append(" 跳过").append(skippedCached).append("条已缓存")
             }
             if (skippedBusy > 0) {
                 append(" 跳过").append(skippedBusy).append("条在飞")
+                if (busyHolders.isNotEmpty()) {
+                    append("（在飞=").append(busyHolders.take(3).joinToString("、"))
+                    if (busyHolders.size > 3) append(" 等").append(busyHolders.size).append("批")
+                    append("）")
+                }
             }
         }
         val shortKeys = live.shorts.map { it.first }
@@ -2160,6 +2218,8 @@ object AutoTranslate {
                 live.bodies.filter { it.second in missedScope }).sumOf { it.second.length }
             // 本窗剩余席位够多时，一两条零星漏段也补：这几席本来就要作废，攥着不用才是净亏
             val looseRefill = quotaRemaining() >= REFILL_LOOSE_REMAINING
+            // 单条门槛跟着本窗余席走：席多时四个字的漏段也补得回来，席少时仍守十二字
+            val refillMinChars = if (looseRefill) MIN_REFILL_CHARS_LOOSE else MIN_REFILL_CHARS
             val worthRefill = missed.isNotEmpty() &&
                 (missed.size >= 3 || missedChars >= REFILL_MIN_CHARS || looseRefill)
             // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
@@ -2193,11 +2253,13 @@ object AutoTranslate {
                             append("·补漏候选").append(missed.size).append("条")
                             // 一两条也补的来历写出来：本窗余几席，一看就知道是不是拿作废席位换的
                             if (missed.size < 3 && missedChars < REFILL_MIN_CHARS) {
-                                append("（本窗余").append(quotaRemaining()).append("席）")
+                                // 这里写的门槛就是这一轮真正在用的那一个：余席多时已降到三字
+                                append("（本窗余").append(quotaRemaining())
+                                    .append("席·单条门槛").append(refillMinChars).append("字）")
                             }
                         } else {
                             append("·零星未补（不足3段且低于")
-                                .append(REFILL_MIN_CHARS).append("字、本窗余")
+                                .append(refillMinChars).append("字、本窗余")
                                 .append(quotaRemaining()).append("席不足")
                                 .append(REFILL_LOOSE_REMAINING).append("）")
                         }
@@ -2231,6 +2293,7 @@ object AutoTranslate {
                     missed = missed,
                     priority = priority,
                     truncated = truncated,
+                    minChars = refillMinChars,
                 )
                 if (refillNote.isNotBlank()) {
                     TranslateUsageLog.annotate(
@@ -2259,6 +2322,8 @@ object AutoTranslate {
         priority: Boolean,
         /** 这次漏段是不是因为输出被截断（finish_reason=length）：是就只补尾部，放宽到两块正文。 */
         truncated: Boolean = false,
+        /** 单条漏段进补漏批的字数门槛：本窗余席多时降到三字，席少时仍十二字。 */
+        minChars: Int = MIN_REFILL_CHARS,
         /**
          * 返回这一轮补漏的实况（候选几条、实发几条、跳过几条、发了几批），交给调用方写回主日志行。
          *
@@ -2279,13 +2344,19 @@ object AutoTranslate {
         // 补漏改成直接按 missed 原文发小批，不经过任何语言需求过滤，补了几条、剩几条都写进日志。
         // 先把要发什么算清楚，再发：这样「候选几条、实发几条、跳过几条」能跟着每一批日志一起落下来。
         // 5.13.83 日志里漏 11 段只发出去 1 条 5 字的短文本，事后谁也说不出那 10 条去哪了。
+        // 被门槛挡下的漏段逐条记下来：日志要能说清「跳过几条、其中几条是低于门槛」，
+        // 不能只留一句「过滤后没有可补内容」让人自己猜（5.13.91 实机 #45 就是这样被误读的）。
+        val tooShort = mutableListOf<String>()
         val shortPlans = missedShorts.chunked(REFUSED_SHORT_SECTIONS)
             .take(if (truncated) 3 else 2)
             .map { chunk ->
                 // 零星几字的漏段不搭进补漏：日志里那条「段=1 字=5」花掉一个窗口名额，
                 // 回来仍是「补回 0/1·仍空1」——这种内容补不回来，也不值得补。
-                chunk.filter { it.second.trim().length >= MIN_REFILL_CHARS }
-                    .filter { cachedShortText(it.first) == null }
+                chunk.filter {
+                    val longEnough = it.second.trim().length >= minChars
+                    if (!longEnough) tooShort += it.second.trim()
+                    longEnough
+                }.filter { cachedShortText(it.first) == null }
             }
         // 截断时漏的是一整截尾部，正文可能不止一块，放宽到两块；平时仍然是原来的一块。
         val bodyPlans = chunkBodiesByChars(missedBodies, REFUSED_BODY_CHARS)
@@ -2298,6 +2369,10 @@ object AutoTranslate {
             append("候选 短").append(missedShorts.size).append("/正").append(missedBodies.size)
             append(" 实发 短").append(sentShorts).append("/正").append(sentBodies)
             if (skipped > 0) append(" 跳过").append(skipped)
+            // 跳过的原因分两种：字数不够、已经翻好。只写字数那一种，剩下几条去哪了仍旧说不清
+            if (tooShort.isNotEmpty()) {
+                append(" 其中低于").append(minChars).append("字").append(tooShort.size).append("条")
+            }
             if (truncated) append("·截断补尾")
         }
         var requests = 0
@@ -2314,10 +2389,10 @@ object AutoTranslate {
         // 一条都没发出去也要如实说清：候选几条、为什么一条都没发。以前这里用「补漏 短X/正Y」做标签
         // 去 annotate，可真实请求行的标签是「合批·页面 短X/正Y」，永远匹配不上，备注被静默丢掉，
         // 日志里只剩主行那句「·补漏」，补没补、补了几条全都查不出来。现在统一返回给调用方写回主行。
-        return if (requests == 0) {
-            "$note·未发请求（过滤后没有可补内容）"
-        } else {
-            "$note·已发${requests}批"
+        return when {
+            requests > 0 -> "$note·已发${requests}批"
+            tooShort.isNotEmpty() -> "$note·未发请求（低于${minChars}字挡下${tooShort.size}条）"
+            else -> "$note·未发请求（过滤后没有可补内容）"
         }
     }
 
@@ -2367,6 +2442,8 @@ object AutoTranslate {
             priority = priority,
             label = label,
             sections = sources.size,
+            // 补漏批也按原文净字数记账：多块时串里带了编号行与分隔行，不传就比标签上的字数虚高
+            sourceChars = sources.sumOf { it.length },
         )
         val raw = translated.getOrNull()
         if (raw == null) {
@@ -2687,6 +2764,8 @@ object AutoTranslate {
             priority = priority,
             label = label,
             sections = sources.size,
+            // 行内「字=」按原文净字数记：拼批时加了分隔行与编号行，不传就比标签上的字数虚高
+            sourceChars = sources.sumOf { it.length },
         ).getOrElse { error ->
             return Result.failure(error)
         }
@@ -2897,6 +2976,8 @@ object AutoTranslate {
             priority = priority,
             label = label,
             sections = sources.size,
+            // 与短文本批同一个口径：行内字数只算原文，分隔行不算
+            sourceChars = sources.sumOf { it.length },
         ).getOrElse { error ->
             return Result.failure(error)
         }
@@ -3103,6 +3184,8 @@ object AutoTranslate {
             instruction = instruction,
             priority = priority,
             label = "话整话正文${episodeTag}",
+            // 标题与正文之间那个空行不算字数：行内写的就是这一话的原文净字数
+            sourceChars = head.length + body.length,
         ).getOrElse { error -> return Result.failure(error) }
         val main = parseEpisodeBody(text = translated, head = head, rawTitle = title)
             ?: return Result.failure(TranslateException("译文为空"))
@@ -3143,11 +3226,22 @@ object AutoTranslate {
         if (sources.isEmpty()) return CommentAlignment(emptyList(), false, "")
         var picked = parts
         var byLine = false
+        // 行数比条数多时的那次合并，合并前有多少行：日志要能自证「几行并成几条」
+        var mergedFrom = 0
         if ((picked == null || picked.size != sources.size) && allowLineFallback && sources.size > 1) {
             val lines = raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
             if (lines.size == sources.size) {
                 picked = lines
                 byLine = true
+            } else {
+                // 5.13.91 实机 #14：十条评论模型只交一条分隔段、行数十三，行切对不上就整批放弃，
+                // 四条评论永久留在日文原文。行数比条数多时按内容合并一次：模型把某几条拆成两行写，
+                // 按原文长度比例把行分回各条，能救回就救，分不出来才认整批失败。
+                val merged = mergeCommentLines(lines, sources)
+                if (merged != null) {
+                    picked = merged
+                    mergedFrom = lines.size
+                }
             }
         }
         val texts = sources.mapIndexed { index, source ->
@@ -3159,6 +3253,9 @@ object AutoTranslate {
         val firstLen = picked?.firstOrNull()?.trim()?.length ?: 0
         val note = buildString {
             if (byLine) append("按行对齐 ")
+            if (mergedFrom > 0) {
+                append("按内容合并 ").append(mergedFrom).append("行→").append(sources.size).append("条 ")
+            }
             if (picked == null) append("对不齐 ")
             else if (picked.size != sources.size) {
                 append("段数不符 ").append(picked.size).append('/').append(sources.size).append(' ')
@@ -3166,6 +3263,53 @@ object AutoTranslate {
             append("行=").append(lineCount).append(" 首段=").append(firstLen).append("字")
         }.trim()
         return CommentAlignment(texts, aligned, note)
+    }
+
+    /**
+     * 行数比条数多时按内容把行合并回各条：分不出来时返回 null。
+     *
+     * 只按原文长度比例分组，不做语义猜测：同一批评论的译文长度与原文大致成比例，
+     * 十三行按原文字数分回十条，比整批放弃、四条评论永久留日文要强得多。
+     * 行数超过条数两倍时不这么分——那多半是模型自己加了小标题或解释，硬分只会把译文错贴到别的评论上。
+     * 分组保序，既不丢行也不重排，分完仍由 [looksUntranslated] 逐条校验，有一条第没翻就整批判失败。
+     */
+    private fun mergeCommentLines(lines: List<String>, sources: List<String>): List<String>? {
+        val count = sources.size
+        if (count < 2 || lines.size <= count || lines.size > count * 2) return null
+        val sourceTotal = sources.sumOf { it.length }.toDouble()
+        val lineTotal = lines.sumOf { it.length }.toDouble()
+        if (sourceTotal <= 0.0 || lineTotal <= 0.0) return null
+        val prefix = IntArray(lines.size + 1)
+        for (index in lines.indices) prefix[index + 1] = prefix[index] + lines[index].length
+        // 每条按原文比例该分到多少字，动态规划在这一目标下找一种保序切法
+        val expected = DoubleArray(count) { lineTotal * sources[it].length / sourceTotal }
+        val inf = Double.MAX_VALUE / 4
+        val best = Array(lines.size + 1) { DoubleArray(count + 1) { inf } }
+        val cut = Array(lines.size + 1) { IntArray(count + 1) { -1 } }
+        best[0][0] = 0.0
+        for (group in 1..count) {
+            for (end in group..lines.size) {
+                for (start in (group - 1) until end) {
+                    if (best[start][group - 1] >= inf) continue
+                    val length = (prefix[end] - prefix[start]).toDouble()
+                    val cost = best[start][group - 1] + kotlin.math.abs(length - expected[group - 1])
+                    if (cost < best[end][group]) {
+                        best[end][group] = cost
+                        cut[end][group] = start
+                    }
+                }
+            }
+        }
+        if (best[lines.size][count] >= inf) return null
+        val groups = MutableList(count) { "" }
+        var end = lines.size
+        for (group in count downTo 1) {
+            val start = cut[end][group]
+            if (start < 0) return null
+            groups[group - 1] = lines.subList(start, end).joinToString("\n")
+            end = start
+        }
+        return groups
     }
 
     /** 话评论一批送翻：分隔行与 instruction 里的条数都按实发条数现算，补救的半批同样适用。 */
@@ -3186,6 +3330,8 @@ object AutoTranslate {
         priority = priority,
         label = label,
         sections = comments.size,
+        // 评论之间用分隔行连着送，行内字数只算评论正文，和标签里的字数才是一个口径
+        sourceChars = comments.sumOf { it.length },
     ).getOrThrow()
 
     /** 分块路径：正文各块并行翻，评论单独一批同时发，最后按原顺序拼回整话。 */
@@ -3225,6 +3371,10 @@ object AutoTranslate {
                                 instruction = if (withTitle) headInstruction else null,
                                 priority = priority,
                                 label = "话正文块${index + 1}/${chunks.size}${episodeTag}",
+                                // 行内「字=」按实发原文净字数写：拼标题时加的那个空行不算字。
+                                // 以前这块的行内字数是拼好的串长（含标题与空行），块尾又另写一个「块字=」，
+                                // 5.13.91 日志里 #9 于是出现 2000 与 1974 两个数，看的人得猜哪个才是原文。
+                                sourceChars = if (withTitle) head.length + chunk.length else chunk.length,
                             ).getOrThrow()
                         }
                     }
@@ -3267,9 +3417,8 @@ object AutoTranslate {
                 sections = 1,
                 sources = listOf(chunks[index]),
                 texts = listOf(bodyPart),
-                // 本块装了多少字一并写出来：切块是不是等额，看这两行字数就知道，
-                // 不用再拿总字数减来减去（5.13.89 的 3018+945 就是这一眼才看出来的）
-                extra = "块字=${chunks[index].length}",
+                // 切块是不是等额不用再造一个「块字=」：行内「字=」已经是本块实发原文净字数，
+                // 两个字段写同一件事只会像 5.13.91 那样给出 2000 与 1974 两个数、看的人还得猜。
             )
         }
         val head0 = pieces.first.firstOrNull().orEmpty()
@@ -3524,6 +3673,7 @@ object AutoTranslate {
             priority = priority,
             label = "作品头部三段",
             sections = sections.size,
+            sourceChars = sections.sumOf { it.length },
         ).getOrElse { error -> return Result.failure(error) }
         val parts = splitSections(translated)
         if (parts.size != sections.size) {

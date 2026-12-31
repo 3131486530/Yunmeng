@@ -1,5 +1,6 @@
 package com.Yunmeng.love.core.translate
 
+import android.os.SystemClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -258,23 +259,42 @@ object TranslateUsageLog {
         }
         val quota = TranslateQuotaMonitor.state.value
         if (quota.enabled && quota.limit > 0) {
-            val usedNow = quota.usedAt()
+            // 「已用」不再取 dump 这一刻现算：窗口过了六十一秒后 [TranslateQuota.usedAt] 会返回 0，
+            // 而窗口号还停在最后一次落账的那一窗上，两个不同时刻的口径相减就成了负缺口
+            // （5.13.91 实机「窗=8 已用=0 本窗落账=4 缺口=-4」，账没丢，是这一行自己算错了）。
+            // 改成按本窗起点记账：已用取快照里的 used，窗口过期就明写「窗已过期」，缺口始终算得对。
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val expired = quota.windowStartMillis > 0L &&
+                nowElapsed >= quota.penaltyUntilMillis &&
+                nowElapsed - quota.windowStartMillis >= TRANSLATE_WINDOW_MILLIS
+            val usedNow = quota.used.coerceIn(0, quota.limit)
             val remain = quota.windowRemainMillis()
             builder.append("闸门 窗=").append(quota.windowSerial)
                 .append(" 已用=").append(usedNow).append('/').append(quota.limit)
                 .append(" 剩余=").append(quota.remainingAt())
             if (quota.throttledAt()) {
                 builder.append(" 限流恢复=").append(secondsOf(remain)).append('s')
+            } else if (expired) {
+                // 窗口已经过去：这一窗的名额全部作废，下一次过闸门才开新窗
+                builder.append(" 窗已过期")
             } else if (remain > 0) {
                 builder.append(" 满额恢复=").append(secondsOf(remain)).append('s')
             }
             val inWindow = snapshot.count { it.windowSerial == quota.windowSerial }
+            // 在飞只算属于本窗的那几条：上一次窗口遗留的在飞不该把本窗的缺口冲抵掉
+            val flyingInWindow = flying.count { it.windowSerial == quota.windowSerial }
             builder.append("；本窗落账=").append(inWindow).append(" 在飞=").append(flying.size)
+            if (flying.size != flyingInWindow) {
+                builder.append("（其中本窗").append(flyingInWindow).append("）")
+            }
             // 缺口恒显，0 也写出来：以前只有不为 0 时才写，读的人得自己拿已用减落账减在飞，
             // 减法做错一次就会把正常当异常、或者把异常当正常。
-            val gap = usedNow - inWindow - flying.size
+            val gap = usedNow - inWindow - flyingInWindow
             builder.append(" 缺口=").append(gap)
-            if (gap > 0) {
+            if (expired) {
+                // 过期时已用与落账同属一窗，缺口必然是 0；写明口径，免得以后又有人拿归零的已用去减
+                builder.append("（窗已过期，已用按本窗起点记账）")
+            } else if (gap > 0) {
                 // 有余量却没有记录：名额花掉之后那一行丢了
                 builder.append("（名额已花但没落账，属异常，请连同本日志回传）")
             } else if (gap < 0) {
