@@ -1563,7 +1563,17 @@ object AutoTranslate {
         val bodyKeys = live.bodies.map { it.first }
         shortStatus.begin(shortKeys)
         bodyStatus.begin(bodyKeys)
-        val combined = sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        // 多块合批时给每块原文前面加一行编号，让模型把编号跟着译文吐回来：
+        // 只靠分隔行的顺序对齐，模型多吐或少吐一行分隔、或者把两块先后写颠倒，整批就得作废重来，
+        // 九席一窗的额度里这一次作废等于整屏退回原文再等满六十一秒。
+        // 带编号后顺序错了也能按编号放回原位，漏掉一块只算漏一段，不会连累同批其它内容。
+        // 单块合批不加编号：没有对齐可言，加了只是白占 token。
+        val combined = if (sources.size <= 1) {
+            sources.joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        } else {
+            sources.mapIndexed { index, source -> "[[${index + 1}]]\n$source" }
+                .joinToString(separator = "\n$SECTION_SEPARATOR\n")
+        }
         // 合批只有一份 instruction：短文本与正文两类内容混在一起时，把共同要求一次讲全
         val instruction = buildString {
             append("输入用单独一行 $SECTION_SEPARATOR 分成 ${sources.size} 块彼此独立的内容")
@@ -1579,7 +1589,12 @@ object AutoTranslate {
             }
             append("请按同样的顺序、同样的分隔行输出 ${sources.size} 块译文：短文本一句话写完，")
             append("正文保留段内换行与项目符号，只保留 ${sources.size - 1} 个分隔行，")
-            append("不要合并、拆分或改写分隔行，也不要添加序号、引号与解释。")
+            if (sources.size > 1) {
+                append("每块译文的第一行先照抄原文那一行的编号（形如 [[1]]），编号单独占一行，")
+            }
+            append("不要合并、拆分或改写分隔行")
+            if (sources.size > 1) append("与编号")
+            append("，也不要添加其它序号、引号与解释。")
         }
         val translated = client.translate(
             settings = settings,
@@ -1590,7 +1605,10 @@ object AutoTranslate {
             sections = sources.size,
         )
         val raw = translated.getOrNull()
-        val parts = raw?.let { splitSections(it) }
+        // 先按编号回填，编号认不出来再退回按分隔行顺序对齐
+        val parsed = raw?.let { mapSections(it, sources.size) }
+        val parts = parsed?.first
+        val filledById = parsed?.second == true
         if (parts == null || parts.size != sources.size) {
             shortStatus.end(shortKeys)
             bodyStatus.end(bodyKeys)
@@ -1661,6 +1679,7 @@ object AutoTranslate {
                 label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
                 sections = sources.size,
                 extra = "译文未生效 ${missed.size}/${sources.size}（空${emptyCount} 原文回显${echoCount}）" +
+                    (if (filledById) "·编号回填" else "") +
                     if (worthRefill) "" else "·零星未补",
             )
             if (worthRefill) {
@@ -2557,6 +2576,56 @@ object AutoTranslate {
                 introduction = translatedIntro ?: previous?.introduction.orEmpty(),
             ),
         )
+    }
+
+    /**
+     * 段落编号行：合批时每块原文前面放一行 [[n]]，让模型把编号跟着译文一起吐回来。
+     *
+     * 只认独占一行（行首允许空白）的编号，正文里偶然出现的方括号数字不算，避免把译文切碎。
+     */
+    private val SECTION_ID_TAG = Regex("""^\s*[\[［【]{1,2}\s*(\d{1,3})\s*[\]］】]{1,2}\s*(.*)$""")
+
+    /**
+     * 解析合批译文：编号能认出六成以上就按编号回填，认不出来退回按分隔行的顺序对齐。
+     *
+     * 返回的第二项表示这次是不是按编号回填的，写日志用：能分辨「模型换了顺序被编号救回来」
+     * 与「模型没吐编号、靠顺序侥幸对上」两种成功，后续要不要继续用这个协议看这一项。
+     * 缺的编号留空串，上层会当漏段处理，不会误记成翻好。
+     */
+    private fun mapSections(text: String, expect: Int): Pair<List<String>, Boolean>? {
+        if (expect <= 1) {
+            val one = splitSections(text)
+            return if (one.size == expect) (one to false) else null
+        }
+        val byId = LinkedHashMap<Int, StringBuilder>()
+        var current = -1
+        for (line in text.lines()) {
+            if (line.trim() == SECTION_SEPARATOR) continue
+            val match = SECTION_ID_TAG.find(line)
+            val id = match?.groupValues?.get(1)?.toIntOrNull()
+            if (match != null && id != null && id in 1..expect) {
+                if (id in byId) {
+                    // 同一个编号出现两次：后一段是模型自己续写的，接回同一块
+                    current = id
+                } else {
+                    byId[id] = StringBuilder()
+                    current = id
+                    val rest = match.groupValues[2].trim()
+                    if (rest.isNotEmpty()) byId.getValue(id).append(rest)
+                }
+                continue
+            }
+            if (current > 0) {
+                val sb = byId.getValue(current)
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(line)
+            }
+        }
+        if (byId.size * 10 >= expect * 6) {
+            return (1..expect).map { byId[it]?.toString()?.trim().orEmpty() } to true
+        }
+        val ordered = splitSections(text)
+        return if (ordered.size == expect) (ordered to false) else null
     }
 
     /** 按分隔行切段；行首行尾的空白与多余空行都吃掉，避免段数被空行带偏。 */
