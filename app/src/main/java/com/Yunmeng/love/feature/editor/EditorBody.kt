@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
@@ -531,10 +532,10 @@ internal fun ColumnScope.EditorBodyArea(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(innerPadding)
-                // 上下留出呼吸位，底部再让出工具栏高度：手柄不会被底部工具栏压住
-                .padding(top = 10.dp, bottom = 10.dp + toolbarInset, end = SCROLL_HANDLE_END_GAP_DP.dp)
+                // 上下留出呼吸位，底部再让出工具栏高度：图标不会被底部工具栏压住
+                .padding(top = 8.dp, bottom = 8.dp + toolbarInset, end = SCROLL_ICON_END_GAP_DP.dp)
                 .fillMaxHeight()
-                .width(SCROLL_HANDLE_TOUCH_WIDTH_DP.dp),
+                .width(SCROLL_ICON_SIZE_DP.dp),
         )
     }
 }
@@ -983,9 +984,9 @@ private fun repairBracketExit(state: TextFieldState) {
  * 材质与底部工具栏同一套（surface 底色、圆角胶囊、投影），里面三条短杠当抓手，
  * 一眼能认出这是可以拖的滚动件，也不再和正文的字缝混在一起。
  *
- * 位置与长度仍按字数算：手柄长度取可见字数占整章字数的比例，落点按首块起点偏移换算，
- * 块长不均时手感与整篇滚动一致。手指热区比视觉宽一圈，按住放大提亮、投影加深；
- * 点一下或拖到哪儿就按整章进度定位到哪儿。
+ * 尺寸固定成一个与顶部工具栏图标同高的方块按钮，位置按整章进度在可用高度里滑动：
+ * 长章节短章节看到的是同一个图标，不再被「可见字数占比」拉成一根长条。
+ * 按住图标上下拖动即按整章进度定位，投影加深、三条杠提亮。
  */
 @Composable
 internal fun EditorScrollHandle(
@@ -1012,8 +1013,6 @@ internal fun EditorScrollHandle(
         charStartOf(lastItem.index + 1)
     }
     val visibleChars = (endChar - firstChar).coerceAtLeast(1)
-    // 长度比例按字数：一个超长块不会再让手柄看着很短、一拖就飞过去
-    val ratio = (visibleChars.toFloat() / totalChars.toFloat()).coerceIn(0.02f, 1f)
     val scrollable = (totalChars - visibleChars).coerceAtLeast(1)
     val progress = if (totalChars <= visibleChars) {
         0f
@@ -1021,84 +1020,75 @@ internal fun EditorScrollHandle(
         (firstChar.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f)
     }
     var pressed by remember { mutableStateOf(false) }
-    // 按住时手柄变宽、抓手提亮、投影加深：手指一压就知道抓住了
+    // 按住时投影加深、三条杠提亮：手指一压就知道抓住了
     val emphasis by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = tween(durationMillis = 140),
-        label = "scrollHandleEmphasis",
+        label = "scrollIconEmphasis",
     )
-    val seekTo = { positionY: Float, height: Int ->
-        if (height > 0) onSeek((positionY / height).coerceIn(0f, 1f))
-    }
-    BoxWithConstraints(
-        modifier = modifier
-            .pointerInput(totalChars) {
-                detectTapGestures { offset -> seekTo(offset.y, size.height) }
-            }
-            .pointerInput(totalChars) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        pressed = true
-                        seekTo(offset.y, size.height)
-                    },
-                    onDragEnd = { pressed = false },
-                    onDragCancel = { pressed = false },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        seekTo(change.position.y, size.height)
-                    },
-                )
-            },
-    ) {
-        val handleWidth = SCROLL_HANDLE_WIDTH_DP.dp +
-            (SCROLL_HANDLE_DRAG_WIDTH_DP - SCROLL_HANDLE_WIDTH_DP).dp * emphasis
-        val handleHeight = (maxHeight * ratio).coerceIn(SCROLL_HANDLE_MIN_HEIGHT_DP.dp, maxHeight)
-        val handleTop = (maxHeight - handleHeight) * progress
+    val progressState = rememberUpdatedState(progress)
+    BoxWithConstraints(modifier = modifier) {
+        // 位置按进度在可用高度里滑动，尺寸一律固定：长章节短章节看到的是同一个图标，
+        // 不再用「可见字数占整章的比例」把手柄拉成一整根长条
+        val iconSize = SCROLL_ICON_SIZE_DP.dp
+        val slideRange = (maxHeight - iconSize).coerceAtLeast(0.dp)
+        val slidePx = with(LocalDensity.current) { slideRange.toPx() }
+        val slidePxState = rememberUpdatedState(slidePx)
         Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(y = handleTop)
-                .size(handleWidth, handleHeight),
-            shape = RoundedCornerShape(handleWidth / 2),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 2.dp,
-            shadowElevation = 6.dp + 4.dp * emphasis,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // 三条短杠：拖动抓手的通用语言，比一根发光细线更容易认出来
-                val barWidth = size.width * 0.44f
-                val barHeight = 2.dp.toPx()
-                val barGap = 3.5.dp.toPx()
-                val stackHeight = barHeight * 3 + barGap * 2
-                var barTop = (size.height - stackHeight) / 2f
-                repeat(3) {
-                    drawRoundRect(
-                        color = accentColor.copy(alpha = 0.72f + 0.28f * emphasis),
-                        topLeft = Offset((size.width - barWidth) / 2f, barTop),
-                        size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barHeight / 2f),
+                .offset(y = slideRange * progress)
+                .size(iconSize)
+                .pointerInput(totalChars) {
+                    var startProgress = 0f
+                    var moved = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            pressed = true
+                            startProgress = progressState.value
+                            moved = 0f
+                        },
+                        onDragEnd = { pressed = false },
+                        onDragCancel = { pressed = false },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            moved += dragAmount.y
+                            // 按位移累加，不是把手指标成绝对位置：手指压着的就是这一个图标，
+                            // 拖多远进度就走多远，灵敏度与整条轨道一致
+                            val range = slidePxState.value.coerceAtLeast(1f)
+                            onSeek((startProgress + moved / range).coerceIn(0f, 1f))
+                        },
                     )
-                    barTop += barHeight + barGap
-                }
+                },
+            shape = RoundedCornerShape(SCROLL_ICON_CORNER_DP.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = accentColor,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp + 4.dp * emphasis,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.DragHandle,
+                    contentDescription = null,
+                    tint = accentColor.copy(alpha = 0.72f + 0.28f * emphasis),
+                    modifier = Modifier.size(SCROLL_ICON_GLYPH_DP.dp),
+                )
             }
         }
     }
 }
 
-/** 滚动图标的视觉宽度，与按住时的宽度。 */
-private const val SCROLL_HANDLE_WIDTH_DP = 20
+/** 滚动图标尺寸：与顶部工具栏的图标按钮同高，长章短章都是这一个大。 */
+private const val SCROLL_ICON_SIZE_DP = 40
 
-private const val SCROLL_HANDLE_DRAG_WIDTH_DP = 24
+/** 图标离正文右边缘的距离。 */
+private const val SCROLL_ICON_END_GAP_DP = 0
 
-/** 手指热区宽度：比视觉宽出一圈，窄手柄也抓得住。 */
-private const val SCROLL_HANDLE_TOUCH_WIDTH_DP = 32
+/** 图标圆角，跟工具栏按钮同一套观感。 */
+private const val SCROLL_ICON_CORNER_DP = 12
 
-/** 手柄最短高度：再短就抓不住了。 */
-private const val SCROLL_HANDLE_MIN_HEIGHT_DP = 56
-
-/** 手柄离正文右边缘的距离。 */
-private const val SCROLL_HANDLE_END_GAP_DP = 2
+/** 图标里三条杠的大小，比按钮小一圈。 */
+private const val SCROLL_ICON_GLYPH_DP = 22
 
 /**
  * 光标跟随：打字把光标行顶出可视区下沿时，把列表往上滚到刚好露出光标行。
@@ -1145,16 +1135,18 @@ private fun CaretAutoScroll(
             val bottomLimit = signal.viewport - signal.inset - gapPx
             // 直接摆位而不是补差额：位置由「光标行应停在下沿」一步算出，
             // 连续回车时不会被上一次还没跑完的滚动吃掉半截；
-            // 已经滚到内容底部时这一句是幂等的，不会来回抖
+            // 已经滚到内容底部时这一句是幂等的，不会来回抖。
+            // 注意 scrollOffset 是「块顶相对视口顶的负值」：块顶要落到 bottomLimit - 光标行，
+            // 偏移就得是 光标行 - bottomLimit。5.13.99 这里写反了符号，越敲越不动
             if (caretY > bottomLimit + 0.5f) {
                 listState.scrollToItem(
                     index = latestIndex.value,
-                    scrollOffset = (bottomLimit - signal.caretInBlock).roundToInt(),
+                    scrollOffset = (signal.caretInBlock - bottomLimit).roundToInt(),
                 )
             } else if (caretY < 0f) {
                 listState.scrollToItem(
                     index = latestIndex.value,
-                    scrollOffset = (gapPx - signal.caretInBlock).roundToInt(),
+                    scrollOffset = (signal.caretInBlock - gapPx).roundToInt(),
                 )
             }
         }
