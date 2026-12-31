@@ -25,16 +25,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * 一次请求要求服务端最多输出多少 token。
+ * 没拿到用户配置时的兜底输出上限。
  *
- * 以前不传这个字段，服务端就按自己的默认走。5.13.83 实机日志给出了确证的默认值：
- * 「完成原因=length 输出=4096token」，13,818 字的整屏一刀正好在 4,096 处断掉。
- * 所以整屏一刀从来不是模型装不下，而是客户端没开口要更多输出。
- * 按那份日志的量纲（48 段约 11,242 字用掉 4,096 token，约 2.7 字一个 token），
- * 一万三千字整屏约需 5,100 token，8,192 装得下还有余量，又不至于大到容易被网关拒。
- * 服务端不认这个参数时，[maxTokensRejected] 会把它整个撤掉，不会让翻译直接失败。
+ * 5.13.83 实机日志给出的服务端默认值是「完成原因=length 输出=4096token」，
+ * 13,818 字的整屏一刀正好在 4,096 处断掉；按那份量纲（48 段约 11,242 字用掉 4,096
+ * token，约 2.7 字一个 token），一万三千字约需 5,100 token，8,192 装得下还留余量。
+ * 5.13.99 起正常路径由用户在设置页配「最大输出」（默认 65,536），
+ * 这个常量只在配置为空时兜底；服务端不认 max_tokens 时，[maxTokensRejected]
+ * 会把整个参数撤掉，不会让翻译直接失败。
  */
-private const val MAX_OUTPUT_TOKENS = 8_192
+private const val FALLBACK_MAX_OUTPUT_TOKENS = 8_192
 
 /**
  * 走大模型接口的翻译客户端，只认 OpenAI 兼容的 /chat/completions。
@@ -360,7 +360,10 @@ class TranslateClient(
             if (!response.isSuccessful) {
                 throw TranslateException(describe(response.code, body))
             }
-            return parseReply(body)
+            return parseReply(
+                body = body,
+                maxTokens = if (withMaxTokens) settings.maxOutputTokens.coerceAtLeast(1) else 0,
+            )
         }
     }
 
@@ -523,7 +526,14 @@ class TranslateClient(
             // 以前完全没要过输出上限，服务端就按自己的默认值 4,096 截：5.13.83 日志里
             // 整屏一刀 59 段 13,818 字，回来的是「完成原因=length 输出=4096token」，
             // 后十段连着一整截没有译文——不是模型跳号，是写到一半被截掉。
-            if (withMaxTokens) put("max_tokens", MAX_OUTPUT_TOKENS)
+            // 输出上限由用户在设置页可视化配置（默认 65,536），这里只负责发出去；
+            // 万一传进来是空值，退回历史上验证过的 8,192
+            if (withMaxTokens) {
+                put(
+                    "max_tokens",
+                    settings.maxOutputTokens.takeIf { it > 0 } ?: FALLBACK_MAX_OUTPUT_TOKENS,
+                )
+            }
             put(
                 "messages",
                 buildJsonArray {
@@ -550,7 +560,7 @@ class TranslateClient(
      * 服务端不保证给这两个字段，缺了就记「未提供」并在日志里如实写出来，
      * 不能拿段数反推成「一定是截断」——上一轮就是这么把没验证的猜测说成了结论。
      */
-    private fun parseReply(body: String): Reply {
+    private fun parseReply(body: String, maxTokens: Int): Reply {
         val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
         val choice = runCatching {
             root?.get("choices")?.jsonArray?.firstOrNull()?.jsonObject
@@ -572,7 +582,7 @@ class TranslateClient(
             content = content.trim(),
             finishReason = finish,
             outTokens = outTokens,
-            maxTokens = if (maxTokensRejected) 0 else MAX_OUTPUT_TOKENS,
+            maxTokens = maxTokens,
         )
     }
 

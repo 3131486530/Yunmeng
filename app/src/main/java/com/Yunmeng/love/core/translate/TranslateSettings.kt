@@ -21,6 +21,19 @@ data class TranslateSettings(
     val targetLanguage: String = DEFAULT_TARGET_LANGUAGE,
     val requestsPerMinute: Int = DEFAULT_REQUESTS_PER_MINUTE,
     /**
+     * 模型上下文窗口（token），用户可在设置页可视化编辑，默认 512K。
+     *
+     * 整屏一刀的字数上限按它折算（见 AutoTranslate.contextCharsLimit）：
+     * 窗口调小，一次送出去的字就跟着少，不会一头撞上输入上限；调大也不会超过整屏口径。
+     */
+    val contextWindowTokens: Int = DEFAULT_CONTEXT_WINDOW_TOKENS,
+    /**
+     * 单次输出上限（token），用户可在设置页可视化编辑，默认 65,536。
+     *
+     * 直接作为请求里的 max_tokens 发出去。以前写死 8,192，整屏一刀超过这个量就被截。
+     */
+    val maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS,
+    /**
      * 翻译风格要求，用户可在设置页可视化编辑。
      *
      * 默认是一条完整的日本轻小说翻译口径（分段换行、对话口语化、人称与专名统一、不加不减、只出简体中文），
@@ -37,6 +50,22 @@ data class TranslateSettings(
     val rateLimited: Boolean
         get() = requestsPerMinute > 0
 
+    /**
+     * 落盘与发请求之前统一收口：两个 token 值留空（0）或越界时夹回区间。
+     *
+     * 编辑框要允许用户一位一位地敲，输入中途不夹；只在真正用的时候夹一次。
+     */
+    fun normalized(): TranslateSettings = copy(
+        contextWindowTokens = contextWindowTokens
+            .takeIf { it > 0 }
+            ?.coerceIn(MIN_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS)
+            ?: DEFAULT_CONTEXT_WINDOW_TOKENS,
+        maxOutputTokens = maxOutputTokens
+            .takeIf { it > 0 }
+            ?.coerceIn(MIN_MAX_OUTPUT_TOKENS, MAX_MAX_OUTPUT_TOKENS)
+            ?: DEFAULT_MAX_OUTPUT_TOKENS,
+    )
+
     companion object {
         const val DEFAULT_ENDPOINT = "https://api.agnes-ai.cn/v1"
 
@@ -47,6 +76,16 @@ data class TranslateSettings(
         /** 免费额度常见上限是每分钟 10 次，默认 9 次留一次余量。 */
         const val DEFAULT_REQUESTS_PER_MINUTE = 9
         const val MAX_REQUESTS_PER_MINUTE = 600
+
+        /** 模型口径：上下文 512K。设置页默认值就是这个，改它就等于改一次能送多少字。 */
+        const val DEFAULT_CONTEXT_WINDOW_TOKENS = 524_288
+        const val MIN_CONTEXT_WINDOW_TOKENS = 8_192
+        const val MAX_CONTEXT_WINDOW_TOKENS = 4_000_000
+
+        /** 模型口径：单次输出 65,536 token。设置页默认值就是这个，直接当 max_tokens 发。 */
+        const val DEFAULT_MAX_OUTPUT_TOKENS = 65_536
+        const val MIN_MAX_OUTPUT_TOKENS = 512
+        const val MAX_MAX_OUTPUT_TOKENS = 400_000
 
         /**
          * 内置默认风格要求：用户没写风格提示词时用它，也是设置页编辑框的预填内容。
@@ -96,6 +135,16 @@ class TranslatePreferences(private val context: Context) {
             targetLanguage = preferences[KEY_TARGET_LANGUAGE] ?: TranslateSettings.DEFAULT_TARGET_LANGUAGE,
             requestsPerMinute = preferences[KEY_REQUESTS_PER_MINUTE]
                 ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
+            contextWindowTokens = (preferences[KEY_CONTEXT_WINDOW_TOKENS]
+                ?: TranslateSettings.DEFAULT_CONTEXT_WINDOW_TOKENS).coerceIn(
+                TranslateSettings.MIN_CONTEXT_WINDOW_TOKENS,
+                TranslateSettings.MAX_CONTEXT_WINDOW_TOKENS,
+            ),
+            maxOutputTokens = (preferences[KEY_MAX_OUTPUT_TOKENS]
+                ?: TranslateSettings.DEFAULT_MAX_OUTPUT_TOKENS).coerceIn(
+                TranslateSettings.MIN_MAX_OUTPUT_TOKENS,
+                TranslateSettings.MAX_MAX_OUTPUT_TOKENS,
+            ),
             stylePrompt = preferences[KEY_STYLE_PROMPT]
                 ?.trim()
                 ?.takeIf { it.isNotBlank() && it !in LEGACY_STYLE_PROMPTS }
@@ -112,6 +161,9 @@ class TranslatePreferences(private val context: Context) {
                 .ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE }
             preferences[KEY_REQUESTS_PER_MINUTE] = settings.requestsPerMinute
                 .coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE)
+            val normalized = settings.normalized()
+            preferences[KEY_CONTEXT_WINDOW_TOKENS] = normalized.contextWindowTokens
+            preferences[KEY_MAX_OUTPUT_TOKENS] = normalized.maxOutputTokens
             preferences[KEY_STYLE_PROMPT] = settings.stylePrompt.trim()
                 .ifBlank { TranslateSettings.DEFAULT_STYLE_PROMPT }
         }
@@ -129,6 +181,8 @@ class TranslatePreferences(private val context: Context) {
         val KEY_MODEL = stringPreferencesKey("model")
         val KEY_TARGET_LANGUAGE = stringPreferencesKey("target_language")
         val KEY_REQUESTS_PER_MINUTE = intPreferencesKey("requests_per_minute")
+        val KEY_CONTEXT_WINDOW_TOKENS = intPreferencesKey("context_window_tokens")
+        val KEY_MAX_OUTPUT_TOKENS = intPreferencesKey("max_output_tokens")
         val KEY_STYLE_PROMPT = stringPreferencesKey("style_prompt")
     }
 }

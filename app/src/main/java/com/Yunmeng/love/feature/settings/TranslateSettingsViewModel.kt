@@ -113,8 +113,27 @@ class TranslateSettingsViewModel(
         resetStatus()
     }
 
+    /** 上下文窗口（token）：编辑框里允许中途是半截数字，落盘与发请求前才夹区间。 */
+    fun setContextWindowTokens(value: String) {
+        val parsed = value.filter { it.isDigit() }.take(7).toIntOrNull() ?: 0
+        _draft.value = _draft.value.copy(
+            contextWindowTokens = parsed.coerceIn(0, TranslateSettings.MAX_CONTEXT_WINDOW_TOKENS),
+        )
+        resetStatus()
+    }
+
+    /** 最大输出（token）：同上，输入中途不夹，使用时由 normalized() 收口。 */
+    fun setMaxOutputTokens(value: String) {
+        val parsed = value.filter { it.isDigit() }.take(7).toIntOrNull() ?: 0
+        _draft.value = _draft.value.copy(
+            maxOutputTokens = parsed.coerceIn(0, TranslateSettings.MAX_MAX_OUTPUT_TOKENS),
+        )
+        resetStatus()
+    }
+
     fun saveAndTest() {
-        val settings = _draft.value
+        // 空着或越界的 token 值在这里夹回区间，编辑框里不用替用户改数
+        val settings = _draft.value.normalized()
         if (!settings.configured) {
             _status.value = TranslateStatus.Failed("接口地址、模型名与 API Key 都要填")
             return

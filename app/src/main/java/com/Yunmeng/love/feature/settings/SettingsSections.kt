@@ -749,6 +749,44 @@ internal fun TranslateSection(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            // 上下文窗口：默认 512K，调小就把整屏一刀的字数一起压下去
+            OutlinedTextField(
+                value = translateDraft.contextWindowTokens
+                    .takeIf { it > 0 }
+                    ?.toString()
+                    .orEmpty(),
+                onValueChange = translateViewModel::setContextWindowTokens,
+                label = { Text(text = stringResource(R.string.settings_translate_context_window)) },
+                supportingText = {
+                    Text(text = stringResource(R.string.settings_translate_context_window_hint))
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            // 最大输出：默认 65,536，直接当 max_tokens 发；服务端不认时客户端自动撤掉重发
+            OutlinedTextField(
+                value = translateDraft.maxOutputTokens
+                    .takeIf { it > 0 }
+                    ?.toString()
+                    .orEmpty(),
+                onValueChange = translateViewModel::setMaxOutputTokens,
+                label = { Text(text = stringResource(R.string.settings_translate_max_output)) },
+                supportingText = {
+                    Text(text = stringResource(R.string.settings_translate_max_output_hint))
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
             val translateBusy = translateStatus is TranslateStatus.Running ||
                 translateStatus is TranslateStatus.Queued
             Spacer(modifier = Modifier.height(8.dp))

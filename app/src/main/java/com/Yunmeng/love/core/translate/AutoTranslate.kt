@@ -144,6 +144,18 @@ object AutoTranslate {
         settings.rateLimited && settings.requestsPerMinute <= TIGHT_QUOTA_LIMIT
 
     /**
+     * 上下文窗口折算成一次能送多少字。
+     *
+     * 中文按 1 字约 1.6 token 估（tokens * 5 / 16 就是字数），窗口只给输入一半，
+     * 另一半留给系统提示词与译文输出。默认 512K 折出十六万字，远大于整屏口径，
+     * 所以不动默认设置时切块行为与之前完全一致；把窗口调小才会真的把块切小。
+     */
+    private fun contextCharsLimit(settings: TranslateSettings): Int {
+        val tokens = settings.contextWindowTokens.coerceAtLeast(1)
+        return (tokens / 2 * 5 / 16).coerceAtLeast(MIN_CONTEXT_CHARS)
+    }
+
+    /**
      * 按原文共享的译文索引容量：跨页面复用同一段原文，不跟键走。
      *
      * 条数放宽到 4096，实际占用由 [HOT_SOURCE_CHARS] 的字符预算封顶，长简介不会撑爆内存。
@@ -152,6 +164,9 @@ object AutoTranslate {
 
     /** 一批正文合计字数上限：条数不是关键，一屏几百字的简介和一屏几千字的说明，耗时差一个量级。 */
     private const val BODY_BATCH_CHARS = 8000
+
+    /** 上下文窗口折算出来的字数下限：窗口填得再小，也别退到一段一段地发。 */
+    private const val MIN_CONTEXT_CHARS = 4_000
 
     /**
      * 短文本通道与正文通道的汇合窗口。
@@ -1707,7 +1722,9 @@ object AutoTranslate {
             seatsScarce -> "降档省席(余${seatsText}<需${standardNeed}块·整屏已关)"
             else -> "切块并发(余${seatsText}≥需${standardNeed}块)"
         }
-        val bigChars = if (bigLevel >= 2) hugeCharsLimit else BIG_FIRST_CHARS
+        // 整屏一刀的字数上限还要被上下文窗口压一头：窗口调小就别再按七千、一万八硬发
+        val bigChars = (if (bigLevel >= 2) hugeCharsLimit else BIG_FIRST_CHARS)
+            .coerceAtMost(contextCharsLimit(settings))
         val bigSections = if (bigLevel >= 2) HUGE_FIRST_SECTIONS else BIG_FIRST_SECTIONS
         val parts = chunkMergedParts(
             restShorts,

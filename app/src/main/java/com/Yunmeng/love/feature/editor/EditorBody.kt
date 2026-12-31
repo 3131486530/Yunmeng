@@ -22,7 +22,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +112,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -519,10 +519,9 @@ internal fun ColumnScope.EditorBodyArea(
             viewportHeightPx = listHeightPx,
             bottomInsetPx = if (toolBarVisible) bottomOverlayPx else 0,
         )
-        EditorListScrollBar(
+        EditorScrollHandle(
             listState = listState,
-            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_TRACK_ALPHA),
-            thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_THUMB_ALPHA),
+            accentColor = MaterialTheme.colorScheme.primary,
             totalChars = totalChars,
             charStartOf = { index -> viewModel.charStartOf(index) },
             onSeek = { fraction ->
@@ -532,8 +531,10 @@ internal fun ColumnScope.EditorBodyArea(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(innerPadding)
+                // 上下留出呼吸位，底部再让出工具栏高度：手柄不会被底部工具栏压住
+                .padding(top = 10.dp, bottom = 10.dp + toolbarInset, end = SCROLL_HANDLE_END_GAP_DP.dp)
                 .fillMaxHeight()
-                .width(SCROLL_BAR_TOUCH_WIDTH_DP.dp),
+                .width(SCROLL_HANDLE_TOUCH_WIDTH_DP.dp),
         )
     }
 }
@@ -849,7 +850,7 @@ private fun ActiveBlock(
     LaunchedEffect(state, layoutState) {
         snapshotFlow {
             val layout = layoutState.value
-            if (layout == null) {
+            val bottom = if (layout == null) {
                 -1f
             } else {
                 val caret = state.selection.end.coerceIn(0, state.text.length)
@@ -858,8 +859,11 @@ private fun ActiveBlock(
                     displayOffset.coerceIn(0, layout.layoutInput.text.length),
                 ).bottom
             }
-        }.collect { y ->
-            if (y >= 0f) onCaretLine(y)
+            // 文本长度也一起订阅：回车换行、块尾续写改的是行数，光标偏移可能原地不动，
+            // 只看偏移会漏掉这一整类上报，外层就一直以为光标还在视野里
+            bottom to state.text.length
+        }.collect { (bottom, _) ->
+            if (bottom >= 0f) onCaretLine(bottom)
         }
     }
     // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理
@@ -972,28 +976,27 @@ private fun repairBracketExit(state: TextFieldState) {
 }
 
 /**
- * 块列表的常驻滚动条。
+ * 块列表的滚动图标。
  *
- * [EditorScrollBar] 跟的是单篇排版的滚动状态，这里整章摊成了块，滚动条改按字数画：
- * 滑块长度取可见字数占整章字数的比例，落点按首块起点在整章里的偏移换算，
- * 块长不均（长块与短块挨着）时手感与整篇滚动一致。
+ * 以前是贴边一根细条：浅色轨道槽配渐变滑块，用户反馈「还是会显示原来的」——
+ * 细条再怎么加宽还是细条。这一版换掉形状：不画轨道，改成一颗浮在正文右侧的手柄，
+ * 材质与底部工具栏同一套（surface 底色、圆角胶囊、投影），里面三条短杠当抓手，
+ * 一眼能认出这是可以拖的滚动件，也不再和正文的字缝混在一起。
  *
- * 5.13.98 起整根自己画：淡色轨道槽 + 竖向渐变滑块 + 按住变粗提亮，
- * 静止时也能一眼看清「现在在哪、下面还有多少」，手指还有宽出视觉的热区可以抓。
- * 滚动条可点可拖，点或拖到哪儿就按整章进度定位到哪儿。
+ * 位置与长度仍按字数算：手柄长度取可见字数占整章字数的比例，落点按首块起点偏移换算，
+ * 块长不均时手感与整篇滚动一致。手指热区比视觉宽一圈，按住放大提亮、投影加深；
+ * 点一下或拖到哪儿就按整章进度定位到哪儿。
  */
 @Composable
-internal fun EditorListScrollBar(
+internal fun EditorScrollHandle(
     listState: LazyListState,
-    /** 轨道底色。 */
-    trackColor: Color,
-    /** 滑块颜色。 */
-    thumbColor: Color,
-    /** 整章字符数：滑块长度按字数算，块长不均匀也准。 */
+    /** 抓手颜色：主题色，按住时提亮到不透明。 */
+    accentColor: Color,
+    /** 整章字符数：手柄长度按字数算，块长不均匀也准。 */
     totalChars: Int,
     /** 第 index 块在整章里的起始偏移。 */
     charStartOf: (Int) -> Int,
-    /** 点按或拖动滚动条时的定位回调，参数是 0..1 的整章进度。 */
+    /** 点按或拖动时的定位回调，参数是 0..1 的整章进度。 */
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1009,7 +1012,7 @@ internal fun EditorListScrollBar(
         charStartOf(lastItem.index + 1)
     }
     val visibleChars = (endChar - firstChar).coerceAtLeast(1)
-    // 滑块比例按字数：一个超长块不会再让滑块看着很短、一拖就飞过去
+    // 长度比例按字数：一个超长块不会再让手柄看着很短、一拖就飞过去
     val ratio = (visibleChars.toFloat() / totalChars.toFloat()).coerceIn(0.02f, 1f)
     val scrollable = (totalChars - visibleChars).coerceAtLeast(1)
     val progress = if (totalChars <= visibleChars) {
@@ -1017,76 +1020,85 @@ internal fun EditorListScrollBar(
     } else {
         (firstChar.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f)
     }
-    // 按住就变粗变亮：手指一压就知道抓住了，松手回到常态
     var pressed by remember { mutableStateOf(false) }
+    // 按住时手柄变宽、抓手提亮、投影加深：手指一压就知道抓住了
     val emphasis by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = tween(durationMillis = 140),
-        label = "scrollBarEmphasis",
+        label = "scrollHandleEmphasis",
     )
     val seekTo = { positionY: Float, height: Int ->
         if (height > 0) onSeek((positionY / height).coerceIn(0f, 1f))
     }
-    val seekModifier = modifier
-        .pointerInput(totalChars) {
-            detectTapGestures { offset -> seekTo(offset.y, size.height) }
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(totalChars) {
+                detectTapGestures { offset -> seekTo(offset.y, size.height) }
+            }
+            .pointerInput(totalChars) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        pressed = true
+                        seekTo(offset.y, size.height)
+                    },
+                    onDragEnd = { pressed = false },
+                    onDragCancel = { pressed = false },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        seekTo(change.position.y, size.height)
+                    },
+                )
+            },
+    ) {
+        val handleWidth = SCROLL_HANDLE_WIDTH_DP.dp +
+            (SCROLL_HANDLE_DRAG_WIDTH_DP - SCROLL_HANDLE_WIDTH_DP).dp * emphasis
+        val handleHeight = (maxHeight * ratio).coerceIn(SCROLL_HANDLE_MIN_HEIGHT_DP.dp, maxHeight)
+        val handleTop = (maxHeight - handleHeight) * progress
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(y = handleTop)
+                .size(handleWidth, handleHeight),
+            shape = RoundedCornerShape(handleWidth / 2),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 2.dp,
+            shadowElevation = 6.dp + 4.dp * emphasis,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // 三条短杠：拖动抓手的通用语言，比一根发光细线更容易认出来
+                val barWidth = size.width * 0.44f
+                val barHeight = 2.dp.toPx()
+                val barGap = 3.5.dp.toPx()
+                val stackHeight = barHeight * 3 + barGap * 2
+                var barTop = (size.height - stackHeight) / 2f
+                repeat(3) {
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.72f + 0.28f * emphasis),
+                        topLeft = Offset((size.width - barWidth) / 2f, barTop),
+                        size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barHeight / 2f),
+                    )
+                    barTop += barHeight + barGap
+                }
+            }
         }
-        .pointerInput(totalChars) {
-            detectDragGestures(
-                onDragStart = { offset ->
-                    pressed = true
-                    seekTo(offset.y, size.height)
-                },
-                onDragEnd = { pressed = false },
-                onDragCancel = { pressed = false },
-                onDrag = { change, _ ->
-                    change.consume()
-                    seekTo(change.position.y, size.height)
-                },
-            )
-        }
-    Canvas(modifier = seekModifier) {
-        val areaWidth = size.width
-        val viewport = size.height
-        if (areaWidth <= 0f || viewport <= 0f) return@Canvas
-        val trackWidth = SCROLL_BAR_TRACK_WIDTH_DP.dp.toPx()
-        val thumbWidth = SCROLL_BAR_THUMB_WIDTH_DP.dp.toPx() +
-            (SCROLL_BAR_THUMB_DRAG_WIDTH_DP - SCROLL_BAR_THUMB_WIDTH_DP).dp.toPx() * emphasis
-        val minThumb = SCROLL_BAR_MIN_THUMB_DP.dp.toPx()
-        val thumbHeight = (viewport * ratio).coerceIn(minThumb, viewport)
-        val thumbTop = (viewport - thumbHeight) * progress
-        // 轨道与滑块都贴右边缘：热区比视觉宽出来的部分只给手指，观感还是细条
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(areaWidth - trackWidth, 0f),
-            size = androidx.compose.ui.geometry.Size(trackWidth, viewport),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackWidth / 2f),
-        )
-        val thumbLeft = areaWidth - thumbWidth
-        // 滑块用竖向渐变：上浅下深，看着像一根有体积的把手，不是一块死色
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(thumbColor, thumbColor.copy(alpha = thumbColor.alpha * 0.72f)),
-                startY = thumbTop,
-                endY = thumbTop + thumbHeight,
-            ),
-            topLeft = Offset(thumbLeft, thumbTop),
-            size = androidx.compose.ui.geometry.Size(thumbWidth, thumbHeight),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(thumbWidth / 2f),
-        )
-        // 中间一条提亮细线：按住时更醒目，静止时也有一点立体的手感
-        val glintWidth = (thumbWidth * 0.2f).coerceAtLeast(1f)
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.18f + 0.22f * emphasis),
-            topLeft = Offset(
-                thumbLeft + thumbWidth / 2f - glintWidth / 2f,
-                thumbTop + thumbHeight * 0.14f,
-            ),
-            size = androidx.compose.ui.geometry.Size(glintWidth, thumbHeight * 0.72f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(glintWidth / 2f),
-        )
     }
 }
+
+/** 滚动图标的视觉宽度，与按住时的宽度。 */
+private const val SCROLL_HANDLE_WIDTH_DP = 20
+
+private const val SCROLL_HANDLE_DRAG_WIDTH_DP = 24
+
+/** 手指热区宽度：比视觉宽出一圈，窄手柄也抓得住。 */
+private const val SCROLL_HANDLE_TOUCH_WIDTH_DP = 32
+
+/** 手柄最短高度：再短就抓不住了。 */
+private const val SCROLL_HANDLE_MIN_HEIGHT_DP = 56
+
+/** 手柄离正文右边缘的距离。 */
+private const val SCROLL_HANDLE_END_GAP_DP = 2
 
 /**
  * 光标跟随：打字把光标行顶出可视区下沿时，把列表往上滚到刚好露出光标行。
@@ -1106,24 +1118,56 @@ private fun CaretAutoScroll(
     /** 底部被浮层（工具栏）占掉的高度。 */
     bottomInsetPx: Int,
 ) {
+    // 常驻协程只按 listState 起一次，换块、键盘弹起都不能让闭包抓着旧参数走，
+    // 所以这三个值统一走 rememberUpdatedState 取最新的
+    val latestIndex = rememberUpdatedState(activeIndex)
+    val latestViewport = rememberUpdatedState(viewportHeightPx)
+    val latestInset = rememberUpdatedState(bottomInsetPx)
     if (!enabled || viewportHeightPx <= 0) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
-    // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉
-    LaunchedEffect(activeIndex, bottomInsetPx, viewportHeightPx) {
-        snapshotFlow { caretTick.value to caretBottom.value }
-            .collect { (tick, caretInBlock) ->
-                if (tick <= 0 || caretInBlock < 0f) return@collect
-                val info = listState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull { it.index == activeIndex }
-                    ?: return@collect
-                val caretY = item.offset + caretInBlock
-                val bottomLimit = viewportHeightPx - bottomInsetPx - gapPx
-                // 只补差额：光标本来就在视野里就一点都不滚，避免每敲一个字整页乱动
-                val delta = caretY - bottomLimit
-                if (delta > 0.5f) listState.scrollBy(delta)
+    // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
+    // 视口高度与工具栏高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
+    // 光标没动却已经被挡住了，这一版必须再校验一次，不能干等下一个字。
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            CaretFollowSignal(
+                tick = caretTick.value,
+                caretInBlock = caretBottom.value,
+                viewport = latestViewport.value,
+                inset = latestInset.value,
+            )
+        }.collect { signal ->
+            if (signal.tick <= 0 || signal.caretInBlock < 0f) return@collect
+            val item = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == latestIndex.value }
+                ?: return@collect
+            val caretY = item.offset + signal.caretInBlock
+            val bottomLimit = signal.viewport - signal.inset - gapPx
+            // 直接摆位而不是补差额：位置由「光标行应停在下沿」一步算出，
+            // 连续回车时不会被上一次还没跑完的滚动吃掉半截；
+            // 已经滚到内容底部时这一句是幂等的，不会来回抖
+            if (caretY > bottomLimit + 0.5f) {
+                listState.scrollToItem(
+                    index = latestIndex.value,
+                    scrollOffset = (bottomLimit - signal.caretInBlock).roundToInt(),
+                )
+            } else if (caretY < 0f) {
+                listState.scrollToItem(
+                    index = latestIndex.value,
+                    scrollOffset = (gapPx - signal.caretInBlock).roundToInt(),
+                )
             }
+        }
     }
 }
+
+/** 光标跟随的输入信号：光标位置、视口高度、底部浮层高度，任何一项变化都要重算一次。 */
+private data class CaretFollowSignal(
+    val tick: Int,
+    val caretInBlock: Float,
+    val viewport: Int,
+    val inset: Int,
+)
 
 /** 光标跟随滚动时，光标行与可视区下沿留的余量。 */
 private const val CARET_FOLLOW_GAP_DP = 8

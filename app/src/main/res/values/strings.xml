@@ -716,6 +716,10 @@
     <string name="settings_translate_test">保存并测试</string>
     <string name="settings_translate_running">正在请求接口验证</string>
     <string name="settings_translate_queued">已达每分钟请求上限，排队中，约 %1$d 秒后自动发出</string>
+    <string name="settings_translate_context_window">上下文窗口（token）</string>
+    <string name="settings_translate_context_window_hint">模型一次能读多少 token，默认 524288（即 512K）。整屏一刀的字数上限按它折算：窗口调小，一次送出去的字就跟着少，不容易撞上输入上限；调大也不会超过整屏口径。留空或填 0 按默认值算。</string>
+    <string name="settings_translate_max_output">最大输出（token）</string>
+    <string name="settings_translate_max_output_hint">单次请求要的输出上限，默认 65536。以前写死 8192，整屏一刀超过这个量会被服务端截断、后几段没有译文；调大后按这个数发。服务端不认这个参数时客户端会自动撤掉并重发一次，不会让整版翻译失败。留空或填 0 按默认值算。</string>
     <string name="settings_translate_style">翻译风格要求</string>
     <string name="settings_translate_style_hint">这段会拼进提示词，默认已经是完整的严格要求，可以直接改。段落与换行、对话口语、人称与专名统一、不加不减都能在这里写明；分隔行、段数对齐、只输出译文这些解析用的硬规则仍由程序固定，改这段不会破坏它们。</string>
     <string name="settings_translate_style_reset">恢复默认</string>
