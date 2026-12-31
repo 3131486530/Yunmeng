@@ -1608,9 +1608,19 @@ object AutoTranslate {
         }
         val shortDone = mutableListOf<String>()
         val bodyDone = mutableListOf<String>()
+        // 段数对上了但内容没翻：空段与原文回显都不能记成功，否则界面永远读不到译文，
+        // 这批内容还会因为「已翻好」再也不会重来一遍，名额就这么白花了
+        val missed = mutableListOf<String>()
+        var emptyCount = 0
+        var echoCount = 0
         sources.forEachIndexed { index, source ->
-            val text = parts[index].trim()
-            if (text.isEmpty()) return@forEachIndexed
+            val trimmedText = parts[index].trim()
+            if (looksUntranslated(source, trimmedText)) {
+                if (trimmedText.isEmpty()) emptyCount++ else echoCount++
+                missed += source
+                return@forEachIndexed
+            }
+            val text = trimmedText
             val shortRows = mutableListOf<Pair<String, String>>()
             val bodyRows = mutableListOf<Pair<String, String>>()
             targets[source].orEmpty().forEach { (key, isBody) ->
@@ -1634,6 +1644,55 @@ object AutoTranslate {
         if (shortDone.isNotEmpty() || bodyDone.isNotEmpty()) bumpRevision()
         shortStatus.end(shortKeys)
         bodyStatus.end(bodyKeys)
+        if (missed.isNotEmpty()) {
+            // 紧跟在这条请求后面标注一句：下一份日志就能分清是模型漏段、把原文吐了回来，
+            // 还是缓存写对了而界面没读出来（标注全是「未生效」而界面照样有译文，问题就在显示侧）
+            TranslateUsageLog.annotate(
+                label = "$tag 短${live.shorts.size}/正${live.bodies.size}",
+                sections = sources.size,
+                extra = "译文未生效 ${missed.size}/${sources.size}（空${emptyCount} 原文回显${echoCount}）",
+            )
+            refillMissedContent(
+                client = client,
+                settings = settings,
+                part = live,
+                missed = missed,
+                priority = priority,
+            )
+        }
+    }
+
+    /**
+     * 整批「成功」却有大半没翻出来时的就地补救。
+     *
+     * 四十二段塞进一次请求，模型很容易只回一份原文或者干脆交白卷；
+     * 把这批内容拆成小批（短文本十六条以内、正文两千二百字以内）再发，过的机会大得多，
+     * 同一个窗口里就能把译文补上，用户不用干等下一个窗口。
+     * 补漏最多占三次名额：短文本两批、正文一批，剩下的没写进缓存，下一窗界面自然重发。
+     */
+    private suspend fun refillMissedContent(
+        client: TranslateClient,
+        settings: TranslateSettings,
+        part: MergedPart,
+        missed: List<String>,
+        priority: Boolean,
+    ) {
+        val missedSet = missed.toHashSet()
+        val missedShorts = part.shorts.filter { it.second in missedSet }
+        val missedBodies = part.bodies.filter { it.second in missedSet }
+        if (missedShorts.isEmpty() && missedBodies.isEmpty()) return
+        // 这批原文记进隔离集合：以后不再被塞进这种几十段的大混批里第二次
+        blockFromMerge(missed)
+        missedShorts.chunked(REFUSED_SHORT_SECTIONS).take(2).forEach { chunk ->
+            runCatching {
+                translateShortTexts(client, settings, chunk, priority, "补漏·短文本批")
+            }
+        }
+        chunkBodiesByChars(missedBodies, REFUSED_BODY_CHARS).take(1).forEach { chunk ->
+            runCatching {
+                translateLongTexts(client, settings, chunk, priority, "补漏·正文批")
+            }
+        }
     }
 
     /**
@@ -1697,6 +1756,34 @@ object AutoTranslate {
             }
         }
     }
+
+    /**
+     * 这一段译文到底算不算翻出来了。
+     *
+     * 5.13.77 实机日志里轻小说首页四块全记「成功」，界面却一条都没翻：
+     * 「块1/4 短39/正4 段=42 字=4170 耗时=3097ms 额度=4/9 成功」——
+     * 四十二段四千多字只花三秒，模型多半把原文原样吐了回来，甚至直接交了几十个空行。
+     * 段数对得上就记成功、就写进缓存，界面读到的自然还是日文，名额已经花掉，
+     * 而且因为「成功」了，同一批内容永远不会再翻第二次。
+     * 成功与否不能只看分隔行数，还得看这段译文到底是不是译文。
+     */
+    private fun looksUntranslated(source: String, text: String): Boolean {
+        val origin = source.filterNot { it.isWhitespace() }
+        val result = text.filterNot { it.isWhitespace() }
+        // 空段：模型漏了这一条，以前直接跳过，界面永远等不到译文
+        if (result.isEmpty()) return true
+        // 一字不差照抄原文：最常见的一种「假成功」
+        if (result == origin) return true
+        // 原文是日文或韩文时，译文里的假名、谚文还占一半以上，就是原样返回而不是译文
+        val originKana = origin.count { isKana(it) }
+        if (originKana == 0) return false
+        val resultKana = result.count { isKana(it) }
+        return resultKana * 2 >= result.length && result.length * 2 >= origin.length
+    }
+
+    /** 假名（含平假名、片假名）与谚文：判断「这是不是还没翻的日文/韩文原文」。 */
+    private fun isKana(ch: Char): Boolean =
+        ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7AF'
 
     /** 模型是不是直接拒绝生成这一批内容。 */
     private fun isContentRefusal(error: Throwable?): Boolean {
@@ -1831,9 +1918,14 @@ object AutoTranslate {
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
+        // 段数对上不等于翻好了：空段和照抄原文的段一律不写缓存，也不记成功
+        var invalid = 0
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
-            if (text.isEmpty()) return@forEachIndexed
+            if (looksUntranslated(source, text)) {
+                invalid++
+                return@forEachIndexed
+            }
             // 原文索引先登记：别的页面用别的键读同一段原文时，直接拿到这一份译文
             shortSourceCache.put(source, text)
             val keys = keyedBySource[source].orEmpty()
@@ -1844,6 +1936,9 @@ object AutoTranslate {
                 rows += key to text
             }
             persistShort(rows, source)
+        }
+        if (result.isEmpty() && invalid > 0) {
+            return Result.failure(TranslateException("译文未生效（空段或原文回显 $invalid 段）"))
         }
         if (result.isNotEmpty()) bumpRevision()
         return Result.success(result)
@@ -2033,9 +2128,14 @@ object AutoTranslate {
             return Result.failure(TranslateException("译文分段没有对齐"))
         }
         val result = LinkedHashMap<String, String>()
+        // 同上：空段与原文回显不写缓存，否则这段简介以后永远显示日文
+        var invalid = 0
         sources.forEachIndexed { index, source ->
             val text = parts[index].trim()
-            if (text.isEmpty()) return@forEachIndexed
+            if (looksUntranslated(source, text)) {
+                invalid++
+                return@forEachIndexed
+            }
             // 同一段原文在榜单、详情、书架用的是不同的键：按原文登记一份，谁先翻完谁算数
             bodySourceCache.put(source, text)
             val keys = keyedBySource[source].orEmpty()
@@ -2046,6 +2146,9 @@ object AutoTranslate {
                 rows += key to text
             }
             persistLong(rows, source)
+        }
+        if (result.isEmpty() && invalid > 0) {
+            return Result.failure(TranslateException("译文未生效（空段或原文回显 $invalid 段）"))
         }
         if (result.isNotEmpty()) bumpRevision()
         return Result.success(result)

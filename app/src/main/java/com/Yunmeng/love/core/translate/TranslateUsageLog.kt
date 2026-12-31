@@ -98,6 +98,26 @@ object TranslateUsageLog {
 
     fun size(): Int = synchronized(lock) { entries.size }
 
+    /**
+     * 给刚刚那条请求补一句备注，不新增记录、不占额度。
+     *
+     * 发送侧要拿到译文之后才能做内容校验（段数对上但整段是原文、或者干脆是空段），
+     * 这个结论只能事后补到那一行上：日志里看到「成功（译文未生效 42/42）」，
+     * 一眼就能分清是模型没干活，还是缓存写对了而界面没读出来。
+     */
+    fun annotate(label: String, sections: Int, extra: String) {
+        if (extra.isBlank()) return
+        synchronized(lock) {
+            for (index in entries.indices.reversed()) {
+                val entry = entries[index]
+                if (entry.label != label || entry.sections != sections) continue
+                val merged = if (entry.detail.isBlank()) extra else entry.detail + "；" + extra
+                entries[index] = entry.copy(detail = merged)
+                return
+            }
+        }
+    }
+
     fun clear() {
         synchronized(lock) {
             entries.clear()
