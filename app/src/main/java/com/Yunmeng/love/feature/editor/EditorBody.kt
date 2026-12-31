@@ -64,7 +64,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
@@ -120,6 +119,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -133,7 +133,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -344,9 +346,13 @@ internal fun ColumnScope.EditorBodyArea(
     // 块内不需要滚动：每块自己排版、自己画线，滚动全部交给外层列表
     val blockScrollState = remember { ScrollState(0) }
     // 底部工具栏压在正文上层：光标不能被它挡住，跟随滚动时要把这块高度让出来
-    var bottomOverlayPx by remember { mutableStateOf(0) }
-    // 列表自身高度：光标坐标是相对列表顶算的，下端也得按列表高度量，才不用去猜视图偏移
-    var listHeightPx by remember { mutableStateOf(0) }
+    val bottomOverlayPx = remember { mutableStateOf(0) }
+    // 视口上沿与高度都取窗口坐标：和输入框顶部、光标行底部同一套坐标系，
+    // 不再借 LazyColumn 内部的 item 偏移去推算，块多高、滚到哪儿都不影响判断
+    val listTopWindow = remember { mutableStateOf(0f) }
+    val listHeightPx = remember { mutableStateOf(0) }
+    // 活动块输入框顶部在窗口中的 y：光标行底部 = 它 + 光标行的块内坐标
+    val textTopWindow = remember { mutableStateOf(0f) }
     // 活动块上报的光标行块内坐标，配合序号只在「光标动过」时才跟随滚动，
     // 用户自己往上翻看前文时不会被拽回光标处
     val caretBottom = remember { mutableStateOf(-1f) }
@@ -354,7 +360,7 @@ internal fun ColumnScope.EditorBodyArea(
     // 底部工具栏是否压在正文上：光标跟随与列表底部留白都要让出它的高度
     val toolBarVisible = !minimalMode && (inputSettings.symbolBarVisible || quickActions.isNotEmpty())
     val toolbarInset = if (toolBarVisible) {
-        with(LocalDensity.current) { bottomOverlayPx.toDp() }
+        with(LocalDensity.current) { bottomOverlayPx.value.toDp() }
     } else {
         0.dp
     }
@@ -390,7 +396,10 @@ internal fun ColumnScope.EditorBodyArea(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
-                    .onSizeChanged { listHeightPx = it.height },
+                    .onGloballyPositioned { coords ->
+                        listTopWindow.value = coords.positionInWindow().y
+                        listHeightPx.value = coords.size.height
+                    },
                 // 与正文完全同一套内边距：首块与列表顶部对齐，末块留出键盘上方的余量
                 contentPadding = PaddingValues(
                     start = bodyHorizontalPadding,
@@ -433,6 +442,7 @@ internal fun ColumnScope.EditorBodyArea(
                             caretBottom.value = y
                             caretTick.value += 1
                         },
+                        onTextTop = { textTopWindow.value = it },
                     )
                 }
             }
@@ -451,7 +461,7 @@ internal fun ColumnScope.EditorBodyArea(
                     .padding(innerPadding)
                     .fillMaxWidth()
                     // 量一次真实高度：光标跟随滚动要用它算下沿，写死数字会和实际栏高对不上
-                    .onSizeChanged { bottomOverlayPx = it.height },
+                    .onSizeChanged { bottomOverlayPx.value = it.height },
             )
         }
         // 粘贴导入横幅：上百万字要分帧灌进块模型，进度顶在正文上沿，用户能看见还在写
@@ -513,12 +523,14 @@ internal fun ColumnScope.EditorBodyArea(
         // 打字把光标顶出可视区下沿时把内容滚上来：回车换行、末行续写都不会再写到看不见的地方
         CaretAutoScroll(
             listState = listState,
-            activeIndex = activeIndex,
             caretBottom = caretBottom,
             caretTick = caretTick,
             enabled = bodyLoaded,
-            viewportHeightPx = listHeightPx,
-            bottomInsetPx = if (toolBarVisible) bottomOverlayPx else 0,
+            listTopWindow = listTopWindow,
+            listHeightPx = listHeightPx,
+            textTopWindow = textTopWindow,
+            bottomInsetPx = bottomOverlayPx,
+            bottomInsetEnabled = toolBarVisible,
         )
         EditorScrollHandle(
             listState = listState,
@@ -533,9 +545,9 @@ internal fun ColumnScope.EditorBodyArea(
                 .align(Alignment.CenterEnd)
                 .padding(innerPadding)
                 // 上下留出呼吸位，底部再让出工具栏高度：图标不会被底部工具栏压住
-                .padding(top = 8.dp, bottom = 8.dp + toolbarInset, end = SCROLL_ICON_END_GAP_DP.dp)
+                .padding(top = 6.dp, bottom = 6.dp + toolbarInset, end = SCROLL_THUMB_END_GAP_DP.dp)
                 .fillMaxHeight()
-                .width(SCROLL_ICON_SIZE_DP.dp),
+                .width(SCROLL_THUMB_WIDTH_DP.dp),
         )
     }
 }
@@ -571,6 +583,8 @@ private fun EditorBlock(
     blockScrollState: ScrollState,
     /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
     onCaretLine: (Float) -> Unit,
+    /** 输入框顶部在窗口中的 y，外层据此把块内坐标换算成窗口坐标。 */
+    onTextTop: (Float) -> Unit,
 ) {
     // 本块在整章里的起点：前缀和是 O(1)，这里直接读而不是缓存，
     // 前面块的字数一变后面的起点就跟着动，缓存的旧起点会把命中高亮画到别处
@@ -634,6 +648,7 @@ private fun EditorBlock(
                 blockScrollState = blockScrollState,
                 layoutState = blockLayoutState,
                 onCaretLine = onCaretLine,
+                onTextTop = onTextTop,
             )
         } else {
             InactiveBlock(
@@ -797,6 +812,8 @@ private fun ActiveBlock(
     layoutState: MutableState<TextLayoutResult?>,
     /** 光标行的块内底部坐标上报，外层据此做光标跟随滚动。 */
     onCaretLine: (Float) -> Unit,
+    /** 输入框顶部在窗口中的 y。 */
+    onTextTop: (Float) -> Unit,
 ) {
     // 缓冲跟着 seed 重建：换块、撤销、跳转命中都靠它把新的块文本灌进来
     val state = remember(seed) {
@@ -904,7 +921,12 @@ private fun ActiveBlock(
             dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
         )
     }
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 顶部位置每次布局都报一次：滚动、换块、键盘弹起之后换算窗口坐标都要用它
+            .onGloballyPositioned { coords -> onTextTop(coords.positionInWindow().y) },
+    ) {
         BasicTextField(
             state = state,
             modifier = Modifier
@@ -984,9 +1006,9 @@ private fun repairBracketExit(state: TextFieldState) {
  * 材质与底部工具栏同一套（surface 底色、圆角胶囊、投影），里面三条短杠当抓手，
  * 一眼能认出这是可以拖的滚动件，也不再和正文的字缝混在一起。
  *
- * 尺寸固定成一个与顶部工具栏图标同高的方块按钮，位置按整章进度在可用高度里滑动：
- * 长章节短章节看到的是同一个图标，不再被「可见字数占比」拉成一根长条。
- * 按住图标上下拖动即按整章进度定位，投影加深、三条杠提亮。
+ * 外观回到系统原生滚动条：一条半透明的圆角细条，高度与工具栏图标同高、宽度取其一半，
+ * 位置按整章进度在可用高度里滑动，长章短章都是这一条，不再随比例伸缩。
+ * 按住上下拖动即按整章进度定位。
  */
 @Composable
 internal fun EditorScrollHandle(
@@ -1020,25 +1042,26 @@ internal fun EditorScrollHandle(
         (firstChar.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f)
     }
     var pressed by remember { mutableStateOf(false) }
-    // 按住时投影加深、三条杠提亮：手指一压就知道抓住了
-    val emphasis by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
+    // 原生滚动条就是一条半透明细条：不发光、不描边，按下只是稍微实一点
+    val thumbAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.46f else 0.26f,
         animationSpec = tween(durationMillis = 140),
-        label = "scrollIconEmphasis",
+        label = "scrollThumbAlpha",
     )
     val progressState = rememberUpdatedState(progress)
+    val thumbColor = MaterialTheme.colorScheme.onSurface
     BoxWithConstraints(modifier = modifier) {
-        // 位置按进度在可用高度里滑动，尺寸一律固定：长章节短章节看到的是同一个图标，
-        // 不再用「可见字数占整章的比例」把手柄拉成一整根长条
-        val iconSize = SCROLL_ICON_SIZE_DP.dp
-        val slideRange = (maxHeight - iconSize).coerceAtLeast(0.dp)
+        // 尺寸固定成原生比例：高度与工具栏图标同高，宽度取其一半，长章短章都是这一条
+        val thumbWidth = SCROLL_THUMB_WIDTH_DP.dp
+        val thumbHeight = SCROLL_THUMB_HEIGHT_DP.dp
+        val slideRange = (maxHeight - thumbHeight).coerceAtLeast(0.dp)
         val slidePx = with(LocalDensity.current) { slideRange.toPx() }
         val slidePxState = rememberUpdatedState(slidePx)
         Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(y = slideRange * progress)
-                .size(iconSize)
+                .size(thumbWidth, thumbHeight)
                 .pointerInput(totalChars) {
                     var startProgress = 0f
                     var moved = 0f
@@ -1053,42 +1076,29 @@ internal fun EditorScrollHandle(
                         onDrag = { change, dragAmount ->
                             change.consume()
                             moved += dragAmount.y
-                            // 按位移累加，不是把手指标成绝对位置：手指压着的就是这一个图标，
-                            // 拖多远进度就走多远，灵敏度与整条轨道一致
+                            // 按位移累加进度：手指压在细条上也能走完整条轨道
                             val range = slidePxState.value.coerceAtLeast(1f)
                             onSeek((startProgress + moved / range).coerceIn(0f, 1f))
                         },
                     )
                 },
-            shape = RoundedCornerShape(SCROLL_ICON_CORNER_DP.dp),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = accentColor,
-            tonalElevation = 2.dp,
-            shadowElevation = 4.dp + 4.dp * emphasis,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.DragHandle,
-                    contentDescription = null,
-                    tint = accentColor.copy(alpha = 0.72f + 0.28f * emphasis),
-                    modifier = Modifier.size(SCROLL_ICON_GLYPH_DP.dp),
-                )
-            }
-        }
+            shape = RoundedCornerShape(thumbWidth / 2),
+            color = thumbColor.copy(alpha = thumbAlpha),
+        ) {}
     }
 }
 
-/** 滚动图标尺寸：与顶部工具栏的图标按钮同高，长章短章都是这一个大。 */
-private const val SCROLL_ICON_SIZE_DP = 40
+/** 光标跟随一次上报最多追几帧：跨行与键盘弹起后可能要补位。 */
+private const val CARET_FOLLOW_PASSES = 3
 
-/** 图标离正文右边缘的距离。 */
-private const val SCROLL_ICON_END_GAP_DP = 0
+/** 原生滚动条高度：与顶部工具栏的图标同高。 */
+private const val SCROLL_THUMB_HEIGHT_DP = 40
 
-/** 图标圆角，跟工具栏按钮同一套观感。 */
-private const val SCROLL_ICON_CORNER_DP = 12
+/** 原生滚动条宽度：图标的一半宽。 */
+private const val SCROLL_THUMB_WIDTH_DP = 20
 
-/** 图标里三条杠的大小，比按钮小一圈。 */
-private const val SCROLL_ICON_GLYPH_DP = 22
+/** 细条离正文右边缘的距离：原生滚动条贴边。 */
+private const val SCROLL_THUMB_END_GAP_DP = 2
 
 /**
  * 光标跟随：打字把光标行顶出可视区下沿时，把列表往上滚到刚好露出光标行。
@@ -1099,55 +1109,52 @@ private const val SCROLL_ICON_GLYPH_DP = 22
 @Composable
 private fun CaretAutoScroll(
     listState: LazyListState,
-    activeIndex: Int,
     caretBottom: MutableState<Float>,
     caretTick: MutableState<Int>,
     enabled: Boolean,
-    /** 列表自身高度，与 item offset 同一个坐标系。 */
-    viewportHeightPx: Int,
-    /** 底部被浮层（工具栏）占掉的高度。 */
-    bottomInsetPx: Int,
+    /** 列表视口上沿在窗口中的 y。 */
+    listTopWindow: MutableState<Float>,
+    /** 列表视口高度。 */
+    listHeightPx: MutableState<Int>,
+    /** 活动块输入框顶部在窗口中的 y。 */
+    textTopWindow: MutableState<Float>,
+    /** 底部浮层（工具栏）高度。 */
+    bottomInsetPx: MutableState<Int>,
+    /** 底部浮层是否真的压在正文上。 */
+    bottomInsetEnabled: Boolean,
 ) {
-    // 常驻协程只按 listState 起一次，换块、键盘弹起都不能让闭包抓着旧参数走，
-    // 所以这三个值统一走 rememberUpdatedState 取最新的
-    val latestIndex = rememberUpdatedState(activeIndex)
-    val latestViewport = rememberUpdatedState(viewportHeightPx)
-    val latestInset = rememberUpdatedState(bottomInsetPx)
-    if (!enabled || viewportHeightPx <= 0) return
+    if (!enabled) return
     val gapPx = with(LocalDensity.current) { CARET_FOLLOW_GAP_DP.dp.toPx() }
     // 收集放在常驻协程里：连着敲字时上一次滚动还在跑，不能被下一次上报直接取消掉。
-    // 视口高度与工具栏高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
-    // 光标没动却已经被挡住了，这一版必须再校验一次，不能干等下一个字。
+    // 视口高度与底部浮层高度也进信号：软键盘弹起、工具栏换行都会改可视下沿，
+    // 光标没动却已经被挡住了，这一版必须再校验一次，不能干等下一个字
     LaunchedEffect(listState) {
         snapshotFlow {
-            CaretFollowSignal(
-                tick = caretTick.value,
-                caretInBlock = caretBottom.value,
-                viewport = latestViewport.value,
-                inset = latestInset.value,
-            )
-        }.collect { signal ->
-            if (signal.tick <= 0 || signal.caretInBlock < 0f) return@collect
-            val item = listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index == latestIndex.value }
-                ?: return@collect
-            val caretY = item.offset + signal.caretInBlock
-            val bottomLimit = signal.viewport - signal.inset - gapPx
-            // 直接摆位而不是补差额：位置由「光标行应停在下沿」一步算出，
-            // 连续回车时不会被上一次还没跑完的滚动吃掉半截；
-            // 已经滚到内容底部时这一句是幂等的，不会来回抖。
-            // 注意 scrollOffset 是「块顶相对视口顶的负值」：块顶要落到 bottomLimit - 光标行，
-            // 偏移就得是 光标行 - bottomLimit。5.13.99 这里写反了符号，越敲越不动
-            if (caretY > bottomLimit + 0.5f) {
-                listState.scrollToItem(
-                    index = latestIndex.value,
-                    scrollOffset = (signal.caretInBlock - bottomLimit).roundToInt(),
-                )
-            } else if (caretY < 0f) {
-                listState.scrollToItem(
-                    index = latestIndex.value,
-                    scrollOffset = (signal.caretInBlock - gapPx).roundToInt(),
-                )
+            Triple(caretTick.value, listHeightPx.value, bottomInsetPx.value)
+        }.collect { (tick, height, inset) ->
+            if (tick <= 0 || height <= 0) return@collect
+            // 最多追三帧：一次推进后布局才落地，跨行、键盘刚弹起时可能要补两下。
+            // 每帧都重新读位置，不会拿旧的换算结果重复滚
+            repeat(CARET_FOLLOW_PASSES) {
+                val caretInBlock = caretBottom.value
+                if (caretInBlock < 0f) return@collect
+                // 全程用窗口坐标：光标行底部的窗口 y 直接和视口可视下沿比，
+                // 不掺 LazyColumn 内部的 item 偏移。块比视口高、块顶早已滚出屏幕，
+                // 这套算法照样给出正确的位置差
+                val caretY = textTopWindow.value + caretInBlock
+                val viewportTop = listTopWindow.value
+                val viewportBottom = viewportTop + height -
+                    (if (bottomInsetEnabled) inset else 0) - gapPx
+                val delta = when {
+                    caretY > viewportBottom -> caretY - viewportBottom
+                    caretY < viewportTop + gapPx -> caretY - viewportTop - gapPx
+                    else -> 0f
+                }
+                if (delta == 0f) return@collect
+                // dispatchRawDelta 同步推进，不挂起、不会被下一次输入取消；
+                // 滚到边界时消耗为 0，直接收手
+                if (listState.dispatchRawDelta(delta) == 0f) return@collect
+                withFrameNanos { }
             }
         }
     }
