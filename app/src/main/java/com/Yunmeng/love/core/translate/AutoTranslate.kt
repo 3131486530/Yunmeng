@@ -239,6 +239,20 @@ object AutoTranslate {
     private const val MIN_FAST_HEAD_CHARS = 120
 
     /**
+     * 同一页面两次首屏块之间至少隔这么久。
+     *
+     * 首屏块是给「刚进页面、整批还很慢」那一下用的：第一块回来标题就亮了，后面陆续到的内容
+     * 整批发即可，再切一次首屏块只是把同一屏劈成两次请求。实机日志里企划列表一进页面花了
+     * 六次：首屏块一次、三块正文、再一批，随后第二批两千七百字又切出一个二百二十一字的
+     * 首屏块，恰逢窗口九个名额用满，那一块在闸门里干等了十八点五秒才发出——既白花名额，
+     * 又让用户盯着一屏二百字的标题等了小半分钟。
+     */
+    private const val FAST_HEAD_COOLDOWN_MILLIS = 15_000L
+
+    /** 各页面最近一次切首屏块的时刻：同页面冷却期内不再切第二次。 */
+    private val fastHeadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
      * 一次合批的输入字数上限：输出被截断一处，整批都会对不齐，宁可拆成两次请求。
      *
      * 从九千降到四千二：实机日志里一屏四十六段六千多字整批被模型直接拒绝生成，
@@ -726,8 +740,14 @@ object AutoTranslate {
     /** 正文切片长度：远离 SQLite 单行 2MB 上限，又不会碎得太厉害。 */
     private const val BODY_CHUNK = 12_000
 
-    /** 阅读页正文分块尺寸：一次请求只让模型生成这么多字，几十秒的等待就压到几秒。 */
-    private const val EPISODE_CHUNK_CHARS = 4_000
+    /**
+     * 阅读页正文分块尺寸：一次请求只让模型生成这么多字，几十秒的等待就压到几秒。
+     *
+     * 从四千降到三千：实机日志里单话正文五千八百零二字仍然一块发，「话正文块1/1」生成
+     * 二十点五秒，是整份日志里最慢的一屏。分块阈值（本值的一点五倍）随之下移到四千五，
+     * 五千八百字切成两块并发，等最慢的三千字那一块，二十秒压到十几秒。
+     */
+    private const val EPISODE_CHUNK_CHARS = 3_000
 
     /** 一话最多切几块：块越多越吃每分钟额度，三块是速度与额度的平衡点。 */
     private const val EPISODE_MAX_CHUNKS = 3
@@ -1334,7 +1354,8 @@ object AutoTranslate {
         // 首屏块自己得够分量才值得单开一次请求：长简介被挡在外面、首屏块只剩一条三五个字的
         // 标签时，单发一次只是白花名额，并回整批跟着下一次请求回来用户也几乎看不出差别。
         val splitHead = wantSplit &&
-            (quickBodies.isNotEmpty() || quickShorts.sumOf { it.second.length } >= MIN_FAST_HEAD_CHARS)
+            (quickBodies.isNotEmpty() || quickShorts.sumOf { it.second.length } >= MIN_FAST_HEAD_CHARS) &&
+            claimFastHead()
         val headParts = if (splitHead) quickShorts else emptyList()
         val headPartBodies = if (splitHead) quickBodies else emptyList()
         val restShorts = if (splitHead) mergyShorts.drop(headParts.size) else mergyShorts
@@ -1378,6 +1399,21 @@ object AutoTranslate {
     }
 
     /**
+     * 领一次「这一屏配不配单独切首屏块」的资格：同一页面冷却期内只放行第一块。
+     *
+     * 页面名取不到（未知页）时一律放行：那时分不清是不是同一屏，宁可多切也不要让首屏标题干等。
+     */
+    @Synchronized
+    private fun claimFastHead(): Boolean {
+        val page = TranslatePageTag.current
+        if (page.isBlank() || page == TranslatePageTag.UNKNOWN) return true
+        val now = System.currentTimeMillis()
+        if (now - (fastHeadAt[page] ?: 0L) < FAST_HEAD_COOLDOWN_MILLIS) return false
+        fastHeadAt[page] = now
+        return true
+    }
+
+    /**
      * 按「条数 + 字数」双口径切合批内容：短文本与正文各守自己的段数上限，同种内容连在一起。
      *
      * 短文本在前、正文在后：同种内容挤在一起，模型数分隔行时不容易串行；
@@ -1402,10 +1438,17 @@ object AutoTranslate {
             sections = 0
         }
         val tagged = shorts.map { it to false } + bodies.map { it to true }
-        // 纯短文本批放宽到六十四条：标题一条几十字，合起来还没一屏简介长，不该为几条标题多花一次请求
-        val maxSections = if (bodies.isEmpty()) MAX_MERGED_SHORT_ONLY_SECTIONS else MAX_MERGED_SECTIONS
         tagged.forEach { (item, isBody) ->
-            val full = sections >= maxSections ||
+            // 段数上限按「当前这一块里有没有正文」现算，而不是看整批：
+            // 短文本排在批首，一块装满六十四条标题时正文还没进来，那时用四十八段切
+            // 就会把一屏一百四十九条标题劈成四块（实机日志企划详情：48+48+48+尾块）。
+            // 一旦正文进了块，后面的段回到四十八段，混批被拒也不会连累太多标题。
+            val sectionLimit = if (currentBodies.isEmpty()) {
+                MAX_MERGED_SHORT_ONLY_SECTIONS
+            } else {
+                MAX_MERGED_SECTIONS
+            }
+            val full = sections >= sectionLimit ||
                 chars + item.second.length > MERGED_BATCH_CHARS ||
                 (if (isBody) currentBodies.size >= MAX_BODY_BATCH else currentShorts.size >= MAX_SHORT_BATCH)
             if (full) flush()
@@ -2075,6 +2118,10 @@ object AutoTranslate {
     ): Result<TranslatedEpisode> {
         val headInstruction = "输入的第一行是一话的标题，空一行之后才是正文。" +
             "请把标题译文单独放在第一行，再空一行输出正文译文；标题只占一行，不要并进正文，正文分段与换行保持不变。"
+        // 同一条评论上一屏刚翻过就直接沿用：日志里同一话两次「话评论 段=8 字=432」
+        // 相隔十九秒各花一个名额，原文一模一样，第二次纯属重复劳动。
+        val commentCached = commentSources.map { cachedShortTextBySource(it) }
+        val pendingComments = commentSources.filterIndexed { index, _ -> commentCached[index] == null }
         val pieces = try {
             coroutineScope {
                 val gate = Semaphore(EPISODE_PARALLEL)
@@ -2093,22 +2140,22 @@ object AutoTranslate {
                         }
                     }
                 }
-                val commentJob = if (commentSources.isEmpty()) {
+                val commentJob = if (pendingComments.isEmpty()) {
                     null
                 } else {
                     async {
                         gate.withPermit {
                             client.translate(
                                 settings = settings,
-                                text = commentSources.joinToString(separator = "\n$SECTION_SEPARATOR\n"),
+                                text = pendingComments.joinToString(separator = "\n$SECTION_SEPARATOR\n"),
                                 instruction = buildString {
-                                    append("输入用单独一行 $SECTION_SEPARATOR 分成 ${commentSources.size} 条彼此独立的读者评论，")
-                                    append("请按同样的顺序、同样的分隔行输出 ${commentSources.size} 条译文，")
-                                    append("只保留 ${commentSources.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
+                                    append("输入用单独一行 $SECTION_SEPARATOR 分成 ${pendingComments.size} 条彼此独立的读者评论，")
+                                    append("请按同样的顺序、同样的分隔行输出 ${pendingComments.size} 条译文，")
+                                    append("只保留 ${pendingComments.size - 1} 个分隔行，不要合并、拆分或改写分隔行，也不要添加序号与解释。")
                                 },
                                 priority = priority,
                                 label = "话评论",
-                                sections = commentSources.size,
+                                sections = pendingComments.size,
                             ).getOrThrow()
                         }
                     }
@@ -2126,9 +2173,22 @@ object AutoTranslate {
         val rest = pieces.first.drop(1).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
         val bodyText = if (rest.isEmpty()) first.text else first.text + "\n\n" + rest
         val parts = pieces.second?.let { splitSections(it) }
-        val translatedComments = if (parts != null && parts.size == commentSources.size) {
+        // 这一批评论要么全对齐、要么全部当没翻（界面显示原文），不拼出缺条的半套译文
+        val freshAligned = parts != null && parts.size == pendingComments.size
+        if (freshAligned) {
+            pendingComments.forEachIndexed { index, comment ->
+                val text = parts!![index].trim()
+                if (text.isNotEmpty()) shortSourceCache.put(comment, text)
+            }
+        }
+        val translatedComments = if (commentSources.isNotEmpty() && (pendingComments.isEmpty() || freshAligned)) {
+            val freshBySource = if (freshAligned) {
+                pendingComments.mapIndexed { index, comment -> comment to parts!![index].trim() }.toMap()
+            } else {
+                emptyMap()
+            }
             commentSources.mapIndexed { index, comment ->
-                TranslatedComment(source = comment, text = parts[index].trim())
+                TranslatedComment(source = comment, text = commentCached[index] ?: freshBySource[comment].orEmpty())
             }.filter { it.text.isNotEmpty() }
         } else {
             emptyList()
