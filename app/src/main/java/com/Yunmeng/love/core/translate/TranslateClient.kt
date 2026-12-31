@@ -240,7 +240,7 @@ class TranslateClient(
         // 最多多花一次请求，好过让所有内容都翻不出来。
         if (maxTokensRejected || !mentionsMaxTokensParam(error)) throw error
         maxTokensRejected = true
-        sendOnce(settings, source, instruction, withMaxTokens = false).getOrThrow()
+        sendOnce(settings, source, instruction, withMaxTokens = false)
     }
 
     private fun mentionsMaxTokensParam(error: Throwable?): Boolean {
