@@ -97,6 +97,62 @@ class BlockDocument {
     /** 块列表，供界面按块渲染使用。 */
     fun blockAt(index: Int): DocumentBlock? = blocks.getOrNull(index)
 
+    /** 第 [index] 块的纯文本，越界返回空串。 */
+    fun textAt(index: Int): String = blocks.getOrNull(index)?.text.orEmpty()
+
+    /** 第 [index] 块在整章里的起始偏移，越界按最近的边界返回。 */
+    fun startOf(index: Int): Int {
+        if (blocks.isEmpty()) return 0
+        return starts[index.coerceIn(0, blocks.lastIndex)]
+    }
+
+    /**
+     * 第 [index] 块的稳定标识。
+     *
+     * 块下标会因为分裂、合并而整体平移，点块落位不能拿下标当锚点，
+     * 否则上一块刚写完被切开，点到的就是隔壁那一块。
+     */
+    fun posOf(index: Int): Long = blocks.getOrNull(index)?.pos ?: -1L
+
+    /** 稳定标识对应的当前块下标，找不到返回 -1。 */
+    fun indexOfPos(pos: Long): Int {
+        if (pos < 0L) return -1
+        for (index in blocks.indices) {
+            if (blocks[index].pos == pos) return index
+        }
+        return -1
+    }
+
+    /** 整章坐标 [offset] 落在哪一块上。 */
+    fun indexOf(offset: Int): Int {
+        if (blocks.isEmpty()) return 0
+        return indexOfOffset(offset.coerceIn(0, totalChars))
+    }
+
+    /**
+     * 取整章坐标区间 `[start, end)` 的正文。
+     *
+     * 只用于符号插入、选区包裹这类小范围读写：按块拼接，绝不整章拼串。
+     */
+    fun region(start: Int, end: Int): String {
+        val from = start.coerceIn(0, totalChars)
+        val to = end.coerceIn(from, totalChars)
+        if (from == to) return ""
+        val builder = StringBuilder(to - from)
+        var index = indexOfOffset(from)
+        var cursor = from
+        while (cursor < to && index < blocks.size) {
+            val text = blocks[index].text
+            val blockStart = starts[index]
+            val localFrom = cursor - blockStart
+            val localTo = minOf(text.length, to - blockStart)
+            builder.append(text, localFrom, localTo)
+            cursor = blockStart + localTo
+            index++
+        }
+        return builder.toString()
+    }
+
     /** 从库里的块装载，正文与字数都按库里存的来。 */
     fun load(entities: List<ChapterBlockEntity>) {
         blocks.clear()
@@ -155,8 +211,12 @@ class BlockDocument {
      * 把文档里 `[start, start + removed)` 换成 [inserted]，只重排受影响的块。
      *
      * 返回 false 表示坐标越界、模型没跟上，调用方应改为整章重建。
+     *
+     * [normalize] 为 false 时不做分裂与合并：逐键编辑时块边界必须保持不动，
+     * 否则输入把块写超长就会当场被切开，正在输入的缓冲与块文本对不上，光标会跳位。
+     * 逐键路径改为在离开该块时再统一分裂（见 [splitOversized]）。
      */
-    fun replace(start: Int, removed: Int, inserted: CharSequence): Boolean {
+    fun replace(start: Int, removed: Int, inserted: CharSequence, normalize: Boolean = true): Boolean {
         if (!loaded) return false
         if (start < 0 || removed < 0 || start + removed > totalChars) return false
         if (blocks.isEmpty()) {
@@ -191,7 +251,7 @@ class BlockDocument {
         block.text = merged
         block.wordCount = TextMetrics.countWords(merged)
         dirty.add(block)
-        normalize(first)
+        if (normalize) normalizeAt(first)
         lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
         recompute()
         return true
@@ -298,6 +358,48 @@ class BlockDocument {
         return blocks[index].text[offset - starts[index]]
     }
 
+    /**
+     * 把 [index] 块整块并进前一块，[index] 必须大于 0。
+     *
+     * 只给「块首退格」用：光标在第一块的开头再退一格，语义上就是跨块合并，
+     * 这里直接改块模型，界面随后按新块边界重铺，不做整章重建。
+     */
+    fun joinWithPrevious(index: Int): Boolean {
+        if (!loaded) return false
+        if (index <= 0 || index > blocks.lastIndex) return false
+        val left = blocks[index - 1]
+        val right = blocks[index]
+        val merged = left.text + right.text
+        left.text = merged
+        left.wordCount = TextMetrics.countWords(merged)
+        dirty.add(left)
+        blocks.removeAt(index)
+        dirty.remove(right)
+        if (right.id > 0L) deletedIds.add(right.id)
+        recompute()
+        return true
+    }
+
+    /**
+     * 把除 [except] 以外的超长块切回目标块长。
+     *
+     * 逐键编辑期间关闭了 [replace] 的自动分裂，块会一路写长；等光标离开该块或
+     * 保存、整理时再切，切换点不在按键路径上，输入框缓冲不会因此中断。
+     */
+    fun splitOversized(except: Int = -1) {
+        if (blocks.isEmpty()) return
+        var index = 0
+        while (index < blocks.size) {
+            val block = blocks[index]
+            if (index != except && block.text.length > BLOCK_MAX_CHARS) {
+                val next = split(index)
+                if (next != index) continue
+            }
+            index++
+        }
+        recompute()
+    }
+
     /** 该偏移落在哪一块上；偏移等于总长时返回最后一块。 */
     private fun indexOfOffset(offset: Int): Int {
         var low = 0
@@ -310,7 +412,7 @@ class BlockDocument {
     }
 
     /** 超长块按目标块长分裂，过短的块并进后一块。 */
-    private fun normalize(index: Int) {
+    private fun normalizeAt(index: Int) {
         var cursor = index.coerceIn(0, blocks.lastIndex)
         while (blocks[cursor].text.length > BLOCK_MAX_CHARS) {
             val next = split(cursor)

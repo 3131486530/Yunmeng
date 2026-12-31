@@ -1,10 +1,15 @@
 package com.Yunmeng.love.feature.editor
 
 /**
- * 章节编辑器的正文区：正文输入框、自绘光标、行间线条、底部工具栏与常驻滚动条。
+ * 章节编辑器的正文区：块列表、单活输入框、自绘光标、行间线条、底部工具栏与常驻滚动条。
  *
  * 从 EditorScreen.kt 整段搬出，只改可见性不改实现，确保顶层的状态机不再和正文渲染
  * 挤在同一文件里，也让「正文相关状态不外溢」这条边界在文件层面固定下来。
+ *
+ * 5.13.95 起正文不再由一个 [androidx.compose.foundation.text.BasicTextField] 承载整章：
+ * 整章按块切成 [LazyColumn] 的一项一项，只有光标所在的那一块有真正可编辑的
+ * [TextFieldState]，其余块是纯展示的只读文本。一次按键要排版的只有这一块（约 4 千字），
+ * 与章节总字数无关；列表只组合屏幕内的十几块，滚动与跳转都是 O(可见块)。
  */
 
 import androidx.activity.compose.BackHandler
@@ -14,6 +19,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,14 +37,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.filled.Tune
@@ -96,6 +106,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -116,6 +127,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -123,6 +135,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -140,6 +153,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.editor.EditorBracketRule
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
@@ -155,6 +169,7 @@ import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.EditorTextAlign
 import com.Yunmeng.love.core.editor.EditorTextColor
+import com.Yunmeng.love.core.editor.FindMatch
 import com.Yunmeng.love.core.editor.FindMatches
 import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.FocusModeEngine
@@ -186,6 +201,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.MutableState
 
+/** 正文里一块的显示与编辑参数，整屏共享一份，只有块自己的东西逐块传入。 */
+private class BlockVisuals(
+    val bodyStyle: TextStyle,
+    val indentChars: Int,
+    val autoBlankLine: Boolean,
+    val sentenceLeadStyle: SpanStyle?,
+    val dialogueHighlight: Boolean,
+    val dialogueColor: Color,
+    val dimColor: Color,
+    val focusDimmed: Boolean,
+)
+
 /**
  * 正文编辑区。
  *
@@ -193,9 +220,12 @@ import androidx.compose.runtime.MutableState
  * 顶层要读正文与光标（自绘光标得算显示偏移），于是每敲一个字整个屏幕的顶栏、面板一起重建，
  * 长章节里一个按键的重组成本被放大成整屏。
  *
- * 现在正文相关的状态和组件全收在这里：专注模式范围改成 derivedStateOf 按读取惰性计算，
- * 光标位置与正文快照以 lambda 交给自绘光标层，重组范围被限制在这一块。
- * 显示变换的局部插入形态、样式应用顺序、坐标映射一律保持原样，不碰交互。
+ * 现在正文相关的东西全收在这里，并按块摊到 [LazyColumn] 上：
+ * - 光标所在块之外的块是 [BasicTextField] 的只读形态（`enabled = false`），只排版不接收输入；
+ * - 光标所在块持有一个 [TextFieldState]，缓冲里只有这一块（目标 4 千字）的文本，
+ *   敲字时重排的只有这一块，章节再长也不增加成本；
+ * - 块模型（[BlockDocument]）才是正文的真相，输入框每次改动都立刻提交进块模型，
+ *   所以滚动把输入框移出组合、切后台、进程被杀都不会丢字。
  */
 @Composable
 internal fun ColumnScope.EditorBodyArea(
@@ -211,11 +241,10 @@ internal fun ColumnScope.EditorBodyArea(
     quickActions: List<EditorQuickAction>,
     onQuickAction: (EditorQuickAction) -> Unit,
     innerPadding: PaddingValues,
-    scrollState: ScrollState,
-    /** 整章正文是否已经装完，装完才有完整排版可以拿来定位。 */
+    /** 块列表的滚动状态，滚动条与底栏都跟着它走。 */
+    listState: LazyListState,
+    /** 整章正文是否已经装完，装完才有完整内容可以定位。 */
     bodyLoaded: Boolean,
-    /** 上次退出时记下的滚动位置，进页一次落位，不做等待与重试。 */
-    savedScroll: Int,
 ) {
     val dimColor = MaterialTheme.colorScheme.onSurface.copy(alpha = FocusModeEngine.DIM_ALPHA)
     val matchColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -258,75 +287,62 @@ internal fun ColumnScope.EditorBodyArea(
     // 段首缩进只由显示层固定插入两个全角空格：正文不写任何空白，
     // 所以缩进物理删不掉，也不进字数统计与保存内容。
     val effectiveIndentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
-    // 专注模式段落范围：原来用 produceState 起协程，正文一变就排队跑一遍行索引，
-    // 没人看也要算；改成 derivedStateOf 后按读取惰性计算，只在本区块真正重组时付成本。
-    val focusRange by remember(editorStyle.focusModeEnabled) {
-        derivedStateOf {
-            if (!editorStyle.focusModeEnabled) {
-                null
-            } else {
-                FocusModeEngine.computeParagraphRange(
-                    source = viewModel.textState.text,
-                    caret = viewModel.textState.selection.end,
-                    enabled = true,
-                )
-            }
-        }
-    }
-    val transformation = remember(
-        editorStyle,
-        effectiveIndentChars,
-        paragraphSettings,
-        findMatches,
-        activeMatch,
-        matchColor,
-        activeMatchColor,
-        dialogueColor,
-        focusRange,
-        dimColor,
-    ) {
-        EditorDisplayTransformation(
-            firstLineIndentChars = effectiveIndentChars,
-            // 自动空一行：段落之间由显示层补一个空行，正文不多写任何字符，关掉立即还原。
-            autoBlankLine = editorStyle.autoBlankLineEnabled,
-            matches = findMatches.matches,
-            activeMatch = activeMatch,
-            matchColor = matchColor,
-            activeMatchColor = activeMatchColor,
-            sentenceLeadStyle = sentenceLeadStyle,
-            dialogueHighlight = editorStyle.dialogueHighlightEnabled,
-            dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
-            focusRange = focusRange,
-            dimColor = if (editorStyle.focusModeEnabled) dimColor else Color.Unspecified,
-        )
-    }
-    // 行间线条依赖编辑区真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环。
-    val lineLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
     val bodyHorizontalPadding = editorStyle.horizontalPaddingDp.dp
     val bodyBottomPadding = editorStyle.bottomPaddingDp.dp
-    // 正文是否处于编辑态：光标只在有焦点时自绘，失焦就收起
-    var bodyFocused by remember { mutableStateOf(false) }
     // 自绘光标高度：按字号略放宽一点，贴住文字而不是撑满整行
     val caretHeight = with(LocalDensity.current) {
         (editorStyle.fontSizeSp.sp.toPx() * 1.15f).toDp()
     }
+    val lineRuleColor = editorStyle.lineRuleColor.toColor(
+        bodyColor = bodyColor,
+        accentColor = MaterialTheme.colorScheme.primary,
+        mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val visuals = remember(
+        bodyStyle,
+        effectiveIndentChars,
+        editorStyle.autoBlankLineEnabled,
+        sentenceLeadStyle,
+        editorStyle.dialogueHighlightEnabled,
+        dialogueColor,
+        dimColor,
+        editorStyle.focusModeEnabled,
+    ) {
+        BlockVisuals(
+            bodyStyle = bodyStyle,
+            indentChars = effectiveIndentChars,
+            autoBlankLine = editorStyle.autoBlankLineEnabled,
+            sentenceLeadStyle = sentenceLeadStyle,
+            dialogueHighlight = editorStyle.dialogueHighlightEnabled,
+            dialogueColor = if (editorStyle.dialogueHighlightEnabled) dialogueColor else Color.Unspecified,
+            dimColor = dimColor,
+            focusDimmed = editorStyle.focusModeEnabled,
+        )
+    }
 
-    // 进页落位：整章一次性装载，装完把页面直接摆到上次退出的滚动位置。
-    // 不遮罩、不预览、不等待、不试探，进页即正文。
-    LaunchedEffect(bodyLoaded, savedScroll) {
-        if (!bodyLoaded) return@LaunchedEffect
-        scrollState.scrollTo(savedScroll.coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
+    val blockCount by viewModel.blockCount
+    val blocksVersion by viewModel.blocksVersion
+    val activeIndex by viewModel.activeIndex
+    val activeSeed by viewModel.activeSeed
+    val pendingCaret by viewModel.pendingCaret
+    val scrollNonce by viewModel.scrollNonce
+    // 块内不需要滚动：每块自己排版、自己画线，滚动全部交给外层列表
+    val blockScrollState = remember { ScrollState(0) }
+
+    // 换块、跳转命中、撤销之后把活动块滚进视野；已经在视野里就不动，避免打字时页面乱跳
+    LaunchedEffect(scrollNonce, activeIndex, bodyLoaded) {
+        if (!bodyLoaded || scrollNonce == 0) return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == activeIndex }
+        // 断点续写：块内偏移按像素补上，落点和上次退出时一致。
+        // 用 scrollToItem 的第二个参数一次到位，不再单独调 scrollBy：
+        // 目标块已经可见但需要块内偏移时，这一句同时把块顶摆到 -pixels
+        val pixels = viewModel.consumeScrollPixels().coerceAtLeast(0)
+        if (!visible || pixels > 0) {
+            listState.scrollToItem(activeIndex.coerceAtLeast(0), pixels)
+        }
     }
 
     Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
-        val bodyTextPadding = Modifier
-            .fillMaxSize()
-            .padding(
-                start = bodyHorizontalPadding,
-                end = bodyHorizontalPadding,
-                top = 4.dp,
-                bottom = 16.dp + bodyBottomPadding,
-            )
         // 系统光标手柄（光标下方那个水滴）不再绘制：把选择手柄颜色置透明。
         // 光标本身仍由下面的 EditorCaret 自绘，这里只去掉多出来的水滴，
         // 原生方条光标不恢复，避免又回到"比字高一截"的老问题。
@@ -336,75 +352,49 @@ internal fun ColumnScope.EditorBodyArea(
                 backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
             ),
         ) {
-            BasicTextField(
-                state = viewModel.textState,
+            LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .padding(innerPadding)
-                    .fillMaxSize()
-                    // 底边距压缩正文可视区，末行停在键盘上方而不是紧贴底部。
-                    .padding(
-                        start = bodyHorizontalPadding,
-                        end = bodyHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 16.dp + bodyBottomPadding,
-                    )
-                    .onFocusChanged { focus -> bodyFocused = focus.isFocused },
-                textStyle = bodyStyle,
-                // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
-                cursorBrush = SolidColor(Color.Transparent),
-                lineLimits = TextFieldLineLimits.MultiLine(),
-                outputTransformation = transformation,
-                inputTransformation = inputTransformation,
-                // 排版完成后取一次结果：顺带把「变换结束到排版落地」的延迟记进探针，
-                // 这个数就是一次按键要等多久才看到字。
-                onTextLayout = { getResult ->
-                    lineLayoutState.value = getResult()
-                },
-                scrollState = scrollState,
-            )
-        }
-        if (bodyFocused) {
-            EditorCaret(
-                layoutState = lineLayoutState,
-                // 光标位置与正文改成 lambda，在光标层内部才真正读取：
-                // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己。
-                caretOffset = { viewModel.textState.selection.end },
-                sourceText = { viewModel.textState.text.toString() },
-                indentChars = effectiveIndentChars,
-                autoBlankLine = editorStyle.autoBlankLineEnabled,
-                scrollState = scrollState,
-                color = MaterialTheme.colorScheme.primary,
-                caretHeight = caretHeight,
-                visible = true,
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .then(bodyTextPadding),
-            )
-        }
-        // 行间线条跟着正文排版走
-        if (editorStyle.lineRuleEnabled) {
-            EditorLineRules(
-                layoutState = lineLayoutState,
-                scrollState = scrollState,
-                color = editorStyle.lineRuleColor.toColor(
-                    bodyColor = bodyColor,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    mutedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    .fillMaxSize(),
+                // 与正文完全同一套内边距：首块与列表顶部对齐，末块留出键盘上方的余量
+                contentPadding = PaddingValues(
+                    start = bodyHorizontalPadding,
+                    end = bodyHorizontalPadding,
+                    top = 4.dp,
+                    bottom = 16.dp + bodyBottomPadding,
                 ),
-                alpha = editorStyle.lineRuleAlpha,
-                style = editorStyle.lineRuleStyle,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .fillMaxSize()
-                    // 与正文完全同一套内边距，任何排版调整都不会让线条整体偏移
-                    .padding(
-                        start = bodyHorizontalPadding,
-                        end = bodyHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 16.dp + bodyBottomPadding,
-                    ),
-            )
+            ) {
+                items(count = blockCount, key = { it }) { index ->
+                    val isActive = index == activeIndex
+                    // 只在块内容真的变了（或从活动态退出）时重读一次文本：
+                    // 打字过程中活动块走自己的输入框缓冲，这里不读块模型，避免整列表跟着重组
+                    val blockText = remember(index, blocksVersion, isActive) { viewModel.textOf(index) }
+                    EditorBlock(
+                        index = index,
+                        text = blockText,
+                        isActive = isActive,
+                        activeSeed = activeSeed,
+                        pendingCaret = pendingCaret,
+                        trimTail = isActive && !visuals.autoBlankLine &&
+                            viewModel.trimsTailNewline(index),
+                        visuals = visuals,
+                        viewModel = viewModel,
+                        bodyStyle = bodyStyle,
+                        inputTransformation = inputTransformation,
+                        matches = findMatches,
+                        activeMatch = activeMatch,
+                        matchColor = matchColor,
+                        activeMatchColor = activeMatchColor,
+                        lineRuleEnabled = editorStyle.lineRuleEnabled,
+                        lineRuleColor = lineRuleColor,
+                        lineRuleAlpha = editorStyle.lineRuleAlpha,
+                        lineRuleStyle = editorStyle.lineRuleStyle,
+                        caretHeight = caretHeight,
+                        blockScrollState = blockScrollState,
+                    )
+                }
+            }
         }
         if (!minimalMode && (inputSettings.symbolBarVisible || quickActions.isNotEmpty())) {
             // 与顶部紧凑固定头同一套样式：贴边、同色、8dp 阴影；
@@ -421,8 +411,8 @@ internal fun ColumnScope.EditorBodyArea(
                     .fillMaxWidth(),
             )
         }
-        EditorScrollBar(
-            scrollState = scrollState,
+        EditorListScrollBar(
+            listState = listState,
             color = MaterialTheme.colorScheme.primary.copy(alpha = SCROLL_BAR_ALPHA),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -433,3 +423,427 @@ internal fun ColumnScope.EditorBodyArea(
     }
 }
 
+/**
+ * 一块正文。
+ *
+ * 活动块拿一个 [TextFieldState]，其余块是只读文本；点击非活动块时按点击位置算出块内偏移，
+ * 把单活输入框挪过来，光标落在点到的那一个字上。
+ */
+@Composable
+private fun EditorBlock(
+    index: Int,
+    text: String,
+    isActive: Boolean,
+    activeSeed: Long,
+    pendingCaret: Int,
+    trimTail: Boolean,
+    visuals: BlockVisuals,
+    viewModel: EditorViewModel,
+    bodyStyle: TextStyle,
+    inputTransformation: EditorInputTransformation,
+    matches: FindMatches,
+    activeMatch: FindMatch?,
+    matchColor: Color,
+    activeMatchColor: Color,
+    lineRuleEnabled: Boolean,
+    lineRuleColor: Color,
+    lineRuleAlpha: Float,
+    lineRuleStyle: com.Yunmeng.love.core.editor.EditorLineRuleStyle,
+    caretHeight: Dp,
+    blockScrollState: ScrollState,
+) {
+    // 本块在整章里的起点：前缀和是 O(1)，这里直接读而不是缓存，
+    // 前面块的字数一变后面的起点就跟着动，缓存的旧起点会把命中高亮画到别处
+    val blockStart = viewModel.startOfBlock(index)
+    // 本块范围内的命中与当前命中：显示变换只认块内坐标，跨块命中按块切开各画各的
+    val localMatches = remember(matches, blockStart, text.length) {
+        val end = blockStart + text.length
+        matches.matches.mapNotNull { match ->
+            // 跨块的命中不整条丢掉：切出落在本块里的那一段，各块各画一截
+            val from = maxOf(match.start, blockStart)
+            val to = minOf(match.end, end)
+            if (to > from) FindMatch(from - blockStart, to - blockStart) else null
+        }
+    }
+    val localActiveMatch = remember(activeMatch, blockStart, text.length) {
+        val match = activeMatch
+        val end = blockStart + text.length
+        if (match == null) {
+            null
+        } else {
+            val from = maxOf(match.start, blockStart)
+            val to = minOf(match.end, end)
+            if (to > from) FindMatch(from - blockStart, to - blockStart) else null
+        }
+    }
+    // 行间线条依赖本块真实排版结果，layout 结果只在绘制阶段读取，避免进排版循环
+    val blockLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
+    // 专注模式：非当前块整体淡化，颜色直接压到正文样式上，
+    // 比按范围加样式更省——整块都在焦点之外，没有「范围内」的部分要保留原色
+    val itemStyle = remember(bodyStyle, visuals, isActive) {
+        if (visuals.focusDimmed && !isActive) bodyStyle.copy(color = visuals.dimColor) else bodyStyle
+    }
+
+    if (isActive) {
+        ActiveBlock(
+            index = index,
+            seed = activeSeed,
+            seedText = text,
+            pendingCaret = pendingCaret,
+            trimTail = trimTail,
+            visuals = visuals,
+            viewModel = viewModel,
+            style = itemStyle,
+            inputTransformation = inputTransformation,
+            localMatches = localMatches,
+            localActiveMatch = localActiveMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+            lineRuleEnabled = lineRuleEnabled,
+            lineRuleColor = lineRuleColor,
+            lineRuleAlpha = lineRuleAlpha,
+            lineRuleStyle = lineRuleStyle,
+            caretHeight = caretHeight,
+            blockScrollState = blockScrollState,
+            layoutState = blockLayoutState,
+        )
+    } else {
+        InactiveBlock(
+            index = index,
+            text = text,
+            visuals = visuals,
+            viewModel = viewModel,
+            style = itemStyle,
+            localMatches = localMatches,
+            localActiveMatch = localActiveMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+            lineRuleEnabled = lineRuleEnabled,
+            lineRuleColor = lineRuleColor,
+            lineRuleAlpha = lineRuleAlpha,
+            lineRuleStyle = lineRuleStyle,
+            layoutState = blockLayoutState,
+        )
+    }
+}
+
+/**
+ * 只读块：纯展示，不接输入。
+ *
+ * 用 `enabled = false` 的 [BasicTextField] 而不是只读文本：句首强调、对话高亮、命中高亮
+ * 全都由显示变换插入的 Span 完成，必须走同一套 [androidx.compose.ui.text.input.OutputTransformation]
+ * 才能和活动块排得一模一样；关掉交互后它只负责排版，点击由外层按位置接管。
+ */
+@Composable
+private fun InactiveBlock(
+    index: Int,
+    text: String,
+    visuals: BlockVisuals,
+    viewModel: EditorViewModel,
+    style: TextStyle,
+    localMatches: List<FindMatch>,
+    localActiveMatch: FindMatch?,
+    matchColor: Color,
+    activeMatchColor: Color,
+    lineRuleEnabled: Boolean,
+    lineRuleColor: Color,
+    lineRuleAlpha: Float,
+    lineRuleStyle: com.Yunmeng.love.core.editor.EditorLineRuleStyle,
+    layoutState: MutableState<TextLayoutResult?>,
+) {
+    val transformation = remember(
+        visuals,
+        localMatches,
+        localActiveMatch,
+        matchColor,
+        activeMatchColor,
+    ) {
+        EditorDisplayTransformation(
+            firstLineIndentChars = visuals.indentChars,
+            autoBlankLine = visuals.autoBlankLine,
+            matches = localMatches,
+            activeMatch = localActiveMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+            sentenceLeadStyle = visuals.sentenceLeadStyle,
+            // 非当前块整块在专注范围之外：淡化交给正文颜色，句首与对话样式照常放大着色
+            dialogueHighlight = visuals.dialogueHighlight && !visuals.focusDimmed,
+            dialogueColor = visuals.dialogueColor,
+        )
+    }
+    // 点击换算用：显示坐标到源坐标要反查一次插入点表，边打字边建太浪费，按块文本缓存
+    val displayLayout = remember(text, visuals.indentChars, visuals.autoBlankLine) {
+        EditorDisplayTransformation.displayLayoutOf(
+            source = text,
+            indentChars = visuals.indentChars,
+            autoBlankLine = visuals.autoBlankLine,
+        )
+    }
+    // 只读块也要有 TextFieldState：段首缩进、自动空一行、句首强调、对话高亮与命中高亮
+    // 全都挂在 OutputTransformation 上，只有 state 形态的 BasicTextField 才吃这套变换，
+    // 换成一串渲染好的纯文本就会和活动块排得不一样（字号放大、颜色全丢）
+    val inertState = remember(text) { TextFieldState(initialText = text) }
+    // 块的稳定标识：点块落位交给 ViewModel 时用它当锚点。块下标会随分裂合并整体平移，
+    // 拿下标当锚点，上一块刚写完被切开就会点到隔壁那一块。
+    // 这里每次都实时读：整章重编号会在文本不变的情况下改掉所有块的 pos，缓存住就会点到错块
+    val blockPos = viewModel.posOf(index)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(index, text) {
+                detectTapGestures { position ->
+                    val layout = layoutState.value
+                    val displayOffset = layout?.getOffsetForPosition(position) ?: 0
+                    // 显示坐标反查源坐标：插入点表把源坐标映射成显示坐标，
+                    // 反过来二分查找满足 caretMap(s) <= 显示坐标 的最大 s
+                    var low = 0
+                    var high = text.length
+                    while (low < high) {
+                        val middle = (low + high + 1) ushr 1
+                        if (displayLayout.caretMap(middle) <= displayOffset) {
+                            low = middle
+                        } else {
+                            high = middle - 1
+                        }
+                    }
+                    viewModel.activateAt(blockPos, low)
+                }
+            },
+    ) {
+        BasicTextField(
+            state = inertState,
+            modifier = Modifier.fillMaxWidth(),
+            // 关掉交互：不接输入、不抢焦点、不抢点击，只负责排版
+            enabled = false,
+            textStyle = style,
+            cursorBrush = SolidColor(Color.Transparent),
+            lineLimits = TextFieldLineLimits.MultiLine(),
+            outputTransformation = transformation,
+            onTextLayout = { getResult -> layoutState.value = getResult() },
+        )
+        if (lineRuleEnabled) {
+            EditorLineRules(
+                layoutState = layoutState,
+                scrollState = remember { ScrollState(0) },
+                color = lineRuleColor,
+                alpha = lineRuleAlpha,
+                style = lineRuleStyle,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+/**
+ * 活动块：整章唯一一个真正可编辑的输入框。
+ *
+ * 缓冲里只有这一块的文本。每次改动先做成对符号回车的兜底修复，再整块提交进块模型，
+ * 提交按最长公共前后缀算出真实改动区间，块模型那边也只脏这一块。
+ */
+@Composable
+private fun ActiveBlock(
+    index: Int,
+    seed: Long,
+    seedText: String,
+    pendingCaret: Int,
+    trimTail: Boolean,
+    visuals: BlockVisuals,
+    viewModel: EditorViewModel,
+    style: TextStyle,
+    inputTransformation: EditorInputTransformation,
+    localMatches: List<FindMatch>,
+    localActiveMatch: FindMatch?,
+    matchColor: Color,
+    activeMatchColor: Color,
+    lineRuleEnabled: Boolean,
+    lineRuleColor: Color,
+    lineRuleAlpha: Float,
+    lineRuleStyle: com.Yunmeng.love.core.editor.EditorLineRuleStyle,
+    caretHeight: Dp,
+    blockScrollState: ScrollState,
+    layoutState: MutableState<TextLayoutResult?>,
+) {
+    // 缓冲跟着 seed 重建：换块、撤销、跳转命中都靠它把新的块文本灌进来
+    val state = remember(seed) {
+        val initial = if (trimTail && seedText.endsWith("\n")) seedText.dropLast(1) else seedText
+        TextFieldState(initialText = initial)
+    }
+    // 登记给 ViewModel：符号栏与人名面板的程序化插入直接改这块缓冲，只有一条写入路径
+    DisposableEffect(state, index) {
+        viewModel.attachBuffer(index, state)
+        onDispose { viewModel.detachBuffer(state) }
+    }
+    val focusRequester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(seed) {
+        val target = pendingCaret.coerceIn(0, state.text.length)
+        if (state.selection.start != target || state.selection.end != target) {
+            state.edit { selection = TextRange(target) }
+        }
+        if (viewModel.consumeFocus()) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+    // 每次改动都立刻提交：滚动把输入框移出组合、切后台、进程被杀都不会丢字。
+    // 先做括号回车跳出的兜底（输入法直接落换行时显示变换来不及改），再整块提交。
+    LaunchedEffect(state) {
+        var lastText = state.text.toString()
+        snapshotFlow { state.text.toString() to state.selection }.collect { (text, _) ->
+            if (text != lastText) {
+                lastText = text
+                repairBracketExit(state)
+            }
+            val current = state.text.toString()
+            // 块尾换行：块模型只认整块坐标，界面上被吃掉的这一个换行在这里补回来
+            val full = if (trimTail && !current.endsWith("\n")) current + "\n" else current
+            viewModel.onBufferTextChanged(state, index, full, state.selection)
+        }
+    }
+    // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理
+    val focusRange by remember(visuals) {
+        derivedStateOf {
+            if (!visuals.focusDimmed) {
+                null
+            } else {
+                FocusModeEngine.computeParagraphRange(
+                    source = state.text,
+                    caret = state.selection.end,
+                    enabled = true,
+                )
+            }
+        }
+    }
+    val transformation = remember(
+        visuals,
+        localMatches,
+        localActiveMatch,
+        matchColor,
+        activeMatchColor,
+        focusRange,
+    ) {
+        EditorDisplayTransformation(
+            firstLineIndentChars = visuals.indentChars,
+            // 自动空一行：段落之间由显示层补一个空行，正文不多写任何字符，关掉立即还原
+            autoBlankLine = visuals.autoBlankLine,
+            matches = localMatches,
+            activeMatch = localActiveMatch,
+            matchColor = matchColor,
+            activeMatchColor = activeMatchColor,
+            sentenceLeadStyle = visuals.sentenceLeadStyle,
+            dialogueHighlight = visuals.dialogueHighlight,
+            dialogueColor = visuals.dialogueColor,
+            focusRange = focusRange,
+            dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
+        )
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        BasicTextField(
+            state = state,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .onFocusChanged { focus ->
+                    focused = focus.isFocused
+                    if (focus.isFocused) viewModel.onBlockFocused(index)
+                },
+            textStyle = style,
+            // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
+            cursorBrush = SolidColor(Color.Transparent),
+            lineLimits = TextFieldLineLimits.MultiLine(),
+            outputTransformation = transformation,
+            inputTransformation = inputTransformation,
+            // 排版完成后取一次结果：行间线条与自绘光标都按这份结果定位
+            onTextLayout = { getResult ->
+                layoutState.value = getResult()
+            },
+        )
+        if (focused) {
+            EditorCaret(
+                layoutState = layoutState,
+                // 光标位置与正文改成 lambda，在光标层内部才真正读取：
+                // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己
+                caretOffset = { state.selection.end },
+                sourceText = { state.text.toString() },
+                indentChars = visuals.indentChars,
+                autoBlankLine = visuals.autoBlankLine,
+                scrollState = blockScrollState,
+                color = MaterialTheme.colorScheme.primary,
+                caretHeight = caretHeight,
+                visible = true,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        if (lineRuleEnabled) {
+            EditorLineRules(
+                layoutState = layoutState,
+                scrollState = blockScrollState,
+                color = lineRuleColor,
+                alpha = lineRuleAlpha,
+                style = lineRuleStyle,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+/**
+ * 成对符号回车跳出的兜底修复。
+ *
+ * 光标左边是刚落的换行、右侧同一行内有闭符号、左侧有对应开符号时，说明用户想在括号里换行
+ * 却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边。只认「前一个字符不是换行」的换行，
+ * 避免把用户本来就想空出来的那一行吞掉。
+ */
+private fun repairBracketExit(state: TextFieldState) {
+    val text = state.text
+    val caret = maxOf(state.selection.start, state.selection.end)
+    if (caret <= 0 || caret > text.length) return
+    val newlineIndex = caret - 1
+    if (text[newlineIndex] != '\n') return
+    if (newlineIndex > 0 && text[newlineIndex - 1] == '\n') return
+    val closeIndex = EditorBracketRule.exitCloseIndex(text, newlineIndex)
+    if (closeIndex < caret) return
+    state.edit {
+        replace(newlineIndex, caret, "")
+        selection = TextRange(closeIndex.coerceIn(0, length))
+    }
+}
+
+/**
+ * 块列表的常驻滚动条。
+ *
+ * [EditorScrollBar] 跟的是单篇排版的滚动状态，这里整章摊成了块，滚动条改按列表进度画：
+ * 滑块高度取可见块数占总块数的比例，偏移取首块下标，长章节里的手感与整篇滚动一致。
+ */
+@Composable
+internal fun EditorListScrollBar(
+    listState: LazyListState,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val info = listState.layoutInfo
+    val total = info.totalItemsCount
+    if (total <= 0) return
+    val first = info.visibleItemsInfo.firstOrNull() ?: return
+    val visible = info.visibleItemsInfo.size.coerceAtLeast(1)
+    Canvas(modifier = modifier) {
+        val width = size.width
+        val viewport = size.height
+        if (width <= 0f || viewport <= 0f) return@Canvas
+        // 滑块比例：可见块越少说明正文越长，滑块越短，最短保留 28dp 高度，避免长文里缩成一个点
+        val ratio = (visible.toFloat() / total.toFloat()).coerceIn(0.02f, 1f)
+        val minThumb = 28.dp.toPx()
+        val thumbHeight = (viewport * ratio).coerceIn(minThumb, viewport)
+        val progress = if (total <= visible) {
+            0f
+        } else {
+            (first.index.toFloat() / (total - visible).toFloat()).coerceIn(0f, 1f)
+        }
+        val thumbTop = (viewport - thumbHeight) * progress
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(0f, thumbTop),
+            size = androidx.compose.ui.geometry.Size(width, thumbHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(width / 2f),
+        )
+    }
+}

@@ -28,7 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -227,7 +227,9 @@ fun EditorScreen(
         .collectAsStateWithLifecycle(initialValue = ParagraphFormatSettings())
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val scrollState = rememberScrollState()
+    // 正文按块摊在 LazyColumn 上，滚动状态由列表持有；
+    // 顶层只拿它记断点位置，不读每帧变化，敲字时这一层不跟着重组
+    val listState = rememberLazyListState()
 
     val appliedFormatMessage = stringResource(R.string.editor_format_applied)
     val emptyFormatMessage = stringResource(R.string.editor_format_empty)
@@ -256,11 +258,11 @@ fun EditorScreen(
     // 进页不做遮罩、不做预览、不做等待：整章一次性装载，排版只走一次，进页即正文。
     val leaveEditor = {
         viewModel.saveNow()
-        val cursor = viewModel.textState.selection.end
-        val scroll = scrollState.value
-        scope.launch { cursorStore.save(chapterId, cursor, scroll) }
+        val cursor = viewModel.globalCursor()
+        // 关闭时不必读整章像素滚动：光标已经能确定章节内的落脚点
+        scope.launch { cursorStore.save(chapterId, cursor, 0) }
         // 直接取内存里的正文，不依赖异步落库
-        captureTextOnExit?.invoke(viewModel.textState.text.toString())
+        captureTextOnExit?.invoke(viewModel.captureText())
         onBack()
     }
     BackHandler(onBack = leaveEditor)
@@ -277,20 +279,27 @@ fun EditorScreen(
         value = cursorStore.positionOf(chapterId).first()
     }
 
-    // 整章装完后恢复光标；滚动定位交给正文区一次对齐，这里不再反复试位
+    // 整章装完后恢复光标与块内偏移；滚动定位交给正文区一次对齐，这里不再反复试位
     LaunchedEffect(chapter?.id, bodyLoaded, savedPosition) {
         if (!bodyLoaded) return@LaunchedEffect
-        val cursor = savedPosition?.cursor ?: return@LaunchedEffect
-        if (cursor > 0) viewModel.restoreCursor(cursor)
+        val position = savedPosition ?: return@LaunchedEffect
+        viewModel.restorePosition(position.cursor, position.scroll)
     }
 
-    // 光标与滚动位置随手写随手记，避免退出时协程被取消导致丢失
+    // 光标与滚动位置随手写随手记，避免退出时协程被取消导致丢失。
+    // 记的是整章偏移（块下标 + 块内偏移换算），块边界怎么切都不影响断点续写
     LaunchedEffect(chapterId) {
-        snapshotFlow { viewModel.textState.selection.end to scrollState.value }
+        snapshotFlow {
+            Triple(
+                viewModel.globalCursor(),
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }
             .debounce(400L)
-            .collect { (cursor, scroll) ->
+            .collect { (cursor, _, firstOffset) ->
                 if (!viewModel.contentLoaded.value) return@collect
-                cursorStore.save(chapterId, cursor, scroll)
+                cursorStore.save(chapterId, cursor, firstOffset)
             }
     }
 
@@ -375,7 +384,8 @@ fun EditorScreen(
             EditorQuickAction.Graph -> onOpenGraph()
             EditorQuickAction.NewChapter -> viewModel.createChapter(onCreated = onOpenChapter)
             EditorQuickAction.CopyAll -> {
-                val fullText = viewModel.textState.text.toString()
+                // 复制全部是一次性动作，这里才把块拼成整章，日常编辑不拼
+                val fullText = viewModel.captureText()
                 if (fullText.isBlank()) {
                     scope.launch { snackbarHostState.showSnackbar(copyEmptyMessage) }
                 } else {
@@ -790,9 +800,8 @@ fun EditorScreen(
                 quickActions = quickActions,
                 onQuickAction = handleQuickAction,
                 innerPadding = innerPadding,
-                scrollState = scrollState,
+                listState = listState,
                 bodyLoaded = bodyLoaded,
-                savedScroll = savedPosition?.scroll ?: 0,
             )
         }
     }

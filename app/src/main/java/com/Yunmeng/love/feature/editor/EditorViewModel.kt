@@ -1,7 +1,8 @@
 package com.Yunmeng.love.feature.editor
 
-import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
@@ -10,7 +11,6 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
-import com.Yunmeng.love.core.editor.EditorBracketRule
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
@@ -22,7 +22,6 @@ import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
 import com.Yunmeng.love.core.editor.block.BlockDocument
 import com.Yunmeng.love.core.editor.block.ChapterBlockRepository
-import com.Yunmeng.love.core.editor.block.ReconcileOutcome
 import com.Yunmeng.love.core.stats.WritingDay
 import com.Yunmeng.love.core.text.ChapterTitleRule
 import kotlinx.coroutines.Dispatchers
@@ -55,11 +54,36 @@ enum class ParagraphFormatOutcome {
     Unchanged,
 }
 
+/** 光标在哪一块的哪个位置：块下标 + 块内偏移。 */
+data class BlockCursor(val block: Int, val offset: Int) {
+    companion object {
+        val Start = BlockCursor(0, 0)
+    }
+}
+
+/**
+ * 一次正文改动的撤销单元。
+ *
+ * 坐标记的是整章偏移而不是某一块的局部偏移：换块、跨块改动之后照样能按原位置回退，
+ * 撤销栈因此不再依赖「当前输入框里那份文本的历史」。
+ */
+private class UndoEntry(
+    val start: Int,
+    val removed: String,
+    val inserted: String,
+    val caretBefore: Int,
+    val caretAfter: Int,
+)
+
 /**
  * 写作台章节编辑器。
  *
- * 正文状态由 Compose 的 [TextFieldState] 持有，撤销重做直接使用其内置的 UndoState，
- * 不再在 ViewModel 里维护字符串历史栈，撤销粒度、合并策略与选区恢复都由框架按原生规则处理。
+ * 正文自 5.13.95 起改成「块列表 + 单活输入框」：整章正文由 [BlockDocument] 与 chapter_blocks
+ * 承担，界面只为一个块建 [TextFieldState]，光标离开就换到下一块。输入成本只与这一块的长度
+ * 有关，与章节总字数无关；撤销、保存、字数统计都沿块模型走，不再需要整章字符串。
+ *
+ * 单活输入框的缓冲由界面创建（[attachBuffer]），本类只持有引用：符号栏、取名面板这类
+ * 程序化插入直接改这块缓冲，改动照常经一次提交进入块模型，只有一条写入路径。
  */
 class EditorViewModel(
     private val novelDao: NovelDao,
@@ -69,16 +93,10 @@ class EditorViewModel(
     private val chapterId: Long,
 ) : ViewModel() {
 
-    /** 正文编辑状态，界面直接把它交给 BasicTextField。 */
-    val textState: TextFieldState = TextFieldState()
-
-    /** 是否正处在一次正文编辑块里，用来挡住嵌套编辑。 */
-    private var editing = false
-
     /**
      * 章节标题状态，独立于正文持有。
      *
-     * 标题与正文各自一个 TextFieldState，撤销栈物理隔离：
+     * 标题与正文各自一套状态，撤销栈物理隔离：
      * 正文撤销永远不会回滚标题，标题撤销也不会打断正文写作。
      */
     val titleState: TextFieldState = TextFieldState()
@@ -96,26 +114,88 @@ class EditorViewModel(
     val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
 
     private val _wordCount = MutableStateFlow(0)
+
     /**
      * 顶栏字数。
      *
-     * 原来 UI 直接订阅整篇正文的 String，每敲一个字都要复制全文再逐字扫一遍算字数，
-     * 而且订阅点在整屏最外层，改一个字就带着顶栏、正文、底栏、面板一起重组。
-     * 正文改成块模型之后，字数由块模型增量累加，敲一个字只算一格，UI 只依赖一个 Int。
+     * 由块模型增量累加，敲一个字只算一格，UI 只依赖一个 Int，不订阅任何正文。
      */
     val wordCount: StateFlow<Int> = _wordCount.asStateFlow()
 
-    /** 查找命中刷新的去抖任务。 */
+    /** 正文块模型：整章不再靠一个 String 持有，一次编辑只重排动过的那一块。 */
+    private val document = BlockDocument()
+    private val blocks = ChapterBlockRepository(chapterDao)
+    private var saveJob: Job? = null
+    private var loaded = false
+    private val writeMutex = Mutex()
+
+    private val _contentLoaded = MutableStateFlow(false)
+
+    /** 正文是否已经整章装完，光标与滚动位置的恢复都以此为准。 */
+    val contentLoaded: StateFlow<Boolean> = _contentLoaded.asStateFlow()
+
+    // ---- 块列表与单活输入框 ----
+
+    private val _blockCount = mutableStateOf(0)
+
+    /** 块数量，列表按它铺 item。 */
+    val blockCount: State<Int> = _blockCount
+
+    private val _blocksVersion = mutableStateOf(0)
+
+    /** 块结构或块文本被整章改写时加一，列表据此重铺。 */
+    val blocksVersion: State<Int> = _blocksVersion
+
+    private val _activeIndex = mutableStateOf(0)
+
+    /** 当前承载输入框的块。 */
+    val activeIndex: State<Int> = _activeIndex
+
+    private val _activeSeed = mutableStateOf(0L)
+
+    /** 每次换块加一，输入框按它重建缓冲，把该块文本灌进去。 */
+    val activeSeed: State<Long> = _activeSeed
+
+    private val _pendingCaret = mutableStateOf(0)
+
+    /** 新缓冲建立后光标落在块内哪个位置。 */
+    val pendingCaret: State<Int> = _pendingCaret
+
+    private val _caret = mutableStateOf(BlockCursor.Start)
+
+    /** 当前光标（块下标 + 块内偏移），退出时按它记位置。 */
+    val caret: State<BlockCursor> = _caret
+
+    private val _scrollNonce = mutableStateOf(0)
+
+    /** 要求列表把活动块滚进视野的信号，每加一滚一次。 */
+    val scrollNonce: State<Int> = _scrollNonce
+
+    /** 当前灌进单活输入框的块文本（整块，含块尾换行）。 */
+    private var activeText: String = ""
+
+    /** 当前单活输入框的缓冲，由界面登记。 */
+    private var activeBuffer: TextFieldState? = null
+
+    /** 提交入口重入保护：程序化插入与输入法回调可能同时进来。 */
+    private var committing = false
+
+    private val undoStack = ArrayList<UndoEntry>()
+    private val redoStack = ArrayList<UndoEntry>()
+
+    /** 上一条撤销记录的落栈时间，用来判断两次连续改动能不能并成一步。 */
+    private var lastUndoAt = 0L
+
+    private val _canUndo = MutableStateFlow(false)
+    private val _canRedo = MutableStateFlow(false)
+
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
     private var matchJob: Job? = null
 
     /** 查找面板是否展开，未展开时正文变化完全不跑全文检索。 */
     private var findPanelVisible = false
-
-    val canUndo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canUndo }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
-    val canRedo: StateFlow<Boolean> = snapshotFlow { textState.undoState.canRedo }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _findQuery = MutableStateFlow("")
     private val _caseSensitive = MutableStateFlow(false)
@@ -126,38 +206,6 @@ class EditorViewModel(
     val caseSensitive: StateFlow<Boolean> = _caseSensitive.asStateFlow()
     val matches: StateFlow<FindMatches> = _matches.asStateFlow()
     val activeMatchIndex: StateFlow<Int> = _activeMatchIndex.asStateFlow()
-
-    /** 正文块模型：整章不再靠一个 String 持有，一次编辑只重排动过的那一块。 */
-    private val document = BlockDocument()
-    private val blocks = ChapterBlockRepository(chapterDao)
-    private var saveJob: Job? = null
-    private var resyncJob: Job? = null
-    private var loaded = false
-    private val writeMutex = Mutex()
-
-    /** 程序化整章改写期间挡住增量比对，避免同一次改动被当成一次超大编辑去重建。 */
-    private var suppressReconcile = false
-
-    private val _contentLoaded = MutableStateFlow(false)
-
-    /**
-     * 正文是否已经整章装完。
-     *
-     * 整章一次性装进 [textState]，装完即为 true，光标与滚动位置的恢复都以此为准。
-     */
-    val contentLoaded: StateFlow<Boolean> = _contentLoaded.asStateFlow()
-
-    /**
-     * 把章节正文一次性装进 [textState]。
-     *
-     * 不分批、不延时、不让帧：进页面即全文，整篇排版只走一次。
-     */
-    private fun loadChapterContent(content: String) {
-        editText {
-            replace(0, length, content)
-            selection = TextRange(0)
-        }
-    }
 
     init {
         viewModelScope.launch {
@@ -173,19 +221,23 @@ class EditorViewModel(
                 }
                 titleState.undoState.clearHistory()
                 // 正文按块取：旧章节第一次打开会在这里一次性切片入库，之后只读块
-                val content = withContext(Dispatchers.IO) { blocks.open(chapterId, document) }
-                loadChapterContent(content)
-                // 初始化写入不应进入撤销历史，否则第一次撤销会清空整章
-                textState.undoState.clearHistory()
+                withContext(Dispatchers.IO) { blocks.open(chapterId, document) }
                 // 字数直接用块模型累加的结果，打开页面不再对整章扫一遍
                 _wordCount.value = document.totalWords
+                _blockCount.value = document.blockCount
+                activeText = document.textAt(0)
+                _activeIndex.value = 0
+                _pendingCaret.value = 0
                 _saveState.value = SaveState.Saved
             } else {
                 _saveState.value = SaveState.Idle
             }
+            // 撤销栈从空开始：打开章节本身不算一次改动
+            undoStack.clear()
+            redoStack.clear()
+            syncUndoFlags()
             loaded = true
             _contentLoaded.value = true
-            observeTextChanges()
             observeTitleChanges()
         }
     }
@@ -202,127 +254,572 @@ class EditorViewModel(
         }
     }
 
+    // ---- 单活输入框的登记与提交 ----
+
+    /** 块 [index] 的输入框建立好了，程序化插入改这块缓冲。 */
+    fun attachBuffer(index: Int, state: TextFieldState) {
+        if (index == _activeIndex.value) activeBuffer = state
+    }
+
+    /** 输入框销毁时清掉引用，避免往已经不在界面上的缓冲里写字符。 */
+    fun detachBuffer(state: TextFieldState) {
+        if (activeBuffer === state) activeBuffer = null
+    }
+
+    /** 块 [index] 的原始文本（含块尾换行）。 */
+    fun textOf(index: Int): String = document.textAt(index)
+
     /**
-     * 正文文本编辑的唯一入口。
+     * 块 [index] 的块尾换行是否要被输入框吃掉。
      *
-     * [TextFieldState] 不允许并发或嵌套编辑：显示变换、快照通知、输入法提交都可能在
-     * 一次编辑块还没关闭时回调进来再改文本，抛出
-     * "TextFieldState does not support concurrent or nested editing"。
-     * 这里用 [editing] 标记挡住重入，命中时改投到主线程队列（Dispatchers.Main 会重新派发，
-     * 不会像 Main.immediate 那样在当前编辑块里直接执行），等编辑块结束后再改。
+     * 每块各自排版，末尾换行会多排出一行空行；非末块以换行结尾时，
+     * 关掉「自动空一行」就必须把这一行交给块间距（即不显示），否则段间会多出一条空行。
+     * 开着「自动空一行」时这一行正好就是段间空行，保持原样。
      */
-    private fun editText(block: TextFieldBuffer.() -> Unit) {
-        if (editing) {
-            viewModelScope.launch(Dispatchers.Main) { editText(block) }
+    fun trimsTailNewline(index: Int): Boolean =
+        index < document.blockCount - 1 && document.textAt(index).endsWith("\n")
+
+    /** 块 [index] 在整章里的起始偏移。 */
+    fun startOfBlock(index: Int): Int = document.startOf(index)
+
+    private val _pendingFocus = mutableStateOf(false)
+
+    /** 本次换块是否要主动要焦点（点块、撤销、跳转命中才要，进页不要）。 */
+    val pendingFocus: State<Boolean> = _pendingFocus
+
+    /** 取走一次「要焦点」的请求，取完即清，避免下次重组又弹键盘。 */
+    fun consumeFocus(): Boolean {
+        val value = _pendingFocus.value
+        _pendingFocus.value = false
+        return value
+    }
+
+    private val _pendingScrollPixels = mutableStateOf(0)
+
+    /** 落位时要补上的块内像素偏移，取一次即清。 */
+    val pendingScrollPixels: State<Int> = _pendingScrollPixels
+
+    fun consumeScrollPixels(): Int {
+        val value = _pendingScrollPixels.value
+        _pendingScrollPixels.value = 0
+        return value
+    }
+
+    /**
+     * 进页落位：光标回到上次的位置，块内的像素偏移由列表补上。
+     *
+     * 两件事分开做：光标决定落在哪一块，像素偏移决定块内滚到哪一行。
+     */
+    fun restorePosition(cursor: Int, scroll: Int) {
+        if (!loaded) return
+        reseatActive(cursor)
+        _pendingScrollPixels.value = scroll.coerceAtLeast(0)
+        _pendingFocus.value = false
+    }
+
+    /** 块 [index] 的稳定标识，界面点块时用它当锚点。 */
+    fun posOf(index: Int): Long = document.posOf(index)
+
+    /**
+     * 点正文：把单活输入框挪到这一块，光标落在点到的那一个字上。
+     *
+     * 锚点用块的稳定标识而不是下标：换块前要先把上一块的最新文本收进块模型，
+     * 上一块被切开会让它后面的块下标整体平移，拿下标点就会点错块。
+     */
+    fun activateAt(pos: Long, localOffset: Int) {
+        if (!loaded) return
+        // 换块前先把上一块的最新文本收干净，块边界才不会丢字符
+        syncActive()
+        // 块写超长只在切块时切，按键路径上不切：块边界一动，输入框缓冲里的坐标就和块模型对不上。
+        // 具体的切分放在 reseatActive 里，与「按偏移重新定位」是同一步，不必在这里切两遍
+        val index = document.indexOfPos(pos)
+        if (index < 0) {
+            reseatActive(0)
+            _pendingFocus.value = true
             return
         }
-        editing = true
+        val global = document.startOf(index) + localOffset.coerceIn(0, document.textAt(index).length)
+        reseatActive(global)
+        _pendingFocus.value = true
+    }
+
+    /** 块 [index] 拿到焦点：把单活输入框挪过去（已经在它上面就什么都不做）。 */
+    fun onBlockFocused(index: Int) {
+        if (!loaded) return
+        if (index == _activeIndex.value) return
+        activateAt(document.posOf(index), 0)
+    }
+
+    /**
+     * 输入框内容变化。
+     *
+     * [fullText] 是整块文本（块尾换行已经补回）：块模型只认整块坐标，
+     * 界面那层去掉换行的显示细节不往模型里带。
+     */
+    fun onBufferTextChanged(state: TextFieldState, index: Int, fullText: String, selection: TextRange) {
+        if (state !== activeBuffer || index != _activeIndex.value) return
+        _caret.value = BlockCursor(index, selection.end.coerceIn(0, fullText.length))
+        commitBuffer(index, fullText)
+    }
+
+    /** 光标或选区变化（文本没变）。 */
+    fun onBufferSelectionChanged(state: TextFieldState, index: Int, selection: TextRange) {
+        if (state !== activeBuffer || index != _activeIndex.value) return
+        _caret.value = BlockCursor(index, selection.end)
+    }
+
+    /** 把当前缓冲的最新文本同步进块模型；没有活动缓冲时什么都不做。 */
+    private fun syncActive() {
+        val state = activeBuffer ?: return
+        val index = _activeIndex.value
+        val text = state.text.toString()
+        val full = if (trimsTailNewline(index) && !text.endsWith("\n")) text + "\n" else text
+        commitBuffer(index, full)
+    }
+
+    /**
+     * 把整块新文本落进块模型：只改这一块，只有这一块变脏。
+     *
+     * 逐键路径不做块分裂与合并：块边界一变，输入框缓冲里的坐标就和块模型对不上，
+     * 光标会跳位。块写超长留到离开该块后再切（[BlockDocument.splitOversized]）。
+     */
+    private fun commitBuffer(index: Int, newText: String) {
+        if (committing || !loaded) return
+        if (index < 0 || index >= document.blockCount) return
+        val old = document.textAt(index)
+        if (old == newText) return
+        // 最长公共前后缀：一次按键通常只差一个字符，改动区间就是一个点
+        var prefix = 0
+        val max = minOf(old.length, newText.length)
+        while (prefix < max && old[prefix] == newText[prefix]) prefix++
+        var suffix = 0
+        while (suffix < max - prefix &&
+            old[old.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+        ) {
+            suffix++
+        }
+        val removed = old.length - prefix - suffix
+        val inserted = newText.substring(prefix, newText.length - suffix)
+        val blockStart = document.startOf(index)
+        val start = blockStart + prefix
+        committing = true
         try {
-            textState.edit(block)
-        } finally {
-            editing = false
-        }
-    }
-
-    private fun observeTextChanges() {
-        viewModelScope.launch {
-            // 只盯正文长度与光标位置，不再每次通知都把整章复制成一个 String。
-            // 千万字章节里 toString() 一次就是几十兆、几十毫秒，逐键复制正是最大的卡顿来源。
-            snapshotFlow { textState.text.length to textState.selection.end }
-                .drop(1)
-                .collect { (_, caret) ->
-                    // 快照通知可能在某次编辑块还没关的时候就送到，这时再去改文本就是嵌套编辑。
-                    // Dispatchers.Main（非 immediate）会重新派发一次，把处理挪到当前编辑块之后。
-                    withContext(Dispatchers.Main) { handleTextChanged(caret) }
-                }
-        }
-    }
-
-    /**
-     * 正文变化处理：把改动落进块模型，只有动过的块变脏。
-     *
-     * 拿整章文本与块模型比对会退化成一次「光标附近窗口内的比对」，
-     * 成本与章节总字数无关；万一改动超出窗口（撤销、输入法整段改写、超大粘贴），
-     * 等输入停下再整章重建一次块。
-     */
-    private fun handleTextChanged(caret: Int) {
-        if (!loaded || suppressReconcile) return
-        val caretAt = caret.coerceIn(0, textState.text.length)
-        when (document.reconcileFrom(textState.text, caretAt)) {
-            ReconcileOutcome.Unchanged -> Unit
-            ReconcileOutcome.Patched -> {
-                _wordCount.value = document.totalWords
-                repairBracketExit(caretAt)
-                scheduleAutoSave()
-                // 查找面板没展开时正文变化不需要任何全文检索；
-                // 展开时也去抖，避免每敲一个字都重跑一遍 findAll。
-                if (findPanelVisible) scheduleMatchRefresh()
+            if (!document.replace(start, removed, inserted, normalize = false)) {
+                // 坐标对不上（整块被外部替换过）：按整块原位替换一次
+                document.replace(blockStart, old.length, newText)
             }
-            ReconcileOutcome.Resync -> scheduleResync()
+        } finally {
+            committing = false
         }
+        activeText = newText
+        // 撤销记账：插入与删除都记成一次区间替换，撤销即反向替换
+        pushUndo(
+            UndoEntry(
+                start = start,
+                removed = old.substring(prefix, prefix + removed),
+                inserted = inserted,
+                // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
+                caretBefore = start + removed,
+                caretAfter = start + inserted.length,
+            ),
+        )
+        _wordCount.value = document.totalWords
+        scheduleAutoSave()
+        // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
+        if (findPanelVisible) scheduleMatchRefresh()
+    }
+
+    // ---- 撤销重做 ----
+
+    private fun pushUndo(entry: UndoEntry) {
+        val now = System.currentTimeMillis()
+        val last = undoStack.lastOrNull()
+        // 连着敲字并成一步撤销：撤销不会一个字一个字往回蹦
+        val merged = if (last != null && now - lastUndoAt <= UNDO_MERGE_MS) mergeUndo(last, entry) else null
+        if (merged != null) {
+            undoStack[undoStack.lastIndex] = merged
+        } else {
+            undoStack.add(entry)
+            if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
+        }
+        lastUndoAt = now
+        redoStack.clear()
+        syncUndoFlags()
     }
 
     /**
-     * 成对符号回车跳出的兜底修复。
+     * 把两次相邻的改动并成一条撤销记录，合并不成立返回 null。
      *
-     * 光标左边是这次编辑新插入的换行、光标右侧同一行内有闭符号、左侧有对应开符号时，
-     * 说明用户想在括号里换行却只想跳到闭符号右侧：删掉换行、光标落到闭符号右边，
-     * 光标与闭符号之间隔着正文也算命中。只认本次编辑刚插入的那个换行，
-     * 避免撤销、光标移动时把用户原有换行吞掉。
+     * 只并纯插入与纯删除两类，且改动点必须紧挨着上一次：打一句话是一步撤销，
+     * 连着按几次退格也是一步撤销。整块粘贴、替换这种大改动各自独立成步。
      */
-    private fun repairBracketExit(caret: Int) {
-        if (document.lastInsertedText != "\n") return
-        val newlineIndex = caret - 1
-        if (newlineIndex < 0 || newlineIndex >= textState.text.length) return
-        val source = textState.text
-        val closeIndex = EditorBracketRule.exitCloseIndex(source, newlineIndex)
-        if (closeIndex < caret) return
-        editText {
-            replace(newlineIndex, caret, "")
-            selection = TextRange(closeIndex.coerceIn(0, length))
+    private fun mergeUndo(last: UndoEntry, entry: UndoEntry): UndoEntry? {
+        // 纯插入：接着上一次的末尾继续往后长
+        if (last.removed.isEmpty() && entry.removed.isEmpty() &&
+            entry.start == last.start + last.inserted.length
+        ) {
+            return UndoEntry(
+                start = last.start,
+                removed = "",
+                inserted = last.inserted + entry.inserted,
+                caretBefore = last.caretBefore,
+                caretAfter = entry.caretAfter,
+            )
         }
-        // 界面上这次改动直接同步进块模型，省掉一次整章重建
-        document.replace(newlineIndex, 1, "")
+        // 连续退格：删除点一路往回退
+        if (last.inserted.isEmpty() && entry.inserted.isEmpty() &&
+            entry.start + entry.removed.length == last.start
+        ) {
+            return UndoEntry(
+                start = entry.start,
+                removed = entry.removed + last.removed,
+                inserted = "",
+                // 一整串删掉的字撤销后一起回来，光标停在它们右侧
+                caretBefore = entry.start + entry.removed.length + last.removed.length,
+                caretAfter = entry.caretAfter,
+            )
+        }
+        return null
     }
 
-    private fun scheduleAutoSave() {
-        if (!document.hasDirty) {
-            saveJob?.cancel()
-            _saveState.value = SaveState.Saved
-            return
-        }
-        _saveState.value = SaveState.Pending
-        saveJob?.cancel()
-        saveJob = viewModelScope.launch {
-            delay(AUTO_SAVE_DELAY_MS)
-            persist()
-        }
-    }
-
-    /**
-     * 块模型跟不上这次编辑时的兜底：等输入停下，整章取一次文本重建块。
-     *
-     * 只有撤销、输入法整段改写、超大粘贴这类整章级改动会走到这里，常规输入不会。
-     */
-    private fun scheduleResync() {
-        if (resyncJob?.isActive == true) return
-        _saveState.value = SaveState.Pending
-        resyncJob = viewModelScope.launch {
-            delay(RESYNC_DELAY_MS)
-            val text = textState.text.toString()
-            document.reset(text)
-            _wordCount.value = document.totalWords
-            persist()
-        }
+    private fun syncUndoFlags() {
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = redoStack.isNotEmpty()
     }
 
     fun undo() {
-        textState.undoState.undo()
+        if (undoStack.isEmpty()) return
+        syncActive()
+        val entry = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(entry)
+        applyUndoEntry(entry, reverse = true)
+        syncUndoFlags()
     }
 
     fun redo() {
-        textState.undoState.redo()
+        if (redoStack.isEmpty()) return
+        syncActive()
+        val entry = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(entry)
+        applyUndoEntry(entry, reverse = false)
+        syncUndoFlags()
     }
+
+    /** 按撤销单元反向替换正文，并把单活输入框挪到改动处。 */
+    private fun applyUndoEntry(entry: UndoEntry, reverse: Boolean) {
+        val removed = if (reverse) entry.inserted else entry.removed
+        val inserted = if (reverse) entry.removed else entry.inserted
+        val caret = if (reverse) entry.caretBefore else entry.caretAfter
+        if (!document.replace(entry.start, removed.length, inserted)) {
+            // 块模型彻底跟不上：按当前可见文本整章重建，避免撤销把正文写丢
+            document.reset(captureText())
+        }
+        finishDocumentEdit(caret)
+    }
+
+    /**
+     * 整章范围改写之后的统一收尾：字数、块数、块版本、单活输入框位置一次对齐。
+     *
+     * 整理段落、替换全部、撤销重做这类整章级改动都走这里，改动本身直接落在块模型上，
+     * 不再有一份「整章文本」需要和模型互相同步。
+     */
+    private fun finishDocumentEdit(globalCaret: Int) {
+        _wordCount.value = document.totalWords
+        // 超长块的切分放在 reseatActive 里做：那里切完会按偏移重新定位，
+        // 块下标不会因为前面块被切开而错位
+        reseatActive(globalCaret)
+        scheduleAutoSave()
+        if (findPanelVisible) scheduleMatchRefresh()
+    }
+
+    /** 把单活输入框挪到整章偏移 [globalCaret] 处，并按该块最新文本重建缓冲。 */
+    private fun reseatActive(globalCaret: Int) {
+        val total = document.totalChars
+        val target = globalCaret.coerceIn(0, total)
+        // 离开一块时把写超长的块切回目标块长。切分只挪块边界、不改一个字的正文，
+        // 但要放在定位之前：前面的块被切开后，目标块的下标会整体平移
+        document.splitOversized(except = -1)
+        val index = document.indexOf(target)
+        val text = document.textAt(index)
+        activeText = text
+        _activeIndex.value = index
+        _pendingCaret.value = (target - document.startOf(index)).coerceIn(0, text.length)
+        _activeSeed.value += 1
+        _caret.value = BlockCursor(index, _pendingCaret.value)
+        _scrollNonce.value += 1
+        // 换块这一步不走按键路径，正好一次把块数、块版本对齐：
+        // 撤销、跨块合并、整章改写都可能在不改块数的情况下换掉别的块的文本，
+        // 版本不加，列表里那些块会继续显示旧文本
+        _blockCount.value = document.blockCount
+        _blocksVersion.value += 1
+        _pendingFocus.value = true
+    }
+
+    /** 整章可见文本：只给导出、复制全部、退出回传这类一次性场景用。 */
+    fun captureText(): String {
+        syncActive()
+        return document.snapshotText()
+    }
+
+    /** 当前光标在整章里的偏移，退出时按它记位置。 */
+    fun globalCursor(): Int {
+        val cursor = _caret.value
+        return document.startOf(cursor.block) + cursor.offset
+    }
+
+    // ---- 插入符号与人名 ----
+
+    /** 把单活输入框挪到指定字符位置，列表会自动把该块滚进视野。 */
+    fun jumpToOffset(offset: Int) {
+        if (!loaded) return
+        syncActive()
+        reseatActive(offset)
+    }
+
+    /** 从取名面板插入一个人名到光标处，有选区时替换选区。 */
+    fun insertName(name: String) {
+        if (name.isBlank()) return
+        val state = activeBuffer ?: return
+        val sel = state.selection
+        val length = state.text.length
+        val start = minOf(sel.start, sel.end).coerceIn(0, length)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, length)
+        state.edit {
+            replace(start, end, name)
+            selection = TextRange(start + name.length)
+        }
+    }
+
+    /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
+    fun insertSymbol(symbol: EditorSymbol) {
+        val state = activeBuffer ?: return
+        val source = state.text
+        val sel = state.selection
+        val start = minOf(sel.start, sel.end).coerceIn(0, source.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, source.length)
+        val insertion = EditorSymbols.insertionFor(
+            symbol = symbol,
+            source = source,
+            selectionStart = start,
+            selectionEnd = end,
+        )
+        state.edit {
+            replace(start, end, insertion.text)
+            selection = TextRange(
+                insertion.selectionStart.coerceIn(0, length),
+                insertion.selectionEnd.coerceIn(0, length),
+            )
+        }
+    }
+
+    fun saveNow() {
+        saveJob?.cancel()
+        syncActive()
+        viewModelScope.launch { persist() }
+    }
+
+    /**
+     * 按设置整理正文：忽略行内软换行，依据句末标点重新断段，光标停在整理前所在的同一句话。
+     */
+    fun formatParagraphs(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
+        val current = captureText()
+        if (current.isEmpty()) return ParagraphFormatOutcome.Empty
+        val caret = globalCursor()
+        val output: ParagraphFormatOutput = ParagraphFormatter.format(
+            source = current,
+            caret = caret,
+            breakMarks = settings.breakMarks,
+            indent = settings.indent,
+            // 段间空行由显示层插入（跟段首缩进一样删不掉），正文里不再物理写空行。
+            blankLine = false,
+        )
+        if (output.text == current) return ParagraphFormatOutcome.Unchanged
+        replaceWholeText(output.text, output.cursor)
+        refreshMatches()
+        return ParagraphFormatOutcome.Applied
+    }
+
+    // ---- 查找替换 ----
+
+    fun setFindQuery(query: String) {
+        _findQuery.value = query
+        scheduleMatchRefresh()
+    }
+
+    fun setCaseSensitive(caseSensitive: Boolean) {
+        _caseSensitive.value = caseSensitive
+        scheduleMatchRefresh()
+    }
+
+    /**
+     * 查找面板开合。
+     *
+     * 面板没展开时正文里敲字不该付任何全文检索成本，命中列表与当前命中一并清空；
+     * 展开时立刻算一次，之后随输入去抖刷新。
+     */
+    fun setFindPanelVisible(visible: Boolean) {
+        if (findPanelVisible == visible) return
+        findPanelVisible = visible
+        matchJob?.cancel()
+        if (visible) {
+            refreshMatches()
+        } else {
+            _matches.value = FindMatches.Empty
+            _activeMatchIndex.value = -1
+        }
+    }
+
+    /** 去抖刷新命中：连打时只按最后一次文本检索一遍。 */
+    private fun scheduleMatchRefresh() {
+        matchJob?.cancel()
+        matchJob = viewModelScope.launch {
+            delay(MATCH_REFRESH_DELAY_MS)
+            refreshMatches()
+        }
+    }
+
+    fun refreshMatches() {
+        val query = _findQuery.value
+        if (query.isEmpty()) {
+            _matches.value = FindMatches.Empty
+            _activeMatchIndex.value = -1
+            return
+        }
+        // 查找是整章操作：这里取一次完整正文，逐键路径不受影响
+        val found = FindReplaceEngine.findAll(captureText(), query, _caseSensitive.value)
+        _matches.value = found
+        val current = _activeMatchIndex.value
+        _activeMatchIndex.value = when {
+            found.matches.isEmpty() -> -1
+            current in found.matches.indices -> current
+            else -> -1
+        }
+    }
+
+    /** 选中的当前命中，供高亮与滚动使用。 */
+    fun activeMatch(): FindMatch? {
+        val index = _activeMatchIndex.value
+        val list = _matches.value.matches
+        return if (index in list.indices) list[index] else null
+    }
+
+    /** 跳到下一处命中，返回该命中以便界面滚动到可见位置。 */
+    fun moveToNextMatch(): FindMatch? {
+        val list = _matches.value.matches
+        if (list.isEmpty()) return null
+        val nextIndex = (_activeMatchIndex.value + 1).coerceIn(0, list.lastIndex)
+        return selectMatch(nextIndex)
+    }
+
+    /** 跳到上一处命中。 */
+    fun moveToPreviousMatch(): FindMatch? {
+        val list = _matches.value.matches
+        if (list.isEmpty()) return null
+        val current = _activeMatchIndex.value
+        val previousIndex = if (current <= 0) list.lastIndex else current - 1
+        return selectMatch(previousIndex)
+    }
+
+    private fun selectMatch(index: Int): FindMatch? {
+        val list = _matches.value.matches
+        if (index !in list.indices) return null
+        val match = list[index]
+        // 命中可能跨块，光标落到命中开头所在的那一块，高亮由显示变换按命中区间画
+        jumpToOffset(match.start)
+        _activeMatchIndex.value = index
+        return match
+    }
+
+    /**
+     * 程序化整章改写：一次换掉正文并把块模型对齐。
+     *
+     * 整理段落、替换全部这类操作本来就是整章级改写，直接重建块比逐块比对更省。
+     */
+    private fun replaceWholeText(text: String, caret: Int) {
+        document.reset(text)
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoFlags()
+        finishDocumentEdit(caret)
+    }
+
+    /** 替换当前选中的命中。 */
+    fun replaceCurrent(replacement: String): Boolean {
+        val match = activeMatch() ?: return false
+        val current = captureText()
+        val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
+        replaceWholeText(newText, caret)
+        _activeMatchIndex.value = -1
+        refreshMatches()
+        return true
+    }
+
+    /** 替换全部命中，返回替换处数。 */
+    fun replaceAll(replacement: String): Int {
+        val query = _findQuery.value
+        if (query.isEmpty()) return 0
+        val current = captureText()
+        val found = FindReplaceEngine.findAll(current, query, _caseSensitive.value)
+        if (found.matches.isEmpty()) return 0
+        val replaced = FindReplaceEngine.replaceAll(
+            text = current,
+            query = query,
+            replacement = replacement,
+            caseSensitive = _caseSensitive.value,
+            matches = found,
+        ) ?: return 0
+        replaceWholeText(replaced, 0)
+        _activeMatchIndex.value = -1
+        refreshMatches()
+        return found.count
+    }
+
+    // ---- 行级操作 ----
+
+    /** 选中光标所在整行：整行落在当前块内就给输入框设选区，跨块时退化为把光标挪到行首。 */
+    fun selectCurrentLine(): Boolean {
+        val current = captureText()
+        val range = LineEditingEngine.currentLineSelection(current, globalCursor()) ?: return false
+        val index = document.indexOf(range.first)
+        val state = activeBuffer
+        if (state != null && index == _activeIndex.value) {
+            // 块内坐标：整行两端减掉块起点，末尾换行在缓冲里可能已被吃掉，按缓冲长度收口
+            val blockStart = document.startOf(index)
+            val start = (range.first - blockStart).coerceIn(0, state.text.length)
+            val end = (range.last + 1 - blockStart).coerceIn(start, state.text.length)
+            state.edit { selection = TextRange(start, end) }
+            _caret.value = BlockCursor(index, end)
+            return true
+        }
+        jumpToOffset(range.first)
+        return true
+    }
+
+    /** 删除光标所在整行，光标落到删除位置。 */
+    fun deleteCurrentLine(): Boolean {
+        val current = captureText()
+        val result = LineEditingEngine.deleteLine(current, globalCursor()) ?: return false
+        replaceWholeText(result.text, result.cursor)
+        refreshMatches()
+        return true
+    }
+
+    /** 整行上移或下移一行，已在首行或末行时返回 false。 */
+    fun moveCurrentLine(up: Boolean): Boolean {
+        val current = captureText()
+        val result = LineEditingEngine.moveLine(current, globalCursor(), up) ?: return false
+        replaceWholeText(result.text, result.cursor)
+        refreshMatches()
+        return true
+    }
+
+    /** 恢复上次退出时的光标位置。 */
+    fun restoreCursor(cursor: Int) {
+        if (!loaded) return
+        reseatActive(cursor)
+    }
+
+    // ---- 新建章节与标题 ----
 
     /**
      * 快捷功能栏里的「新建章节」。
@@ -393,255 +890,20 @@ class EditorViewModel(
         renameChapter(title)
     }
 
-    // ---- 插入符号栏 ----
+    // ---- 保存 ----
 
-    /** 把光标移到指定字符位置，编辑器会自动把该位置滚进视野。 */
-    fun jumpToOffset(offset: Int) {
-        val target = offset.coerceIn(0, textState.text.length)
-        editText { selection = TextRange(target) }
-    }
-
-    /** 从取名面板插入一个人名到光标处，有选区时替换选区。 */
-    fun insertName(name: String) {
-        if (name.isBlank()) return
-        val source = textState.text
-        val sel = textState.selection
-        val start = minOf(sel.start, sel.end).coerceIn(0, source.length)
-        val end = maxOf(sel.start, sel.end).coerceIn(0, source.length)
-        editText {
-            replace(start, end, name)
-            selection = TextRange(start + name.length)
-        }
-    }
-
-    /** 从符号栏插入符号：成对符号把光标放在中间，有选区时包裹选区。 */
-    fun insertSymbol(symbol: EditorSymbol) {
-        val source = textState.text
-        val sel = textState.selection
-        val start = minOf(sel.start, sel.end).coerceIn(0, source.length)
-        val end = maxOf(sel.start, sel.end).coerceIn(0, source.length)
-        val insertion = EditorSymbols.insertionFor(
-            symbol = symbol,
-            source = source,
-            selectionStart = start,
-            selectionEnd = end,
-        )
-        editText {
-            replace(start, end, insertion.text)
-            selection = TextRange(
-                insertion.selectionStart.coerceIn(0, length),
-                insertion.selectionEnd.coerceIn(0, length),
-            )
-        }
-    }
-
-    fun saveNow() {
-        saveJob?.cancel()
-        viewModelScope.launch {
-            // 退出、手动保存时整章核对一次：撤销、输入法直改这类没被增量捕获的改动在这里补齐
-            val text = textState.text.toString()
-            if (!document.matches(text)) {
-                document.reset(text)
-                _wordCount.value = document.totalWords
-            }
-            persist()
-        }
-    }
-
-    /**
-     * 按设置整理正文：忽略行内软换行，依据句末标点重新断段，光标停在整理前所在的同一句话。
-     */
-    fun formatParagraphs(settings: ParagraphFormatSettings): ParagraphFormatOutcome {
-        val current = textState.text.toString()
-        if (current.isEmpty()) return ParagraphFormatOutcome.Empty
-        val caret = textState.selection.end
-        val output: ParagraphFormatOutput = ParagraphFormatter.format(
-            source = current,
-            caret = caret,
-            breakMarks = settings.breakMarks,
-            indent = settings.indent,
-            // 段间空行由显示层插入（跟段首缩进一样删不掉），正文里不再物理写空行。
-            blankLine = false,
-        )
-        if (output.text == current) return ParagraphFormatOutcome.Unchanged
-        replaceWholeText(output.text, output.cursor)
-        refreshMatches()
-        return ParagraphFormatOutcome.Applied
-    }
-
-    // ---- 查找替换 ----
-
-    fun setFindQuery(query: String) {
-        _findQuery.value = query
-        scheduleMatchRefresh()
-    }
-
-    fun setCaseSensitive(caseSensitive: Boolean) {
-        _caseSensitive.value = caseSensitive
-        scheduleMatchRefresh()
-    }
-
-    /**
-     * 查找面板开合。
-     *
-     * 面板没展开时正文里敲字不该付任何全文检索成本，命中列表与当前命中一并清空；
-     * 展开时立刻算一次，之后随输入去抖刷新。
-     */
-    fun setFindPanelVisible(visible: Boolean) {
-        if (findPanelVisible == visible) return
-        findPanelVisible = visible
-        matchJob?.cancel()
-        if (visible) {
-            refreshMatches()
-        } else {
-            _matches.value = FindMatches.Empty
-            _activeMatchIndex.value = -1
-        }
-    }
-
-    /** 去抖刷新命中：连打时只按最后一次文本检索一遍。 */
-    private fun scheduleMatchRefresh() {
-        matchJob?.cancel()
-        matchJob = viewModelScope.launch {
-            delay(MATCH_REFRESH_DELAY_MS)
-            refreshMatches()
-        }
-    }
-
-    fun refreshMatches() {
-        val query = _findQuery.value
-        if (query.isEmpty()) {
-            _matches.value = FindMatches.Empty
-            _activeMatchIndex.value = -1
+    private fun scheduleAutoSave() {
+        if (!document.hasDirty) {
+            saveJob?.cancel()
+            _saveState.value = SaveState.Saved
             return
         }
-        val found = FindReplaceEngine.findAll(textState.text, query, _caseSensitive.value)
-        _matches.value = found
-        val current = _activeMatchIndex.value
-        _activeMatchIndex.value = when {
-            found.matches.isEmpty() -> -1
-            current in found.matches.indices -> current
-            else -> -1
+        _saveState.value = SaveState.Pending
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(AUTO_SAVE_DELAY_MS)
+            persist()
         }
-    }
-
-    /** 选中的当前命中，供高亮与滚动使用。 */
-    fun activeMatch(): FindMatch? {
-        val index = _activeMatchIndex.value
-        val list = _matches.value.matches
-        return if (index in list.indices) list[index] else null
-    }
-
-    /** 跳到下一处命中，返回该命中以便界面滚动到可见位置。 */
-    fun moveToNextMatch(): FindMatch? {
-        val list = _matches.value.matches
-        if (list.isEmpty()) return null
-        val nextIndex = (_activeMatchIndex.value + 1).coerceIn(0, list.lastIndex)
-        return selectMatch(nextIndex)
-    }
-
-    /** 跳到上一处命中。 */
-    fun moveToPreviousMatch(): FindMatch? {
-        val list = _matches.value.matches
-        if (list.isEmpty()) return null
-        val current = _activeMatchIndex.value
-        val previousIndex = if (current <= 0) list.lastIndex else current - 1
-        return selectMatch(previousIndex)
-    }
-
-    private fun selectMatch(index: Int): FindMatch? {
-        val list = _matches.value.matches
-        if (index !in list.indices) return null
-        val match = list[index]
-        editText { selection = TextRange(match.start, match.end) }
-        _activeMatchIndex.value = index
-        return match
-    }
-
-    /**
-     * 程序化整章改写：一次性换掉正文并把块模型对齐。
-     *
-     * 整理段落、替换全部这类操作本来就是整章级改写，直接重建块比逐块比对更省，
-     * 也免去撤销回去时块模型与正文长歪。
-     */
-    private fun replaceWholeText(text: String, caret: Int) {
-        suppressReconcile = true
-        try {
-            editText {
-                replace(0, length, text)
-                selection = TextRange(caret.coerceIn(0, length))
-            }
-            document.reset(text)
-            _wordCount.value = document.totalWords
-        } finally {
-            suppressReconcile = false
-        }
-        scheduleAutoSave()
-    }
-
-    /** 替换当前选中的命中。 */
-    fun replaceCurrent(replacement: String): Boolean {
-        val match = activeMatch() ?: return false
-        val current = textState.text.toString()
-        val (newText, caret) = FindReplaceEngine.replaceOne(current, match, replacement)
-        replaceWholeText(newText, caret)
-        _activeMatchIndex.value = -1
-        refreshMatches()
-        return true
-    }
-
-    /** 替换全部命中，返回替换处数。 */
-    fun replaceAll(replacement: String): Int {
-        val query = _findQuery.value
-        if (query.isEmpty()) return 0
-        val current = textState.text.toString()
-        val found = FindReplaceEngine.findAll(current, query, _caseSensitive.value)
-        if (found.matches.isEmpty()) return 0
-        val replaced = FindReplaceEngine.replaceAll(
-            text = current,
-            query = query,
-            replacement = replacement,
-            caseSensitive = _caseSensitive.value,
-            matches = found,
-        ) ?: return 0
-        replaceWholeText(replaced, 0)
-        _activeMatchIndex.value = -1
-        refreshMatches()
-        return found.count
-    }
-
-    // ---- 行级操作 ----
-
-    /** 选中光标所在整行，当前行为空行时不改变选区。 */
-    fun selectCurrentLine(): Boolean {
-        val current = textState.text.toString()
-        val range = LineEditingEngine.currentLineSelection(current, textState.selection.end) ?: return false
-        editText { selection = TextRange(range.first, range.last + 1) }
-        return true
-    }
-
-    /** 删除光标所在整行，光标落到删除位置。 */
-    fun deleteCurrentLine(): Boolean {
-        val current = textState.text.toString()
-        val result = LineEditingEngine.deleteLine(current, textState.selection.end) ?: return false
-        replaceWholeText(result.text, result.cursor)
-        refreshMatches()
-        return true
-    }
-
-    /** 整行上移或下移一行，已在首行或末行时返回 false。 */
-    fun moveCurrentLine(up: Boolean): Boolean {
-        val current = textState.text.toString()
-        val result = LineEditingEngine.moveLine(current, textState.selection.end, up) ?: return false
-        replaceWholeText(result.text, result.cursor)
-        refreshMatches()
-        return true
-    }
-
-    /** 恢复上次退出时的光标位置。 */
-    fun restoreCursor(cursor: Int) {
-        val max = textState.text.length
-        editText { selection = TextRange(cursor.coerceIn(0, max)) }
     }
 
     private suspend fun persist() {
@@ -654,8 +916,8 @@ class EditorViewModel(
     /**
      * 保存正文：只写脏块，章节行只补字数与时间。
      *
-     * 块化之前这里每次自动保存都比较并回写整章 content，千万字章节等于每按几下键
-     * 就写几十兆；现在一次输入通常只脏一到两块，写库成本与章节总字数无关。
+     * 一次输入通常只脏一到两块，写库成本与章节总字数无关；块模型就是正文的唯一真相，
+     * 这里不再有「整章文本 vs 模型」的核对，也就不会因为核对失败把改动整章重写一遍。
      */
     private suspend fun persistLocked() {
         writeMutex.withLock {
@@ -668,7 +930,6 @@ class EditorViewModel(
             val now = System.currentTimeMillis()
             val newWordCount = document.totalWords
             val batch = document.takeBatch()
-            // 只把动过的块写回块表：常规输入一到两块，单次写库成本与章节总字数无关
             withContext(Dispatchers.IO) { blocks.persist(chapterId, batch) }
             // 写库期间又被改过的块重新标脏，下一轮自动保存接着写
             val pending = document.applyBatch(batch)
@@ -702,10 +963,14 @@ class EditorViewModel(
     }
 
     private companion object {
-        /** 块模型跟不上改动时，等输入停下这么久再整章重建，避开连续输入。 */
-        const val RESYNC_DELAY_MS = 450L
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
         const val MATCH_REFRESH_DELAY_MS = 200L
+
+        /** 撤销栈上限：一次写作会话里够用，也不让内存随按键无限涨。 */
+        const val UNDO_LIMIT = 400
+
+        /** 两次改动间隔在这以内才并成一步撤销：续写手速内算同一句话。 */
+        const val UNDO_MERGE_MS = 600L
     }
 }
