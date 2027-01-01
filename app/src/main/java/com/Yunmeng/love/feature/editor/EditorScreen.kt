@@ -619,6 +619,20 @@ fun EditorScreen(
                 )
             }
 
+            // 状态栏那一条（书名行上方那块空带）用不透明同色块压在最上面，和章节编辑器顶栏
+            // 顶部完全一样：顶栏/书名行自身的 elevation 投影会向上溢出到这条空带里，露出一道
+            // 横向阴影，顶部就融不进背景。编辑器顶栏是靠「顶栏画完再盖一层同色块」压掉的，
+            // 这里把那层盖块提到面板之上、按屏幕坐标整条盖住，绘制顺序在面板与书名行之后，
+            // 不受面板裁剪影响，顶部只剩背景色，只留书名行底部那一道阴影。
+            if (statusBarTop > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(statusBarTop)
+                        .background(MaterialTheme.colorScheme.surface),
+                )
+            }
             }
         },
     ) {
