@@ -154,6 +154,11 @@ fun EditorChapterDrawer(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    // 列表压到书名行下面再画：书名行那层 8dp 投影是向下投的，只有书名行
+                    // 后画（层级高于列表）时，这道阴影才落在章节列表首行之上看得见。
+                    // 之前把 zIndex 挂在书名行组件传进去的 modifier 上没起作用——它落在组件
+                    // 内部的 Surface 上，对列表这个兄弟节点无效，列表照样盖掉了这道阴影。
+                    .zIndex(-1f)
                     .fillMaxWidth()
                     .weight(1f)
                     // 长按整行才开始排序：按下先归列表滚动，超过长按时长才转成拖动
