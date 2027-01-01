@@ -2,6 +2,7 @@ package com.Yunmeng.love.feature.editor
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +98,22 @@ private val ChapterDragAutoScrollStep = 6.dp
 private const val ChapterDragHapticIntervalMillis = 70L
 
 /**
+ * 落位改判的滞回带。
+ *
+ * 指针正好压在两行交界处时，手指一两像素的浮动就会让命中的行在上下两行之间来回翻，
+ * 目标槽位跟着来回改，整列让位的行就在「让」和「回来」之间反复跳——这是最容易被看成
+ * 晃动闪烁的一处。改判必须越过当前目标行的边界这么远才算数，交界附近的小抖动直接被吃掉。
+ */
+private val ChapterDragHysteresis = 10.dp
+
+/**
+ * 指针贴到边缘之后，等这么久才开始让列表滚。
+ *
+ * 快速划过边缘、或者只是把某一行往边上带一下就松手，不该让列表跟着跑一段。
+ */
+private const val ChapterDragAutoScrollDelayNanos = 80_000_000L
+
+/**
  * 编辑器右侧滑出的章节目录栏。
  *
  * 样式与顶部工具栏同一套：直角、surface 同色、无圆角色块，标题行照 KakuyomuCompactTopBar
@@ -147,7 +164,10 @@ fun EditorChapterDrawer(
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var draggingId by remember { mutableStateOf(-1L) }
     var dragTargetIndex by remember { mutableIntStateOf(-1) }
-    var dragStartY by remember { mutableStateOf(0f) }
+    // 被拖行当前相对自己布局位置的位移（像素）。跟手与边缘滚动补偿都只改这一个值。
+    // 之前用「指针位 - 起点位」现算平移量、滚动时去改起点位做补偿，一帧内要写两处状态，
+    // 两笔写入不保证同时可见，绘制那一帧会拿到半新半旧的组合，行看着就是抖一下。
+    var dragTranslateY by remember { mutableStateOf(0f) }
     var dragPointerY by remember { mutableStateOf(0f) }
     var dragStepPx by remember { mutableStateOf(0f) }
 
@@ -168,12 +188,20 @@ fun EditorChapterDrawer(
         if (items.isEmpty()) return -1
         val lastIndex = latestChapters.value.lastIndex.coerceAtLeast(0)
         // 章节列表只装章节，没有额外的末端占位项，落位直接夹回真实的章节下标
-        items.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let {
-            return it.index.coerceIn(0, lastIndex)
-        }
+        val hit = items.firstOrNull { y >= it.offset && y < it.offset + it.size }
         // 指针越过首行/末行时贴边落位，避免拖出列表就丢掉目标
-        val edge = if (y < items.first().offset) items.first().index else items.last().index
-        return edge.coerceIn(0, lastIndex)
+        val raw = (hit?.index ?: if (y < items.first().offset) items.first().index else items.last().index)
+            .coerceIn(0, lastIndex)
+        // 还没有目标（刚拎起来）时直接采用；已经有一个目标之后，改判要越过它的边界一段才算数，
+        // 交界处一两像素的浮动不会让目标来回翻，让位的那些行就不会自己一上一下地跳。
+        val current = dragTargetIndex
+        if (current < 0 || raw == current) return raw
+        val currentItem = items.firstOrNull { it.index == current } ?: return raw
+        val hysteresisPx = with(density) { ChapterDragHysteresis.toPx() }
+        val movingDown = raw > current
+        val boundary = if (movingDown) currentItem.offset + currentItem.size else currentItem.offset
+        val crossed = if (movingDown) y > boundary + hysteresisPx else y < boundary - hysteresisPx
+        return if (crossed) raw else current
     }
 
     // 落位只在指针下的行换了的时候才更新一次；跨过一行给一次很轻的反馈，
@@ -195,7 +223,7 @@ fun EditorChapterDrawer(
         draggingIndex = -1
         draggingId = -1L
         dragTargetIndex = -1
-        dragStartY = 0f
+        dragTranslateY = 0f
         dragPointerY = 0f
         dragStepPx = 0f
         settlingId = -1L
@@ -203,6 +231,10 @@ fun EditorChapterDrawer(
     }
 
     // 松手：先把目标顺序交给 ViewModel 去落库，视觉上原地钉住不再动，等新顺序生效再收尾。
+    // 钉住的位置不是手指最后停的地方，而是目标槽位：之前是保持在指针处等新顺序推上来，
+    // 中间隔着几十毫秒的「悬空」再被拽到槽位，这一下才最像闪。当场把位移校成
+    // 「目标行的位置 - 自己原来的位置」，行直接停在它将要落进去的槽位上；
+    // 新顺序一到，布局位置本来就到了这个槽位，位移清零与换位在同一帧，视觉是接上的。
     fun settleDrag() {
         val from = draggingIndex
         val to = dragTargetIndex
@@ -214,6 +246,16 @@ fun EditorChapterDrawer(
         if (from > last || to > last) {
             resetDrag()
             return
+        }
+        val info = listState.layoutInfo
+        val startOffset = info.visibleItemsInfo.firstOrNull { it.index == from }?.offset
+        val targetOffset = info.visibleItemsInfo.firstOrNull { it.index == to }?.offset
+        dragTranslateY = if (startOffset != null && targetOffset != null) {
+            // 两端都还看得见就按实测位置对齐顶边，行高不等（章节名折行）也不会错位
+            (targetOffset - startOffset).toFloat()
+        } else {
+            // 目标行已经滚出视口时按让位步长估算，至少不会缩回原位
+            (to - from) * dragStepPx
         }
         settlingId = draggingId
         settlingFrom = from
@@ -229,11 +271,22 @@ fun EditorChapterDrawer(
         if (landed < 0 || landed == settlingFrom) return@LaunchedEffect
         val info = listState.layoutInfo
         val visible = info.visibleItemsInfo.firstOrNull { it.index == landed }
-        val fullyVisible = visible != null &&
-            visible.offset >= info.viewportStartOffset &&
-            visible.offset + visible.size <= info.viewportEndOffset
         resetDrag()
-        if (!fullyVisible) listState.animateScrollToItem(landed)
+        // 落位那一行卡在视口边上时（边缘自动滚过之后常见）把它补齐进来看得见就行。
+        // 这里以前一律 animateScrollToItem，等于把这行顶到列表最上面：本来只差几像素，
+        // 松手瞬间列表也要整段滑一下，那一下突兀的滑动很扎眼。改成只补最短的距离。
+        val shortfall = when {
+            visible == null -> 0
+            visible.offset < info.viewportStartOffset -> visible.offset - info.viewportStartOffset
+            visible.offset + visible.size > info.viewportEndOffset ->
+                visible.offset + visible.size - info.viewportEndOffset
+            else -> 0
+        }
+        when {
+            // 整行都滚没了，只能按槽位把它拉回来
+            visible == null -> listState.animateScrollToItem(landed)
+            shortfall != 0 -> listState.animateScrollBy(shortfall.toFloat())
+        }
     }
 
     // 落库失败或顺序没变化时的兜底：最多钉 800ms，之后无条件收尾，不让列表卡在过渡态。
@@ -252,13 +305,17 @@ fun EditorChapterDrawer(
     // 指针贴到列表上下边缘就让列表自己滚：章节多到一屏放不下时，只靠手指是拖不到屏幕外那几章的。
     // 滚动只在「被拖行本身还在可见项里」的时候做——它的原槽位一旦被滚出视口，LazyColumn 会把这一行
     // 回收掉，拎起来的那一行就凭空消失。拿这个条件当天然的刹车：既能把后面的章节一段段滚进视野，
-    // 又不会把被拖行弄丢。列表滚了多少，起点基准就反向补多少，拖行才始终黏在手指下面。
-    LaunchedEffect(draggingId) {
-        if (draggingId < 0L) return@LaunchedEffect
+    // 又不会把被拖行弄丢。列表滚了多少，就给拖行的位移补回多少，拖行才始终黏在手指下面。
+    LaunchedEffect(draggingId, settlingId) {
+        // 松手之后（settlingId 已置）立刻停手：这时指针多半还压在边缘区里，
+        // 继续滚会让列表在等落库的那几十毫秒里接着往下跑，看上去就是松开手指列表自己还在动。
+        if (draggingId < 0L || settlingId >= 0L) return@LaunchedEffect
         val edgePx = with(density) { ChapterDragAutoScrollEdge.toPx() }
         val maxStepPx = with(density) { ChapterDragAutoScrollStep.toPx() }
+        var edgeSince = -1L
         while (true) {
-            withFrameNanos { }
+            // 取当帧时间戳，用来算贴边已经按住多久
+            val frame = withFrameNanos { it }
             val info = listState.layoutInfo
             val viewportHeight = info.viewportSize.height
             if (viewportHeight <= 0) continue
@@ -270,11 +327,19 @@ fun EditorChapterDrawer(
                     maxStepPx * ((y - (viewportHeight - edgePx)) / edgePx).coerceIn(0f, 1f)
                 else -> 0f
             }
-            if (step == 0f) continue
+            if (step == 0f) {
+                edgeSince = -1L
+                continue
+            }
+            // 贴边先按住一小会儿：快速擦过边缘不该让列表跟着窜
+            if (edgeSince < 0L) edgeSince = frame
+            if (frame - edgeSince < ChapterDragAutoScrollDelayNanos) continue
             if (info.visibleItemsInfo.none { it.index == draggingIndex }) continue
             val scrolled = listState.scrollBy(step)
             if (scrolled != 0f) {
-                dragStartY -= scrolled
+                // 列表往上滚了 scrolled，行的布局位置就上移了这么多，位移补回同样的量，
+                // 行在屏幕上才纹丝不动地黏在手指下面
+                dragTranslateY += scrolled
                 // 列表滚过之后指针底下换了一行，落位要跟着重算，否则松手插到旧位置去
                 updateDragTarget(dragPointerY)
             }
@@ -346,7 +411,7 @@ fun EditorChapterDrawer(
                                     draggingIndex = hit.index
                                     draggingId = current.getOrNull(hit.index)?.id ?: -1L
                                     dragTargetIndex = hit.index
-                                    dragStartY = offset.y
+                                    dragTranslateY = 0f
                                     dragPointerY = offset.y
                                     dragStepPx = hit.size.toFloat()
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -356,6 +421,7 @@ fun EditorChapterDrawer(
                                 if (draggingIndex >= 0) {
                                     change.consume()
                                     dragPointerY += amount.y
+                                    dragTranslateY += amount.y
                                     updateDragTarget(dragPointerY)
                                 }
                             },
@@ -378,7 +444,7 @@ fun EditorChapterDrawer(
                         dragTranslationProvider = {
                             when {
                                 draggingIndex < 0 -> 0f
-                                index == draggingIndex -> dragPointerY - dragStartY
+                                index == draggingIndex -> dragTranslateY
                                 index > draggingIndex && index <= dragTargetIndex -> -dragStepPx
                                 index < draggingIndex && index >= dragTargetIndex -> dragStepPx
                                 else -> 0f
