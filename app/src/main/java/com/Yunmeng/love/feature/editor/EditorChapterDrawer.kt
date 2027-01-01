@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -33,10 +32,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -126,6 +128,12 @@ fun EditorChapterDrawer(
     var dragPointerY by remember { mutableStateOf(0f) }
     var dragStepPx by remember { mutableStateOf(0f) }
 
+    // 拖动回调要读「当下」的章节顺序：pointerInput 的闭包只在 key（章节数）变化时重建，
+    // 列表内容变了而数量没变时，闭包里引用的 chapters 还是首次组合那一份旧列表，
+    // 长按命中的下标套到 id 上就落到别的章节去（按住第 9 章却第 6 章浮起来）。
+    // 统一从这个状态读最新顺序。
+    val latestChapters = rememberUpdatedState(chapters)
+
     // 松手之后、新顺序推上来之前的过渡态：拖行保持停在目标槽位、其余行保持让位，
     // 等 ViewModel 把重排后的顺序发过来再一次性收尾。直接复位会先弹回原位再被重排，
     // 中间那一两帧回弹就是「晃一下」的来源。
@@ -135,13 +143,14 @@ fun EditorChapterDrawer(
     fun indexAtPointer(y: Float): Int {
         val items = listState.layoutInfo.visibleItemsInfo
         if (items.isEmpty()) return -1
+        val lastIndex = latestChapters.value.lastIndex.coerceAtLeast(0)
         // 章节列表只装章节，没有额外的末端占位项，落位直接夹回真实的章节下标
         items.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let {
-            return it.index.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+            return it.index.coerceIn(0, lastIndex)
         }
         // 指针越过首行/末行时贴边落位，避免拖出列表就丢掉目标
         val edge = if (y < items.first().offset) items.first().index else items.last().index
-        return edge.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+        return edge.coerceIn(0, lastIndex)
     }
 
     fun resetDrag() {
@@ -159,11 +168,12 @@ fun EditorChapterDrawer(
     fun settleDrag() {
         val from = draggingIndex
         val to = dragTargetIndex
+        val last = latestChapters.value.lastIndex
         if (from < 0 || to < 0 || from == to) {
             resetDrag()
             return
         }
-        if (from > chapters.lastIndex || to > chapters.lastIndex) {
+        if (from > last || to > last) {
             resetDrag()
             return
         }
@@ -239,15 +249,16 @@ fun EditorChapterDrawer(
                     .pointerInput(chapters.size) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { offset ->
+                                val current = latestChapters.value
                                 val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
                                     offset.y.toInt() in item.offset until (item.offset + item.size)
                                 }
-                                if (hit != null && hit.index <= chapters.lastIndex) {
+                                if (hit != null && hit.index <= current.lastIndex) {
                                     // 新的一次拖动直接覆盖上一次的过渡态，避免旧收尾把新拖动清掉
                                     settlingId = -1L
                                     settlingFrom = -1
                                     draggingIndex = hit.index
-                                    draggingId = chapters.getOrNull(hit.index)?.id ?: -1L
+                                    draggingId = current.getOrNull(hit.index)?.id ?: -1L
                                     dragTargetIndex = hit.index
                                     dragStartY = offset.y
                                     dragPointerY = offset.y
@@ -329,7 +340,21 @@ private fun ChapterDirectoryRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // 行和它下面那条阴影带一起搬：拖动时阴影跟着行走，不会留在原位
-                .graphicsLayer { translationY = dragTranslationProvider() },
+                .graphicsLayer { translationY = dragTranslationProvider() }
+                // 末章底部那条渐隐暗带画在行下沿之外，不占布局高度：
+                // 所有章节行等高，拖动让位步长（实测行高）与实际行距一致，跨章拖动不累积误差。
+                .drawWithContent {
+                    drawContent()
+                    if (showBottomShadow) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(shadowTop, shadowTop.copy(alpha = 0f)),
+                            ),
+                            topLeft = Offset(0f, size.height),
+                            size = Size(size.width, ChapterRowShadowHeight.toPx()),
+                        )
+                    }
+                },
         ) {
             Surface(
                 modifier = Modifier
@@ -390,27 +415,6 @@ private fun ChapterDirectoryRow(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 只有末章静止时才占这 8dp：其余章节平时不画、也不撑高，行距与原来一致
-                    .then(
-                        if (showBottomShadow) {
-                            Modifier.height(ChapterRowShadowHeight)
-                        } else {
-                            Modifier.height(0.dp)
-                        }
-                    )
-                    .drawBehind {
-                        if (showBottomShadow) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(shadowTop, shadowTop.copy(alpha = 0f)),
-                                ),
-                            )
-                        }
-                    },
-            )
         }
     }
 }
