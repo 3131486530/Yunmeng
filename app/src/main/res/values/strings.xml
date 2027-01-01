@@ -474,6 +474,7 @@
     <string name="editor_line_move_edge">已经到头了</string>
     <string name="editor_symbol_bar">符号栏</string>
     <string name="editor_bracket_exit">双符号回车跳出</string>
+    <string name="editor_hide_status_bar">隐藏手机状态栏</string>
     <string name="editor_title_undo">撤销标题修改</string>
     <string name="editor_title_redo">重做标题修改</string>
     <string name="editor_title_commit">保存标题</string>

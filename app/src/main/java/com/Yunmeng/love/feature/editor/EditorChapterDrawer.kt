@@ -114,8 +114,11 @@ fun EditorChapterDrawer(
     Column(modifier = modifier.fillMaxSize()) {
         // 标题行照顶部工具栏：同样的 surface 底、8dp 阴影、直角，右侧只放一个图标动作。
         // 底铺到屏幕最顶，内容只避开状态栏，和章节编辑器顶栏一样与状态栏连成一体。
+        // 下面的章节列表每一项都是不透明底色，同层按顺序绘制会把标题行底部的 8dp 阴影整个盖掉，
+        // 所以这里把标题行提到列表之上绘制，底部阴影才和章节编辑器顶栏底部完全一致。
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().zIndex(2f),
+            shape = RectangleShape,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 0.dp,

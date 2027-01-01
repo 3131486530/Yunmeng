@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
@@ -102,6 +103,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -126,6 +128,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -182,8 +185,14 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
@@ -405,6 +414,31 @@ fun EditorScreen(
     // 输入与快捷栏设置先订阅，段落缩进的字数额要跟着它走
     val inputSettings by editorPreferences.inputSettings
         .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
+    // 隐藏手机状态栏只改窗口这一层：系统栏隐藏后 insets 里的状态栏高度变 0，
+    // 正文、顶栏、侧滑栏各自避让的那条空白自动消失，内容顶到屏幕最上沿。
+    // 离开编辑器必须把状态栏还回去，否则其它页面也会没有时间、电量这些图标。
+    val editorView = LocalView.current
+    val editorWindow = remember(editorView) { editorView.context.findEditorActivity()?.window }
+    DisposableEffect(editorWindow) {
+        onDispose {
+            editorWindow?.let { window ->
+                WindowCompat.getInsetsController(window, editorView)
+                    .show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+    }
+    LaunchedEffect(editorWindow, inputSettings.hideSystemStatusBar) {
+        val window = editorWindow ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, editorView)
+        // 下滑临时呼出的行为保持系统默认，用户想看一眼系统栏照样能拉下来
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (inputSettings.hideSystemStatusBar) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
     val quickActions by editorPreferences.quickActions
         .collectAsStateWithLifecycle(initialValue = EditorQuickAction.DEFAULT_ORDER)
     val appContext = LocalContext.current
@@ -753,7 +787,7 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setFocusMode(enabled) }
                                     },
                                     text = { Text(stringResource(R.string.editor_focus_mode)) },
-                                    shape = ExpressiveMenuItemShape(0, 3),
+                                    shape = ExpressiveMenuItemShape(0, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.CenterFocusStrong,
@@ -768,7 +802,7 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setSymbolBarVisible(visible) }
                                     },
                                     text = { Text(stringResource(R.string.editor_symbol_bar)) },
-                                    shape = ExpressiveMenuItemShape(1, 3),
+                                    shape = ExpressiveMenuItemShape(1, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Keyboard,
@@ -783,10 +817,25 @@ fun EditorScreen(
                                         scope.launch { editorPreferences.setBracketEnterExit(enabled) }
                                     },
                                     text = { Text(stringResource(R.string.editor_bracket_exit)) },
-                                    shape = ExpressiveMenuItemShape(2, 3),
+                                    shape = ExpressiveMenuItemShape(2, 4),
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.KeyboardReturn,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                                ExpressiveMenuSwitchItem(
+                                    checked = inputSettings.hideSystemStatusBar,
+                                    onCheckedChange = { hidden ->
+                                        scope.launch { editorPreferences.setHideSystemStatusBar(hidden) }
+                                    },
+                                    text = { Text(stringResource(R.string.editor_hide_status_bar)) },
+                                    shape = ExpressiveMenuItemShape(3, 4),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.VisibilityOff,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -1039,3 +1088,9 @@ fun EditorScreen(
 
 }
 
+/** 从 Compose 拿到的 Context 往上找宿主 Activity：隐藏系统状态栏要落到窗口这一层。 */
+private tailrec fun Context.findEditorActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findEditorActivity()
+    else -> null
+}

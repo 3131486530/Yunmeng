@@ -266,6 +266,9 @@ private val KEY_INPUT_INDENT_UNIT = intPreferencesKey("editor_input_indent_unit_
 
 /** 正文下方符号栏是否常驻。 */
 private val KEY_SYMBOL_BAR = booleanPreferencesKey("editor_symbol_bar_visible_v2")
+
+/** 编辑器内是否隐藏手机状态栏。 */
+private val KEY_HIDE_SYSTEM_STATUS_BAR = booleanPreferencesKey("editor_hide_system_status_bar")
 private val KEY_FOCUS_MODE = booleanPreferencesKey("editor_focus_mode_enabled")
 private val KEY_CHAPTER_HEADER = booleanPreferencesKey("editor_chapter_header_visible")
 private val KEY_CHAPTER_HEADER_COLOR = stringPreferencesKey("editor_chapter_header_color")
@@ -301,6 +304,8 @@ class EditorPreferences(private val context: Context) {
                 ?: EditorInputSettings.DEFAULT_BRACKET_ENTER_EXIT_ENABLED,
             symbolBarVisible = prefs[KEY_SYMBOL_BAR]
                 ?: EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE,
+            hideSystemStatusBar = prefs[KEY_HIDE_SYSTEM_STATUS_BAR]
+                ?: EditorInputSettings.DEFAULT_HIDE_SYSTEM_STATUS_BAR,
         )
     }
 
@@ -590,6 +595,11 @@ class EditorPreferences(private val context: Context) {
         context.editorDataStore.edit { prefs -> prefs[KEY_SYMBOL_BAR] = visible }
     }
 
+    /** 编辑器内隐藏或恢复手机状态栏。 */
+    suspend fun setHideSystemStatusBar(hidden: Boolean) {
+        context.editorDataStore.edit { prefs -> prefs[KEY_HIDE_SYSTEM_STATUS_BAR] = hidden }
+    }
+
     /** 增加或移除快捷功能栏里的一项，立即持久化。 */
     suspend fun setQuickActionEnabled(action: EditorQuickAction, enabled: Boolean) {
         context.editorDataStore.edit { prefs ->
@@ -651,6 +661,7 @@ class EditorPreferences(private val context: Context) {
             prefs[KEY_INPUT_INDENT_UNIT] =
                 EditorInputSettings.INDENT_UNITS.indexOf(EditorInputSettings.DEFAULT_INDENT_UNIT)
             prefs[KEY_SYMBOL_BAR] = EditorInputSettings.DEFAULT_SYMBOL_BAR_VISIBLE
+            prefs[KEY_HIDE_SYSTEM_STATUS_BAR] = EditorInputSettings.DEFAULT_HIDE_SYSTEM_STATUS_BAR
             prefs.remove(KEY_QUICK_ACTIONS)
         }
     }

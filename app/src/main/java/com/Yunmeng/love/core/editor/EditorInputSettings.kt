@@ -35,6 +35,12 @@ data class EditorInputSettings(
      * 否则删一下只会掉一行空白、光标仍停在空行上。
      */
     val paragraphStartBackspaceEnabled: Boolean = DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED,
+    /**
+     * 编辑器内是否隐藏手机状态栏（时间、网络、Wi-Fi、电量等系统图标）。
+     *
+     * 只改窗口这一层的系统栏可见性，进入编辑器默认隐藏，退出编辑器立即恢复。
+     */
+    val hideSystemStatusBar: Boolean = DEFAULT_HIDE_SYSTEM_STATUS_BAR,
 ) {
     /** 当前缩进单位是否为空，为空表示关闭自动首行缩进。 */
     val hasIndentUnit: Boolean get() = indentUnit.isNotEmpty()
@@ -45,6 +51,7 @@ data class EditorInputSettings(
         const val DEFAULT_DISPLAY_FIRST_LINE_INDENT = false
         const val DEFAULT_SYMBOL_BAR_VISIBLE = true
         const val DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED = true
+        const val DEFAULT_HIDE_SYSTEM_STATUS_BAR = true
 
         /** 中文写作的首行缩进习惯是两个全角空格。 */
         const val DEFAULT_INDENT_UNIT = "\u3000\u3000"
