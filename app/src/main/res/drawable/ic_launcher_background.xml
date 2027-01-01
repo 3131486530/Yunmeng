@@ -6,7 +6,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 底色：粉到淡紫的斜向渐变，和图标里的发色同色系 -->
+    <!-- 底色：冰蓝到浅青的斜向渐变，和雷姆那一头蓝发同一个色系 -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,14 +15,14 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:color="#FFFFDEEC" android:offset="0" />
-                <item android:color="#FFFFF6FA" android:offset="0.55" />
-                <item android:color="#FFEEE2FF" android:offset="1" />
+                <item android:color="#FFBADEEC" android:offset="0" />
+                <item android:color="#FFEEF7FF" android:offset="0.55" />
+                <item android:color="#FFA6CAF2" android:offset="1" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 背景星点：只在安全区内，圆形裁切时不会被切掉 -->
+    <!-- 背景雪点：只在安全区内，圆形裁切时不会被切掉 -->
     <path
         android:fillColor="#CCFFFFFF"
         android:pathData="M15.8,23.2a1.7,1.7 0 1,0 0,3.4a1.7,1.7 0 1,0 0,-3.4z" />
@@ -35,4 +35,10 @@
     <path
         android:fillColor="#BFFFFFFF"
         android:pathData="M87.0,76.5a1.5,1.5 0 1,0 0,3.0a1.5,1.5 0 1,0 0,-3.0z" />
+    <path
+        android:fillColor="#CCD6ECFF"
+        android:pathData="M95.5,53.6a1.0,1.0 0 1,0 0,2.0a1.0,1.0 0 1,0 0,-2.0z" />
+    <path
+        android:fillColor="#CCD6ECFF"
+        android:pathData="M11.6,50.6a0.9,0.9 0 1,0 0,1.8a0.9,0.9 0 1,0 0,-1.8z" />
 </vector>

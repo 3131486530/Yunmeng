@@ -49,6 +49,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.statusBarKeepHeight
+import kotlinx.coroutines.delay
 
 /**
  * 目录里一行章节的最小行高。
@@ -102,12 +103,21 @@ fun EditorChapterDrawer(
         if (!fullyVisible) listState.scrollToItem(index)
     }
 
-    // 拖动期间只改这三个状态：被拖行下标、指针当前位置、目标插槽下标。全程不落库。
+    // 拖动期间只改这几个状态：被拖行下标、被拖行 id、指针当前位置、目标插槽下标。全程不落库。
+    // 拖行身份用 id 记而不是只用下标：松手落库后列表顺序会换一遍，下标跟着变，
+    // 只认下标的话重排后的那一帧会把别的行当成被拖行，看上去就是闪。
     var draggingIndex by remember { mutableIntStateOf(-1) }
+    var draggingId by remember { mutableStateOf(-1L) }
     var dragTargetIndex by remember { mutableIntStateOf(-1) }
     var dragStartY by remember { mutableStateOf(0f) }
     var dragPointerY by remember { mutableStateOf(0f) }
     var dragStepPx by remember { mutableStateOf(0f) }
+
+    // 松手之后、新顺序推上来之前的过渡态：拖行保持停在目标槽位、其余行保持让位，
+    // 等 ViewModel 把重排后的顺序发过来再一次性收尾。直接复位会先弹回原位再被重排，
+    // 中间那一两帧回弹就是「晃一下」的来源。
+    var settlingId by remember { mutableStateOf(-1L) }
+    var settlingFrom by remember { mutableIntStateOf(-1) }
 
     fun indexAtPointer(y: Float): Int {
         val items = listState.layoutInfo.visibleItemsInfo
@@ -123,19 +133,44 @@ fun EditorChapterDrawer(
 
     fun resetDrag() {
         draggingIndex = -1
+        draggingId = -1L
         dragTargetIndex = -1
         dragStartY = 0f
         dragPointerY = 0f
         dragStepPx = 0f
+        settlingId = -1L
+        settlingFrom = -1
     }
 
+    // 松手：先把目标顺序交给 ViewModel 去落库，视觉上原地钉住不再动，等新顺序生效再收尾。
     fun settleDrag() {
         val from = draggingIndex
         val to = dragTargetIndex
-        resetDrag()
-        if (from < 0 || to < 0 || from == to) return
-        if (from > chapters.lastIndex || to > chapters.lastIndex) return
+        if (from < 0 || to < 0 || from == to) {
+            resetDrag()
+            return
+        }
+        if (from > chapters.lastIndex || to > chapters.lastIndex) {
+            resetDrag()
+            return
+        }
+        settlingId = draggingId
+        settlingFrom = from
         onMoveChapter(from, to)
+    }
+
+    // 新顺序到位后收尾：被拖行已经落到新槽位，这时再把拖动位移清零，位置是接上的，看不出跳。
+    LaunchedEffect(chapters) {
+        if (settlingId < 0L) return@LaunchedEffect
+        val landed = chapters.indexOfFirst { it.id == settlingId }
+        if (landed >= 0 && landed != settlingFrom) resetDrag()
+    }
+
+    // 落库失败或顺序没变化时的兜底：最多钉 800ms，之后无条件收尾，不让列表卡在过渡态。
+    LaunchedEffect(settlingId, settlingFrom) {
+        if (settlingId < 0L) return@LaunchedEffect
+        delay(800L)
+        if (settlingId >= 0L) resetDrag()
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -195,7 +230,11 @@ fun EditorChapterDrawer(
                                     offset.y.toInt() in item.offset until (item.offset + item.size)
                                 }
                                 if (hit != null && hit.index <= chapters.lastIndex) {
+                                    // 新的一次拖动直接覆盖上一次的过渡态，避免旧收尾把新拖动清掉
+                                    settlingId = -1L
+                                    settlingFrom = -1
                                     draggingIndex = hit.index
+                                    draggingId = chapters.getOrNull(hit.index)?.id ?: -1L
                                     dragTargetIndex = hit.index
                                     dragStartY = offset.y
                                     dragPointerY = offset.y
@@ -221,7 +260,8 @@ fun EditorChapterDrawer(
                     ChapterDirectoryRow(
                         chapter = chapter,
                         isCurrent = chapter.id == currentChapterId,
-                        isDragging = index == draggingIndex,
+                        // 按 id 判定被拖行：顺序换过之后下标会变，id 不会
+                        isDragging = draggingId >= 0L && chapter.id == draggingId,
                         // 最底一章下沿要有一道和书名行同款的 8dp 分界阴影，只有末行带投影
                         isLast = index == chapters.lastIndex,
                         // 位移与让位都在绘制阶段算，拖动过程中不触发重组
@@ -265,10 +305,10 @@ private fun ChapterDirectoryRow(
             // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
             .heightIn(min = ChapterRowHeight)
             .zIndex(if (isDragging) 1f else 0f)
+            // 绘制阶段只搬位置：阴影、形状统一交给下面的 Surface，
+            // 两处都设会在拖动起落时叠出双层投影，看上去是行自己在闪。
             .graphicsLayer {
                 translationY = dragTranslationProvider()
-                shape = RectangleShape
-                shadowElevation = if (isDragging) 8.dp.toPx() else 0f
             },
         shape = RectangleShape,
         color = if (isCurrent) {

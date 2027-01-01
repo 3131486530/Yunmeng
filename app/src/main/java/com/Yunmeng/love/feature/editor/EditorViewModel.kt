@@ -38,12 +38,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
 enum class SaveState {
@@ -1375,9 +1378,28 @@ class EditorViewModel(
     val novel: StateFlow<NovelEntity?> = novelDao.observeById(novelId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
-    /** 侧滑目录里的章节列表：与创作台同源的查询，顺序即 position。 */
-    val chapters: StateFlow<List<ChapterEntity>> = chapterDao.observeByNovel(novelId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+    /**
+     * 拖动排序期间对外的顺序覆盖。
+     *
+     * 落库要把整批 position 先写进负数临时区再写 0..n（绕开唯一索引），Room 的查询流在每一次
+     * UPDATE 之后都会重新发射一版：那些「一半负数、一半旧值」的中间顺序会被逐帧推到侧滑栏上，
+     * 表现出来就是列表边拖边抖、松手后又抽一下。这里在落库前先把目标顺序钉住，写完整对齐后
+     * 再放开，对外只看到一次重排。
+     */
+    private val pendingOrderIds = MutableStateFlow<List<Long>?>(null)
+
+    /** 侧滑目录里的章节列表：与创作台同源的查询，顺序即 position；排序进行中按目标顺序输出。 */
+    val chapters: StateFlow<List<ChapterEntity>> =
+        combine(chapterDao.observeByNovel(novelId), pendingOrderIds) { list, order ->
+            if (order == null) {
+                list
+            } else {
+                val byId = list.associateBy { it.id }
+                val pinned = order.mapNotNull { byId[it] }
+                // 排序之外新冒出来的章节（并发新增、从回收站恢复）补在后面，不能因为钉顺序丢行
+                pinned + list.filter { it.id !in order }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     /**
      * 长按拖动后的落位：把第 fromIndex 章移动到 toIndex。
@@ -1400,27 +1422,40 @@ class EditorViewModel(
         val ids = ordered.map { it.id }
         val titles = ordered.map { it.title }
         viewModelScope.launch {
+            // 先把目标顺序钉住，中间那些半负半正的落库快照就不会漏到界面上
+            pendingOrderIds.value = ids
             val now = System.currentTimeMillis()
             var renamedCurrentTitle: String? = null
-            writeMutex.withLock {
-                ids.forEachIndexed { index, id ->
-                    chapterDao.updatePosition(id, ORDER_TEMP_BASE - index)
-                }
-                ids.forEachIndexed { index, id ->
-                    chapterDao.updatePosition(id, index)
-                }
-                // 只改标题序号这一列：走 updateTitle，不整行 update，正文快照列不会被空串覆盖
-                ids.forEachIndexed { index, id ->
-                    val renamed = ChapterTitleRule.renumberTitle(titles[index], index + 1)
-                    if (renamed != null) {
-                        chapterDao.updateTitle(id, renamed, now)
-                        if (id == chapterId) renamedCurrentTitle = renamed
+            try {
+                writeMutex.withLock {
+                    ids.forEachIndexed { index, id ->
+                        chapterDao.updatePosition(id, ORDER_TEMP_BASE - index)
+                    }
+                    ids.forEachIndexed { index, id ->
+                        chapterDao.updatePosition(id, index)
+                    }
+                    // 只改标题序号这一列：走 updateTitle，不整行 update，正文快照列不会被空串覆盖
+                    ids.forEachIndexed { index, id ->
+                        val renamed = ChapterTitleRule.renumberTitle(titles[index], index + 1)
+                        if (renamed != null) {
+                            chapterDao.updateTitle(id, renamed, now)
+                            if (id == chapterId) renamedCurrentTitle = renamed
+                        }
                     }
                 }
+                // 正在编辑的这一章若被改了序号，编辑器里的标题要跟着走，否则下次提交标题会把旧序号写回去
+                renamedCurrentTitle?.let { applyRenamedTitle(it, now) }
+                refreshNovelStats(now)
+            } finally {
+                // 等到数据库里真的排成目标顺序再放开覆盖：直接放开有可能读到写入途中的旧快照。
+                // 顺序对不上（并发删章等）时最多等 1.5 秒，超时也放开，不能让目录卡在覆盖态。
+                withTimeoutOrNull(1_500L) {
+                    chapterDao.observeByNovel(novelId).first { current ->
+                        current.map { it.id } == ids
+                    }
+                }
+                pendingOrderIds.value = null
             }
-            // 正在编辑的这一章若被改了序号，编辑器里的标题要跟着走，否则下次提交标题会把旧序号写回去
-            renamedCurrentTitle?.let { applyRenamedTitle(it, now) }
-            refreshNovelStats(now)
         }
     }
 
