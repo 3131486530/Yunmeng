@@ -207,6 +207,17 @@ class EditorDisplayTransformation(
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
+        // 排版与样式全都关闭时（无段首缩进、无自动空一行、无句首强调、无对话高亮、
+        // 无专注淡化、没有查找命中），显示文本与源文本逐字相同：这时连正文快照都不必取，
+        // 直接返回。以前无论开没开这些功能，每按一键都要先复制一份整段正文，
+        // 纯写字（关掉全部排版装饰）的用户等于白付一次全块拷贝。
+        val hasLayoutWork = firstLineIndentChars > 0 || autoBlankLine
+        val hasStyleWork = sentenceLeadStyle != null ||
+            (dialogueHighlight && dialogueColor.isSpecified) ||
+            (dimColor.isSpecified && focusRange != null && !focusRange.isEmpty) ||
+            matches.isNotEmpty()
+        if (!hasLayoutWork && !hasStyleWork) return
+
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，
         // 再经 map() 换算会二次叠加缩进偏移，表现为放大与着色整体后移若干字。

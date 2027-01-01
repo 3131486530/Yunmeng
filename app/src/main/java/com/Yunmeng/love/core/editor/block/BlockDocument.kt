@@ -3,17 +3,31 @@ package com.Yunmeng.love.core.editor.block
 import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
 import com.Yunmeng.love.core.text.TextMetrics
 
-/** 目标块长：一块约一到两屏，块内改动只重排这一块。 */
-const val BLOCK_TARGET_CHARS = 4096
+/**
+ * 目标块长：一块约一到两屏，块内改动只重排这一块。
+ *
+ * 这个数字直接决定每一次按键的成本上界：显示变换（逐段插入缩进与空行）、
+ * 整块排版、块内字数统计、块模型局部替换，全都是「与当前块长度成正比」的活。
+ * 5.13.144 之前取 4096、上限 8192，实际输入时活动块会长到八千字，
+ * 一次按键就要对八千字扫一遍变换再重排一遍，这是打字发涩的主因。
+ * 收到 1024 后同样的活少了四分之三，而一屏只看得下五百字上下，块数变多并不增加同屏组合量。
+ */
+const val BLOCK_TARGET_CHARS = 1024
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 8192
+const val BLOCK_MAX_CHARS = 2048
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
-const val BLOCK_MIN_CHARS = 1024
+const val BLOCK_MIN_CHARS = 256
 
-/** 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。 */
-const val BLOCK_POS_STEP = 1L shl 12
+/**
+ * 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。
+ *
+ * 间隔从 4096 提到 1<<20：同一处反复分裂会不断对半压缩空隙，间隔小的时候十几次就耗尽，
+ * 触发一次整章重编号（所有块标脏、下次保存全量写库）。块长收到 1024 后分裂次数变多，
+ * 把间隔放大可以让这种整章代价在实际写作里基本不再发生。
+ */
+const val BLOCK_POS_STEP = 1L shl 20
 
 /**
  * 编辑点两侧参与比对的字符数。
@@ -69,10 +83,26 @@ enum class ReconcileOutcome {
 class BlockDocument {
 
     private val blocks = ArrayList<DocumentBlock>()
-    private val starts = ArrayList<Int>()
+
+    /**
+     * 每块起始偏移的前缀和。
+     *
+     * 用 [IntArray] 而不是 `ArrayList<Int>`：逐键提交时要按块写回起点，
+     * 装箱列表在这里会产生成千上万次 `Integer` 分配与拆箱，是打字路径上的隐形开销。
+     * 容量按块数翻倍扩容，下标语义与原来的列表完全一致。
+     */
+    private var starts = IntArray(64)
     private val dirty = LinkedHashSet<DocumentBlock>()
     private val deletedIds = ArrayList<Long>()
     private var fullReplace = false
+
+    /**
+     * 跨块接缝数：相邻两块首尾能接成一个拉丁词时，总字数要把多算的那一个扣掉。
+     *
+     * 逐键路径只改一块，接缝最多影响左右两条，因此这里单独记一份总数，
+     * 局部替换时按前后差值增量修正，不必再为一次按键重算整章。
+     */
+    private var stitchCount = 0
 
     /** 整章字符数与字数，随块增量维护，界面直接读这两个值，不必再扫全文。 */
     var totalChars = 0
@@ -219,6 +249,10 @@ class BlockDocument {
         }
         recompute()
         loaded = true
+        // 老数据是按更大的块长切出来的（5.13.143 及以前目标 4096、上限 8192）：
+        // 装载后直接把超上限的块就地切开，打开旧章节第一次打字就享受到小块的好处，
+        // 不必等到离开那块时才补切。切开的块标脏，下一次自动保存顺手落库。
+        if (blocks.any { it.text.length > BLOCK_MAX_CHARS }) splitOversized()
     }
 
     /**
@@ -290,6 +324,31 @@ class BlockDocument {
         builder.append(inserted)
         builder.append(tailText, localEnd, tailText.length)
         val merged = builder.toString()
+        // 单块改动 + 不做归一：逐键输入的绝大多数情况就是这条。块列表结构没变，
+        // 前缀和只需把改动块之后各块的起点整体平移一个增量，块数上万也只有一次数组写回。
+        // 这里绝不调 recompute()：那是整章前缀和重算，单章一千万字时块数上万，
+        // 每敲一个字重扫一遍上万块，是打字发涩的第二个主因。
+        if (last == first && !normalize) {
+            val block = blocks[first]
+            val previous = blocks.getOrNull(first - 1)
+            val next = blocks.getOrNull(first + 1)
+            val beforeStitch = stitchOf(previous, block) + stitchOf(block, next)
+            val oldLength = block.text.length
+            val oldWords = block.wordCount
+            block.text = merged
+            block.wordCount = TextMetrics.countWords(merged)
+            dirty.add(block)
+            val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
+            stitchCount += afterStitch - beforeStitch
+            totalWords += block.wordCount - oldWords - (afterStitch - beforeStitch)
+            val delta = merged.length - oldLength
+            if (delta != 0) {
+                totalChars += delta
+                for (index in first + 1..blocks.lastIndex) starts[index] += delta
+            }
+            lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
+            return true
+        }
         for (index in last downTo first + 1) {
             val removedBlock = blocks.removeAt(index)
             dirty.remove(removedBlock)
@@ -559,15 +618,21 @@ class BlockDocument {
     fun splitOversized(except: Int = -1) {
         if (blocks.isEmpty()) return
         var index = 0
+        var splitted = false
         while (index < blocks.size) {
             val block = blocks[index]
             if (index != except && block.text.length > BLOCK_MAX_CHARS) {
                 val next = split(index)
-                if (next != index) continue
+                if (next != index) {
+                    splitted = true
+                    continue
+                }
             }
             index++
         }
-        recompute()
+        // 一次都没切开就不必重算前缀和：每次换块都会走这里，
+        // 块数上万时白跑一遍整章前缀和没有必要
+        if (splitted) recompute()
     }
 
     /** 该偏移落在哪一块上；偏移等于总长时返回最后一块。 */
@@ -656,14 +721,33 @@ class BlockDocument {
         return end.coerceAtMost(text.length)
     }
 
+    /**
+     * 相邻两块之间的接缝：左块末字与右块首字能接成同一个拉丁词时返回 1，否则 0。
+     *
+     * 单词被块边界切开会被两块各数一次，总字数要把这里多算的那一次扣掉。
+     */
+    private fun stitchOf(left: DocumentBlock?, right: DocumentBlock?): Int {
+        if (left == null || right == null) return 0
+        val tail = left.text
+        val head = right.text
+        if (tail.isEmpty() || head.isEmpty()) return 0
+        return if (TextMetrics.continuesToken(tail[tail.length - 1], head[0])) 1 else 0
+    }
+
     /** 重算块起点、总字符数与总字数；跨块拼接的单词扣掉重复计入的那一次。 */
     private fun recompute() {
-        starts.clear()
+        // 块数只增不减的场景（分帧导入、分裂）才会扩容，扩容按翻倍走，避免每加一块就复制一次
+        if (starts.size < blocks.size) {
+            var capacity = if (starts.isEmpty()) 64 else starts.size
+            while (capacity < blocks.size) capacity = capacity shl 1
+            starts = IntArray(capacity)
+        }
         var offset = 0
         var words = 0
         var stitch = 0
-        blocks.forEachIndexed { index, block ->
-            starts.add(offset)
+        for (index in blocks.indices) {
+            val block = blocks[index]
+            starts[index] = offset
             words += block.wordCount
             offset += block.text.length
             if (index > 0) {
@@ -676,6 +760,7 @@ class BlockDocument {
                 }
             }
         }
+        stitchCount = stitch
         totalChars = offset
         totalWords = words - stitch
     }

@@ -62,6 +62,14 @@ internal fun KakuyomuCompactTopBar(
     statusBarCover: Dp? = null,
     shadowElevation: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit = {},
+    /**
+     * 标题区自定义内容：给标题本身高频变化的页面用（例如章节编辑器的实时字数）。
+     *
+     * 传了它就用它代替 [title] 的默认文本。区别在于重组范围：字数每敲一个键都会变，
+     * 若由页面在自身上下文里读字数再当字符串传进来，整页（正文区、工具栏、抽屉内容）
+     * 都会跟着每一次按键重组；放进这个插槽后，只有插槽自己那一小块跟着数字变。
+     */
+    titleContent: (@Composable () -> Unit)? = null,
 ) {
     // 状态栏区域与顶栏同色：顶栏自身绘制完成后，再用同色块向上覆盖状态栏那一段。
     // 同色块必须渲染在顶栏之后，否则顶栏 8dp 阴影向上溢出的一截会露在状态栏里，形成一道阴影线。
@@ -95,7 +103,7 @@ internal fun KakuyomuCompactTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                                                EditorIconButton(
+                        EditorIconButton(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             label = stringResource(R.string.action_back),
                             onClick = onBack,
@@ -103,18 +111,12 @@ internal fun KakuyomuCompactTopBar(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            // 固定行高时把两行字收紧，才能在 34dp 的按钮高度里和顶栏站同一条基线
-                            style = if (titleRowHeight != null) {
-                                MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp)
-                            } else {
-                                MaterialTheme.typography.titleMedium
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        // 自定义标题走插槽：高频变化的标题只重组它自己，不会带整页一起重组
+                        if (titleContent != null) {
+                            titleContent()
+                        } else {
+                            CompactTopBarTitleText(title = title, titleRowHeight = titleRowHeight)
+                        }
                         if (subtitle != null) {
                             Text(
                                 text = subtitle,
@@ -158,4 +160,27 @@ internal fun KakuyomuCompactTopBar(
             )
         }
     }
+}
+
+/**
+ * 顶栏第一行的标题文本。
+ *
+ * 默认标题与页面自定义标题共用它，字形、行高收紧、单行省略都只有这一份口径：
+ * 章节编辑器把实时字数放进 [KakuyomuCompactTopBar] 的 titleContent 插槽时直接调这里，
+ * 才不会因为两处各写一个 Text 而让标题字号慢慢漂开。
+ */
+@Composable
+internal fun CompactTopBarTitleText(title: String, titleRowHeight: Dp?) {
+    Text(
+        text = title,
+        // 固定行高时把两行字收紧，才能在 34dp 的按钮高度里和顶栏站同一条基线
+        style = if (titleRowHeight != null) {
+            MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp)
+        } else {
+            MaterialTheme.typography.titleMedium
+        },
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

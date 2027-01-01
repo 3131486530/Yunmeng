@@ -15,8 +15,8 @@ private const val BLOCK_PAGE = 200
  */
 class ChapterBlockRepository(private val chapterDao: ChapterDao) {
 
-    /** 装载一章的块模型，返回整章正文交给编辑框显示。 */
-    suspend fun open(chapterId: Long, document: BlockDocument): String {
+    /** 装载一章的块模型。调用方从块模型直接读字数与块数，不再要一份整章字符串。 */
+    suspend fun open(chapterId: Long, document: BlockDocument) {
         if (chapterDao.blockCount(chapterId) > 0) {
             val all = ArrayList<ChapterBlockEntity>()
             var after = Long.MIN_VALUE
@@ -27,7 +27,9 @@ class ChapterBlockRepository(private val chapterDao: ChapterDao) {
                 after = page[page.lastIndex].pos
             }
             document.load(all)
-            return document.snapshotText()
+            // 装载完不再顺手拼一份整章字符串：单章一千万字时这一步要拼出两千万字节的临时串，
+            // 进页面就白付一次大对象分配与一次全量拷贝，而调用方从来不用它（字数、块数直接读块模型）
+            return
         }
         // 首次打开：整章只读这一次，切块入库后再也不整章读
         val content = chapterDao.readChapterContent(chapterId)
@@ -38,7 +40,6 @@ class ChapterBlockRepository(private val chapterDao: ChapterDao) {
             // 回填新块主键：不回填的话下次保存会把同一块再插一遍，撞上 (chapter_id, pos) 唯一索引
             document.applyBatch(batch)
         }
-        return content
     }
 
     /**

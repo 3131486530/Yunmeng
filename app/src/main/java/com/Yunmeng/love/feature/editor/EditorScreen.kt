@@ -171,6 +171,7 @@ import com.Yunmeng.love.core.editor.FocusModeEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
+import com.Yunmeng.love.feature.kakuyomu.CompactTopBarTitleText
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.statusBarKeepHeight
 import com.Yunmeng.love.feature.naming.NameGenDialog
@@ -283,8 +284,10 @@ fun EditorScreen(
         },
     )
     val chapter by viewModel.chapter.collectAsStateWithLifecycle()
-    val liveWordCount by viewModel.wordCount.collectAsStateWithLifecycle()
-    val saveState by viewModel.saveState.collectAsStateWithLifecycle()
+    // 实时字数与保存状态都不在这一层订阅：字数每敲一个键都会变，
+    // 在这一层读它等于让整页（正文区、底栏、抽屉、弹层）跟着每一次按键重组一遍。
+    // 字数交给顶栏标题那个独立的小重组范围（见 EditorWordCountTitle），
+    // 保存状态在这一页没有任何显示位（顶栏只显示字数），因此不再订阅。
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val findMatches by viewModel.matches.collectAsStateWithLifecycle()
@@ -382,12 +385,6 @@ fun EditorScreen(
     var showFind by remember { mutableStateOf(false) }
     var showQuickConfig by remember { mutableStateOf(false) }
 
-    val statusText = when (saveState) {
-        SaveState.Idle -> ""
-        SaveState.Pending -> stringResource(R.string.editor_status_pending)
-        SaveState.Saving -> stringResource(R.string.editor_status_saving)
-        SaveState.Saved -> stringResource(R.string.editor_status_saved)
-    }
     val editorTitleLabel = stringResource(R.string.editor_title)
     val chapterTitleLabel = chapter?.title?.takeIf { it.isNotBlank() } ?: editorTitleLabel
 
@@ -407,7 +404,6 @@ fun EditorScreen(
     // 顶栏字数：正文还在装载时直接用章节行上的字数，避免进页瞬间显示 0 或一路往上跳。
     // 装载完成后再切回块模型累加出来的实时字数，两者口径都是 TextMetrics.countWords。
     val settledWordCount = remember(chapter?.id, chapter?.wordCount) { chapter?.wordCount }
-    val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
 
     // 记住这部作品最后编辑的章节：从书架点开作品时直接落回这一章，而不是每次都回到第一章。
     // 等章节实体真正读出来再记，避免路由里带了个已删的 id 也把记录写脏。
@@ -646,7 +642,17 @@ fun EditorScreen(
         // 隐藏状态栏图标后 insets 归零时正文不会整体上移，顶栏也不会贴到屏幕最上沿
         Column(modifier = Modifier.fillMaxSize().padding(top = statusBarTop)) {
             KakuyomuCompactTopBar(
-                title = stringResource(R.string.editor_word_count, wordCount),
+                // 字数不进这一层的字符串参数：它是每键都变的，放这里会把整页一起拖着重组。
+                // 真正显示由下面的 titleContent 插槽负责，那个插槽自带独立重组范围。
+                title = "",
+                titleContent = {
+                    EditorWordCountTitle(
+                        viewModel = viewModel,
+                        bodyLoaded = bodyLoaded,
+                        settledWordCount = settledWordCount,
+                        rowHeight = EDITOR_TOP_BAR_ROW_HEIGHT,
+                    )
+                },
                 subtitle = null,
                 onBack = leaveEditor,
                 // 写稿时不看翻译额度，标题行只放字数与撤销重做这类编辑动作
@@ -1115,4 +1121,29 @@ fun EditorScreen(
         onDismiss = { showQuickConfig = false },
     )
 
+}
+
+/**
+ * 顶栏里的实时字数。
+ *
+ * 单独抽成一个可组合函数，是因为它的输入（字数）每敲一个键都会变一次：
+ * 把它关在自己的重组范围里，敲字时只有这一个 Text 重新量一遍，
+ * 正文区、底栏工具栏、目录抽屉都不会被这份每秒十几次的变化带上。
+ *
+ * 正文还没装载完时先显示章节行上落的字数，避免进页瞬间显示 0 或者一路往上跳；
+ * 装载完成后切到块模型累加出来的实时字数，两边口径都是 TextMetrics.countWords。
+ */
+@Composable
+private fun EditorWordCountTitle(
+    viewModel: EditorViewModel,
+    bodyLoaded: Boolean,
+    settledWordCount: Int?,
+    rowHeight: Dp,
+) {
+    val liveWordCount by viewModel.wordCount.collectAsStateWithLifecycle()
+    val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
+    CompactTopBarTitleText(
+        title = stringResource(R.string.editor_word_count, wordCount),
+        titleRowHeight = rowHeight,
+    )
 }

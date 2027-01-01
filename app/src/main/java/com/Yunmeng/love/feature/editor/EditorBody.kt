@@ -586,14 +586,28 @@ private fun EditorBlock(
     // 本块在整章里的起点：前缀和是 O(1)，这里直接读而不是缓存，
     // 前面块的字数一变后面的起点就跟着动，缓存的旧起点会把命中高亮画到别处
     val blockStart = viewModel.startOfBlock(index)
-    // 本块范围内的命中与当前命中：显示变换只认块内坐标，跨块命中按块切开各画各的
+    // 本块范围内的命中与当前命中：显示变换只认块内坐标，跨块命中按块切开各画各的。
+    // 命中表按起点升序且互不重叠，这里用二分找出与本块相交的那一段，
+    // 不再对整张命中表逐条判一遍：单字查询两万条命中时，
+    // 原来每个可见块每次重组都要扫两万次并建两万个临时区间。
     val localMatches = remember(matches, blockStart, text.length) {
         val end = blockStart + text.length
-        matches.matches.mapNotNull { match ->
-            // 跨块的命中不整条丢掉：切出落在本块里的那一段，各块各画一截
-            val from = maxOf(match.start, blockStart)
-            val to = minOf(match.end, end)
-            if (to > from) FindMatch(from - blockStart, to - blockStart) else null
+        val all = matches.matches
+        val first = firstMatchEndingAfter(all, blockStart)
+        if (first >= all.size || all[first].start >= end) {
+            emptyList()
+        } else {
+            val result = ArrayList<FindMatch>(4)
+            var cursor = first
+            while (cursor < all.size && all[cursor].start < end) {
+                val match = all[cursor]
+                // 跨块的命中不整条丢掉：切出落在本块里的那一段，各块各画一截
+                val from = maxOf(match.start, blockStart)
+                val to = minOf(match.end, end)
+                if (to > from) result.add(FindMatch(from - blockStart, to - blockStart))
+                cursor++
+            }
+            result
         }
     }
     val localActiveMatch = remember(activeMatch, blockStart, text.length) {
@@ -842,27 +856,31 @@ private fun ActiveBlock(
         var lastText = state.text.toString()
         var lastAtEnd = false
         var lastNewlines = newlineCount(lastText)
-        snapshotFlow { state.text.toString() to state.selection }.collect { (text, _) ->
-            if (text != lastText) {
-                lastText = text
+        // 快照里带上整块文本与选区：等长替换（选中一个字改成另一个字）块长不变，
+        // 只按块长做信号会漏掉这种改动，块模型就会停在旧文本上。
+        // 文本在快照里取一次就够，协程里直接复用，不再进来再拼第二份——
+        // 原来每按一键要做两次整块拷贝。
+        snapshotFlow { state.text.toString() to state.selection }.collect { (current, selection) ->
+            val previousNewlines = lastNewlines
+            if (current != lastText) {
+                // 换行数跟着改动区间增量修正，不再每键重扫整块
+                lastNewlines += newlineDelta(lastText, current)
+                lastText = current
                 repairBracketExit(state)
             }
-            val current = state.text.toString()
             // 块尾换行：块模型只认整块坐标，界面上被吃掉的这一个换行在这里补回来
             val full = if (trimTail && !current.endsWith("\n")) current + "\n" else current
-            viewModel.onBufferTextChanged(state, index, full, state.selection)
+            viewModel.onBufferTextChanged(state, index, full, selection)
             // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
             // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
             // 不会像坐标上报那样一旦过期就整条链路失灵
-            val atEnd = state.selection.end >= current.length
+            val atEnd = selection.end >= current.length
             onCaretAtEnd(atEnd)
             // 章末滚底只在「真的多了一行」或「光标刚刚落到块尾」时做一次。
             // 若每敲一个字都去推列表最底，就会与输入框自己的 bringIntoView 动画
             // 反复抢同一段滚动，实机表现是文末的字一上一下地抖
-            val newlines = newlineCount(current)
-            if (atEnd != lastAtEnd || newlines != lastNewlines) {
+            if (atEnd != lastAtEnd || lastNewlines != previousNewlines) {
                 lastAtEnd = atEnd
-                lastNewlines = newlines
                 onTailEdit()
             }
         }
@@ -1092,6 +1110,49 @@ private fun newlineCount(text: CharSequence): Int {
         if (text[index] == '\n') count += 1
     }
     return count
+}
+
+/**
+ * 两版文本之间的换行数差值：只数改动的那一小段。
+ *
+ * 打字时新旧文本只有一两个字符不同，先剥掉公共前缀与公共后缀，剩下的区间才是真正的改动，
+ * 于是换行数可以增量维护，不必每按一键把整块正文重扫一遍。
+ * 结果与直接对 [after] 调用 [newlineCount] 再相减完全一致。
+ */
+private fun newlineDelta(before: String, after: String): Int {
+    val max = minOf(before.length, after.length)
+    var prefix = 0
+    while (prefix < max && before[prefix] == after[prefix]) prefix += 1
+    var suffix = 0
+    while (suffix < max - prefix &&
+        before[before.length - 1 - suffix] == after[after.length - 1 - suffix]
+    ) {
+        suffix += 1
+    }
+    var delta = 0
+    for (index in prefix until before.length - suffix) {
+        if (before[index] == '\n') delta -= 1
+    }
+    for (index in prefix until after.length - suffix) {
+        if (after[index] == '\n') delta += 1
+    }
+    return delta
+}
+
+/**
+ * 二分找出第一条「结束位置越过 [offset]」的命中。
+ *
+ * 命中表由 [FindReplaceEngine.findAll] 升序产出且互不重叠，因此 `end > offset` 单调，
+ * 可以二分定位本块要画的第一个命中，之后的块从这一条起扫即可。
+ */
+private fun firstMatchEndingAfter(matches: List<FindMatch>, offset: Int): Int {
+    var low = 0
+    var high = matches.size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (matches[mid].end <= offset) low = mid + 1 else high = mid
+    }
+    return low
 }
 
 /** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
