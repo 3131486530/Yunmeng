@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动遮罩上不画任何东西：系统 SplashScreen 允许把 AnimatedIcon 指向一张全透明的 drawable，
+  遮罩就只剩底色（宣纸色），冷启动到首帧之间是安静的纸面，图标动画那一段不再出现，
+  整条启动线只剩后面那支彩墨动画《小蝌蚪找妈妈》。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+</shape>

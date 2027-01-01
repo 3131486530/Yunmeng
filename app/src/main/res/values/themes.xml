@@ -9,11 +9,13 @@
     <!--
       启动遮罩：冷启动到首帧之间不再露出空白窗口背景，
       由 MainActivity 在首帧真正画完之后再关掉，避免白屏被当成“卡住”。
-      底色改用宣纸色，遮罩撤场后接上同一张纸的彩墨启动动画，中间不跳色。
+      底色用宣纸色，图标位指向一张全透明 drawable：遮罩上不出现任何图案，
+      撤场后直接接同一张纸上的彩墨启动动画，观感是一条连续的启动，不是两段动画。
     -->
     <style name="Theme.Yunmeng.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ink_splash_paper</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_blank</item>
+        <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="postSplashScreenTheme">@style/Theme.Yunmeng</item>
     </style>
 </resources>

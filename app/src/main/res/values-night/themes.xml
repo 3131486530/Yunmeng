@@ -7,12 +7,13 @@
     </style>
 
     <!--
-      夜间同样用宣纸色：启动遮罩要和后面的彩墨启动动画（宣纸底）接得上，
+      夜间同样用宣纸色、同样不显示图标：启动遮罩要和后面的彩墨启动动画（宣纸底）接得上，
       否则先进暗色再翻成亮纸，反而多一次闪烁。
     -->
     <style name="Theme.Yunmeng.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ink_splash_paper</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_blank</item>
+        <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="postSplashScreenTheme">@style/Theme.Yunmeng</item>
     </style>
 </resources>
