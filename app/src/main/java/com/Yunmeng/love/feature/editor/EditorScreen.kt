@@ -9,8 +9,6 @@ import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -29,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,9 +102,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -129,7 +126,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -188,7 +184,6 @@ import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
 import android.content.ClipData
 import android.content.ClipboardManager
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
@@ -266,22 +261,6 @@ fun EditorScreen(
     // 侧滑栏不铺满全屏：右边固定留出一个顶栏图标按钮的宽度，正文一眼可见
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val drawerWidth = (screenWidthDp - EditorDirectoryDrawerEdgeGap).dp.coerceAtLeast(240.dp)
-    // 抽屉画不到状态栏那一条（页面顶边已经让位），把宽度和开合进度交给根层去画
-    val drawerWidthPx = with(LocalDensity.current) { drawerWidth.toPx() }
-    DisposableEffect(drawerWidthPx) {
-        EditorDrawerStatusBarState.panelWidthPx = drawerWidthPx.roundToInt()
-        onDispose {
-            EditorDrawerStatusBarState.panelWidthPx = 0
-            EditorDrawerStatusBarState.progress = 0f
-        }
-    }
-    // 从点图标或滑到位的这一刻起算，状态栏那一条跟着面板一起长出来、一起收回去
-    val drawerOpenProgress by animateFloatAsState(
-        targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "editorDrawerStatusBar",
-    )
-    SideEffect { EditorDrawerStatusBarState.progress = drawerOpenProgress }
     val directoryChapters by viewModel.chapters.collectAsStateWithLifecycle()
     val directoryNovel by viewModel.novel.collectAsStateWithLifecycle()
     var pendingDeleteChapter by remember { mutableStateOf<ChapterEntity?>(null) }
@@ -546,6 +525,8 @@ fun EditorScreen(
         // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
         scrimColor = Color.Transparent,
         drawerContent = {
+            // 抽屉从屏幕最顶铺下来：这一页的顶边不再让位给状态栏，面板铺满整高，
+            // 状态栏那一条也被面板盖住，右侧只留出固定的那一窄条给正文。
             Box(modifier = Modifier.fillMaxHeight().requiredWidth(drawerWidth)) {
             // 面板整体照抄章节编辑器顶部工具栏那层 Surface：直角、surface 同色、tonal 0、
             // shadowElevation 8dp。抽屉右侧露出来的那条就是这层阴影投出来的，和顶栏底部
@@ -581,6 +562,18 @@ fun EditorScreen(
                         scope.launch { drawerState.close() }
                         onOpenGraph()
                     },
+                    // 面板底铺到屏幕顶，内容只避开状态栏：书名行和章节编辑器顶栏同一基线
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                )
+            }
+            // 书名行那层 8dp 阴影会往上溢到状态栏那一条，用面板同色块盖掉，抽屉顶边不出横线
+            val drawerStatusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            if (drawerStatusBarTop > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(drawerStatusBarTop)
+                        .background(MaterialTheme.colorScheme.surface),
                 )
             }
             }
@@ -591,7 +584,9 @@ fun EditorScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = modifier,
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize()) {
+        // 页面顶边不再由根 Scaffold 让位，正文这层自己避开状态栏；顶栏内部读到的状态栏高度
+        // 也恢复成真实值，它自己那条同色块就能把阴影溢出到状态栏的一截盖掉
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.editor_word_count, wordCount),
                 subtitle = null,

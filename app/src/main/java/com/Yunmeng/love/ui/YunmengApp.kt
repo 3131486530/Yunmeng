@@ -32,7 +32,6 @@ import androidx.compose.ui.platform.LocalContext
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
-import com.Yunmeng.love.feature.editor.EditorDrawerStatusBarState
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.graph.GraphScreen
 import com.Yunmeng.love.core.translate.TranslatePageTag
@@ -430,10 +429,14 @@ fun YunmengApp() {
                 }
                                 }
             }
+            // 编辑器页的目录抽屉要连状态栏一起盖住，页面顶边就不能再让位：顶边交给编辑器自己避让。
+            // 其它页面照旧由根 Scaffold 统一避让状态栏与底栏。
+            val atEditorPage = backStack.lastOrNull() is Route.Editor
+            val navPadding = if (atEditorPage) innerPadding.copy(top = 0.dp) else innerPadding
             NavDisplay(
                 backStack = backStack,
                 // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住
-                modifier = Modifier.padding(innerPadding),
+                modifier = Modifier.padding(navPadding),
                 onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
                 entryProvider = routeEntryProvider,
             )
@@ -445,26 +448,15 @@ fun YunmengApp() {
         // 顶栏组件内部读到的状态栏高度会退化为 0，导致只有不在 Scaffold 内的书架页生效。
         // 这里在根层（根 Scaffold 之外、未消费 insets）读取真实状态栏高度并绘制同色块，
         // 绘制顺序在页面内容之上，可同时盖掉顶栏阴影向上溢出到状态栏的一道横线。
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(MaterialTheme.colorScheme.surface),
-        ) {
-            // 编辑器目录抽屉打开时，状态栏这一条也按抽屉面板画：同样的宽度、同样的 8dp 右缘阴影，
-            // 阴影从状态栏一路连到面板底部，右边不会被截成一段没有边界感的纯色。
-            val drawerProgress = EditorDrawerStatusBarState.progress
-            val drawerWidthPx = EditorDrawerStatusBarState.panelWidthPx
-            if (drawerProgress > 0f && drawerWidthPx > 0) {
-                val panelWidth = with(LocalDensity.current) { (drawerWidthPx * drawerProgress).toDp() }
-                Surface(
-                    modifier = Modifier.width(panelWidth).fillMaxHeight(),
-                    shape = RectangleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 8.dp,
-                ) {}
-            }
+        // 编辑器页的状态栏那一条由页面自己处理：顶栏自带同色块，目录抽屉打开时由抽屉面板直接盖住。
+        // 这里再涂一层就会压在抽屉上面，所以只给其它页面涂。
+        if (!atEditorPage) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(MaterialTheme.colorScheme.surface),
+            )
         }
     }
 }
