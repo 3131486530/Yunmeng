@@ -77,6 +77,7 @@ import com.Yunmeng.love.ui.navigation.Route
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
 import androidx.navigation3.runtime.NavKey
+import androidx.compose.animation.SizeTransform
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
@@ -503,6 +504,9 @@ fun YunmengApp() {
                             // 新建章节后替换当前编辑页，返回键回到写作台而不是留在旧章节
                             backStack.replaceTop(Route.Editor(editingNovelId, newChapterId))
                         },
+                        // 页面在导航容器里，让位是恒定的状态栏高度；目录抽屉要盖住状态栏那一条，
+                        // 由这一页把画布向上多铺一格，别的地方不动
+                        statusBarOverflow = true,
                     )
                 }
                                 }
@@ -510,15 +514,23 @@ fun YunmengApp() {
             NavDisplay(
                 backStack = displayBackStack,
                 // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住。
-                // 编辑器页的顶边让位交给它自己：页面从屏幕最顶开始，目录抽屉才能连状态栏一起盖住。
-                // 顶边用算出来的固定状态栏高度：隐藏状态栏图标后系统 insets 归零，
+                // 顶边让位对所有页面都取同一个固定状态栏高度，不随当前是哪个页面切换：
+                // 之前编辑器页写 0dp、其它页写状态栏高度，点书架的瞬间让位就从一整条变成 0，
+                // 转场动画里书架还挂在屏上、整页被往上抽掉一条状态栏的高度，进编辑器又铺满，
+                // 看着就是顶栏一缩一伸地闪一下。让位恒定以后转场里没有任何页面被重新顶边。
+                // 编辑器页自己要盖住状态栏那一条，交给它的画布向上多铺一格去处理（见 EditorScreen）。
+                // 高度用算出来的固定值：隐藏状态栏图标后系统 insets 归零，
                 // 直接读 innerPadding 会让整页上移、顶栏贴到屏幕最上沿。
                 modifier = Modifier.padding(
                     start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = if (atEditorPage) 0.dp else statusBarHeight,
+                    top = statusBarHeight,
                     end = innerPadding.calculateEndPadding(layoutDirection),
                     bottom = innerPadding.calculateBottomPadding(),
                 ),
+                // 章节编辑器页要让目录抽屉一直铺到屏幕最顶，它自己会把画布向上多铺一条状态栏的高度。
+                // 那种向上溢出属于「画在容器外面」，尺寸变换一旦裁剪就会被切掉，
+                // 抽屉顶部那一条会缺口，所以明确关掉裁剪：页面还是页面大小，只是允许往上报的框外面画。
+                sizeTransform = SizeTransform(clip = false),
                 onBack = { backStack.popRoute() },
                 entryProvider = routeEntryProvider,
             )
@@ -530,7 +542,8 @@ fun YunmengApp() {
         // 顶栏组件内部读到的状态栏高度会退化为 0，导致只有不在 Scaffold 内的书架页生效。
         // 这里在根层（根 Scaffold 之外、未消费 insets）读取真实状态栏高度并绘制同色块，
         // 绘制顺序在页面内容之上，可同时盖掉顶栏阴影向上溢出到状态栏的一道横线。
-        // 编辑器页的状态栏那一条由页面自己处理：顶栏自带同色块，目录抽屉打开时由抽屉面板直接盖住。
+        // 编辑器页的状态栏那一条由页面自己处理：它把画布向上多铺了一条状态栏的高度，
+        // 顶栏自带同色块，目录抽屉打开时由抽屉面板直接盖住。
         // 这里再涂一层就会压在抽屉上面，所以只给其它页面涂。
         if (!atEditorPage) {
             Box(

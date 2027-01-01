@@ -57,7 +57,7 @@ private val ChapterRowHeight = 52.dp
  * 编辑器右侧滑出的章节目录栏。
  *
  * 样式与顶部工具栏同一套：直角、surface 同色、无圆角色块，标题行照 KakuyomuCompactTopBar
- * 的排版做（作品名 + 统计小字 + 右侧图标动作），下面一行一个章节，用 1dp 分割线隔开。
+ * 的排版做（作品名 + 右侧图标动作，不再放章节数、字数那行统计小字），下面一行一个章节，用 1dp 分割线隔开。
  *
  * 长按拖动排序按「插入」语义走：拖动中实时算出指针落在哪一行，被拖行跟手、被跨过的行整段让位，
  * 松手时把被拖章节插到目标位置，其余章节顺移，不做两章对调。
@@ -65,8 +65,6 @@ private val ChapterRowHeight = 52.dp
 @Composable
 fun EditorChapterDrawer(
     novelTitle: String,
-    chapterCount: Int,
-    totalWords: Int,
     chapters: List<ChapterEntity>,
     currentChapterId: Long,
     onOpenChapter: (Long) -> Unit,
@@ -117,17 +115,21 @@ fun EditorChapterDrawer(
 
     Column(modifier = modifier.fillMaxSize()) {
         // 标题行直接复用章节编辑器那根顶栏组件：行高、内边距、按钮尺寸、文字排版全同源，
-        // 抽屉拉开时书名行和编辑器顶栏必然等高对齐，底边那 8dp 阴影也落在同一条水平线上。
-        // 下面的章节列表每一项都是不透明底色，同层按顺序绘制会把阴影整个盖掉，
-        // 所以把标题行提到列表之上绘制。
+        // 抽屉拉开时书名行和编辑器顶栏必然等高对齐。
+        // 这一层不再带投影：面板本身已经是 surface 同色，顶栏再压一道 8dp 阴影就会在书名行上边
+        // 和下边各出现一条横线，看着是贴上去的一块板，融不进面板背景。行高定死之后靠高度本身
+        // 就能和下面章节列表分开，不需要阴影来划线，所以传 0dp。
+        // 书名行也不再显示「共 N 章 · M 字」那行小字：目录里要的是书名和章节，统计数字挤在书名下
+        // 只会把标题行撑成两层，去掉之后书名行是干净的单行。
         KakuyomuCompactTopBar(
             title = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
-            subtitle = stringResource(R.string.novel_meta, chapterCount, totalWords),
+            subtitle = null,
             // 目录里不看翻译额度，右侧只留一个新建章节
             showQuotaChip = false,
             titleRowHeight = EDITOR_TOP_BAR_ROW_HEIGHT,
             // 书名行上方那一截状态栏同色块也用固定高度，和编辑器顶栏完全一样
             statusBarCover = statusBarTop,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth().zIndex(2f),
             actions = {
                 EditorIconButton(

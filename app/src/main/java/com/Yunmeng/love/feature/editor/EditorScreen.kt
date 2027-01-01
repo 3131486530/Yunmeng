@@ -121,6 +121,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -208,6 +209,37 @@ private val EXPORT_ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\s]+""")
 /** 目录侧滑栏右侧留出的宽度：就是一个顶栏图标按钮的触摸宽度，抽屉不铺满全屏。 */
 private const val EditorDirectoryDrawerEdgeGap = 48
 
+/**
+ * 把绘制起点向上顶出一截，布局尺寸不变。
+ *
+ * 章节编辑器这一页在导航容器里照常让位状态栏（让位对所有页面恒定，转场时页面才不会被上下抽动），
+ * 但目录抽屉要连状态栏那一条一起盖住，所以这一页自己把画布向上多铺一条状态栏的高度：
+ * 子项按「原高度 + extraTop」测量、向上偏移 extraTop 放置，报给父级的尺寸仍是页面本身的大小，
+ * 既不违反父约束，也不会改变任何内容在屏幕上的位置，只是顶部多出一块可绘制的区域。
+ */
+private fun Modifier.overflowTopBy(extraTop: Dp): Modifier = this.layout { measurable, constraints ->
+    val extraPx = extraTop.roundToPx().coerceAtLeast(0)
+    if (extraPx == 0) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    } else {
+        // 测量时把上界放宽一圈，子项才能按「页面高 + 状态栏」铺开；
+        // 报给父级的尺寸仍旧夹回约束范围，父级看到的还是原来那一页。
+        val placeable = measurable.measure(
+            constraints.copy(
+                minHeight = constraints.minHeight + extraPx,
+                maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + extraPx else constraints.maxHeight,
+            ),
+        )
+        layout(
+            width = if (constraints.hasBoundedWidth) constraints.constrainWidth(placeable.width) else placeable.width,
+            height = if (constraints.hasBoundedHeight) constraints.constrainHeight(placeable.height) else placeable.height,
+        ) {
+            placeable.place(0, -extraPx)
+        }
+    }
+}
+
 @Composable
 fun EditorScreen(
     novelId: Long,
@@ -222,6 +254,15 @@ fun EditorScreen(
     captureTextOnExit: ((String) -> Unit)? = null,
     /** 精简模式：隐藏阅读、更多、符号栏与快捷功能栏，只留纯文本编辑。 */
     minimalMode: Boolean = false,
+    /**
+     * 让整页画布向上多铺出一条状态栏的高度。
+     *
+     * 导航容器对每一页统一让位状态栏（让位恒定，转场里页面才不会被上下抽动），
+     * 而这一页的目录抽屉要连状态栏那一条一起盖住，所以由页面自己把画布往上多铺一格：
+     * 布局尺寸还是页面大小，只有绘制起点顶到屏幕最上沿，正文与顶栏的位置一点没变。
+     * 页面不在导航容器里（词库编辑这类复用场景）时保持 false，否则内容会被顶出屏幕。
+     */
+    statusBarOverflow: Boolean = false,
 ) {
     val application = LocalContext.current.applicationContext as YunmengApplication
     val container = application.container
@@ -525,6 +566,11 @@ fun EditorScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        // 导航容器对所有页面统一让位状态栏，这一页的内容起点就在状态栏下沿。
+        // 目录抽屉要连状态栏那一条一起盖住，所以整页画布向上多铺一条状态栏的高度：
+        // 正文、顶栏在屏幕上的位置一点没变，只是顶部多出一块能画的区域，抽屉面板直接铺到屏幕最顶。
+        // 词库编辑这类不在导航容器里的复用场景传 false，不去顶出屏幕。
+        modifier = if (statusBarOverflow) Modifier.overflowTopBy(statusBarTop) else Modifier,
         // 沉浸写作时禁掉手势，避免误触；正常模式只认从左边框向右滑
         gesturesEnabled = !minimalMode,
         // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
@@ -545,8 +591,6 @@ fun EditorScreen(
             ) {
                 EditorChapterDrawer(
                     novelTitle = directoryNovel?.title.orEmpty(),
-                    chapterCount = directoryNovel?.chapterCount ?: directoryChapters.size,
-                    totalWords = directoryNovel?.wordCount ?: 0,
                     chapters = directoryChapters,
                     currentChapterId = chapterId,
                     onOpenChapter = { targetId ->

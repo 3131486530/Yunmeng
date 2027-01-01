@@ -46,6 +46,8 @@ import com.Yunmeng.love.R
  * 以放进这个高度；章节编辑器顶栏与目录侧滑栏书名行都传同一个常量，抽屉拉开时两者等高对齐。
  * @param statusBarCover 状态栏同色盖块的高度。默认按当前 insets 取，隐藏状态栏的页面传固定值，
  * 这样那一条高度留着、同色也在，顶栏阴影不会露到屏幕顶上。
+ * @param shadowElevation 顶栏自身的投影。默认与全站头部一致取 8dp；面板内部再嵌一层顶栏时
+ * （例如目录侧滑栏的书名行）传 0dp，那一层不要再压出一道横线，和面板背景连成一片。
  */
 @Composable
 internal fun KakuyomuCompactTopBar(
@@ -59,6 +61,7 @@ internal fun KakuyomuCompactTopBar(
     showQuotaChip: Boolean = true,
     titleRowHeight: Dp? = null,
     statusBarCover: Dp? = null,
+    shadowElevation: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     // 状态栏区域与顶栏同色：顶栏自身绘制完成后，再用同色块向上覆盖状态栏那一段。
@@ -74,7 +77,7 @@ internal fun KakuyomuCompactTopBar(
             color = containerColor,
             contentColor = contentColor,
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
+            shadowElevation = shadowElevation,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // 行高给定时固定下来，按钮与标题在同一个高度里垂直居中；
