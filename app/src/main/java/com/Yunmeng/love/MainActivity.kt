@@ -6,11 +6,16 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -19,6 +24,7 @@ import com.Yunmeng.love.core.startup.StartupGate
 import com.Yunmeng.love.core.theme.AppearanceSettings
 import com.Yunmeng.love.core.theme.ThemeMode
 import com.Yunmeng.love.ui.YunmengApp
+import com.Yunmeng.love.ui.splash.InkLaunchSplash
 import com.Yunmeng.love.ui.theme.YunmengTheme
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -72,7 +78,16 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    YunmengApp()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        YunmengApp()
+                        // 彩墨启动动画（小蝌蚪找妈妈）压在首屏之上：系统遮罩撤场后才开始播，
+                        // 播完或点一下就退出组合，之后冷启动不再重放
+                        // rememberSaveable：转屏、改字体等配置变更后不重播，避免看两遍
+                        var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+                        if (showLaunchSplash) {
+                            InkLaunchSplash(onFinished = { showLaunchSplash = false })
+                        }
+                    }
                 }
             }
         }

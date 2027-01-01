@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  主题图标（monochrome）用的单色剪影：一只青蛙妈妈加两只小蝌蚪，
+  和彩墨启动动画同一个意象。系统会按取色主题给这块剪影上色，
+  所以这里只用纯白填充，路径本身保持 108dp 安全区内。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 身体 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,62a20,15 0 1,0 40,0a20,15 0 1,0 -40,0z" />
+    <!-- 两只凸起的眼睛 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33.5,43a6.5,6.5 0 1,0 13,0a6.5,6.5 0 1,0 -13,0z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61.5,43a6.5,6.5 0 1,0 13,0a6.5,6.5 0 1,0 -13,0z" />
+    <!-- 后腿 -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M36,70c-7,2 -11,7 -12,12" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M72,70c7,2 11,7 12,12" />
+    <!-- 小蝌蚪：圆头加快收的尾巴 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M21,81a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M21.4,81.6c-4,0.8 -6.6,2.6 -8.4,5" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M79.8,81a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M86.6,81.6c4,0.8 6.6,2.6 8.4,5" />
+</vector>

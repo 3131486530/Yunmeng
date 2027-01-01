@@ -5,5 +5,7 @@
     <color name="brand_primary">#FF5B6BD6</color>
     <color name="brand_moon">#FFF2C94C</color>
     <color name="brand_cloud">#FFE9EDF7</color>
-    <color name="ic_launcher_background">#FFEEF7FF</color>
+    <color name="ic_launcher_background">#FFE9F5EB</color>
+    <!-- 彩墨启动动画的宣纸底色：系统启动遮罩和 Canvas 动画共用这一个值 -->
+    <color name="ink_splash_paper">#FFF6F0E2</color>
 </resources>
