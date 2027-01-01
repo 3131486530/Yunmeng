@@ -30,9 +30,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Yunmeng.love.R
+import com.Yunmeng.love.YunmengApplication
+import com.Yunmeng.love.core.editor.EditorInputSettings
+import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
 import com.Yunmeng.love.feature.editor.EditorScreen
@@ -74,6 +82,9 @@ import androidx.navigation3.ui.NavDisplay
 /** 连续两次返回键的间隔阈值，超过则重新计时，与旧版一致。 */
 private const val BACK_EXIT_INTERVAL_MS = 2_000L
 
+/** NavDisplay 不接受空返回栈：万一栈被清空，先递这一份兜底，下一帧再把真实栈补回来。 */
+private val FallbackBackStack: List<NavKey> = listOf(Route.Bookshelf)
+
 /**
  * 应用根组合。
  *
@@ -101,10 +112,32 @@ fun YunmengApp() {
     val activity = remember(context) { context.findActivity() }
     val lastBackAt = remember { mutableLongStateOf(0L) }
 
+    // 隐藏手机状态栏在全局生效：开关仍放在编辑器的「更多」面板里，但作用对象是整个窗口，
+    // 这里在根组合统一收口。以前挂在编辑器页上，进出编辑器就要反复显隐，
+    // 书架、阅读、设置这些页面照样带状态栏，观感不一致。
+    val appContext = context.applicationContext as YunmengApplication
+    val appEditorPreferences = remember(appContext) { EditorPreferences(appContext) }
+    val appInputSettings by appEditorPreferences.inputSettings
+        .collectAsStateWithLifecycle(initialValue = EditorInputSettings())
+    val rootView = LocalView.current
+    val rootWindow = remember(rootView, activity) { activity?.window }
+    LaunchedEffect(rootWindow, rootView, appInputSettings.hideSystemStatusBar) {
+        val window = rootWindow ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, rootView)
+        // 下滑临时呼出的行为保持系统默认，用户想看一眼时间电量照样能拉下来
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (appInputSettings.hideSystemStatusBar) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
     // 返回键处理：子页面回到来源根页面，根页面两秒内再次返回才退出应用
     BackHandler {
         if (backStack.size > 1) {
-            backStack.removeLastOrNull()
+            backStack.popRoute()
             return@BackHandler
         }
         val now = SystemClock.elapsedRealtime()
@@ -120,6 +153,14 @@ fun YunmengApp() {
     // 而根层统一涂状态栏色的那块不能压在抽屉上面，两处都要用到这个判断
     val atEditorPage = backStack.lastOrNull() is Route.Editor
     val layoutDirection = LocalLayoutDirection.current
+
+    // NavDisplay 不接受空栈，读到空栈直接抛 IllegalArgumentException 把整个界面炸掉。
+    // 正常操作不会走到空栈，但历史状态恢复异常或连续出栈仍可能留下一帧空表，
+    // 所以递进去的永远是非空列表，同时把真实返回栈补回根页面。
+    val displayBackStack: List<NavKey> = if (backStack.isEmpty()) FallbackBackStack else backStack
+    LaunchedEffect(backStack.isEmpty()) {
+        if (backStack.isEmpty()) backStack.add(Route.Bookshelf)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -156,7 +197,7 @@ fun YunmengApp() {
                 }
                 entry<Route.KakuyomuContests> {
                     KakuyomuContestsScreen(
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWorks = { slug, title, _ ->
                             backStack.add(Route.KakuyomuContestWorks(slug = slug, title = title))
                         },
@@ -169,7 +210,7 @@ fun YunmengApp() {
                         slug = slug,
                         initialTitle = contestTitle,
                         startCategory = key.category,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { workId ->
                             backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
@@ -185,7 +226,7 @@ fun YunmengApp() {
                         slug = key.slug,
                         initialTitle = key.title,
                         closed = key.closed,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWorks = { nextSlug, nextTitle, category ->
                             backStack.add(
                                 Route.KakuyomuContestWorks(
@@ -199,7 +240,7 @@ fun YunmengApp() {
                 }
                 entry<Route.KakuyomuUserEvents> {
                     KakuyomuUserEventsScreen(
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenDetail = { id, title ->
                             backStack.add(Route.KakuyomuUserEventDetail(eventId = id, title = title))
                         },
@@ -209,7 +250,7 @@ fun YunmengApp() {
                     KakuyomuUserEventDetailScreen(
                         id = key.eventId,
                         initialTitle = key.title,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { workId ->
                             backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
@@ -217,7 +258,7 @@ fun YunmengApp() {
                 }
                 entry<Route.KakuyomuPublications>(clazzContentKey = { it.toString() }) { route ->
                     KakuyomuPublicationsScreen(
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         initialGenre = KakuyomuPublicationGenre.of(route.genre),
                         initialLabelId = route.labelId,
                         initialLabelName = route.labelName,
@@ -228,7 +269,7 @@ fun YunmengApp() {
                 }
                 entry<Route.KakuyomuFavorites> {
                     KakuyomuFavoritesScreen(
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { workId ->
                             backStack.add(Route.KakuyomuWork(workId = workId, rank = 0))
                         },
@@ -241,7 +282,7 @@ fun YunmengApp() {
                         workId = workId,
                         initialTitle = "",
                         initialRank = rank,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenEpisode = { id, episodeId, _ ->
                             backStack.add(Route.KakuyomuEpisode(workId = id, episodeId = episodeId))
                         },
@@ -265,7 +306,7 @@ fun YunmengApp() {
                 entry<Route.KakuyomuTagWorks>(clazzContentKey = { it.toString() }) { key ->
                     KakuyomuTagWorksScreen(
                         tag = key.tag,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { id ->
                             backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
@@ -277,7 +318,7 @@ fun YunmengApp() {
                         screenName = screenName,
                         initialName = key.authorName,
                         currentWorkId = key.currentWorkId,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { id, _ ->
                             backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
@@ -291,7 +332,7 @@ fun YunmengApp() {
                     KakuyomuPublicationScreen(
                         slug = slug,
                         initialTitle = key.title,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenWork = { id, _ ->
                             backStack.add(Route.KakuyomuWork(workId = id, rank = 0))
                         },
@@ -317,7 +358,7 @@ fun YunmengApp() {
                         workId = workId,
                         episodeId = episodeId,
                         initialTitle = "",
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenEpisode = { id, episode, _ ->
                             // 同一部作品内换话是「替换」当前阅读页，不是继续往返回栈里压：
                             // 否则连翻几话后按返回，退回去的是上一话，看起来像返回失效、没回作品详细页。
@@ -335,17 +376,17 @@ fun YunmengApp() {
                     )
                 }
                 entry<Route.Stats> {
-                    StatsScreen(onBack = { backStack.removeLastOrNull() })
+                    StatsScreen(onBack = { backStack.popRoute() })
                 }
                 entry<Route.Recycle> {
-                    RecycleBinScreen(onBack = { backStack.removeLastOrNull() })
+                    RecycleBinScreen(onBack = { backStack.popRoute() })
                 }
                 entry<Route.Settings> {
-                    SettingsScreen(onBack = { backStack.removeLastOrNull() })
+                    SettingsScreen(onBack = { backStack.popRoute() })
                 }
                 entry<Route.Search> {
                     SearchScreen(
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenChapter = { novelId, chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
@@ -362,7 +403,7 @@ fun YunmengApp() {
                     ReadingScreen(
                         novelId = key.novelId ?: 0L,
                         startChapterId = startChapterId.takeIf { it > 0L },
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                     )
                 }
                 entry<Route.NovelEntry>(clazzContentKey = { it.toString() }) { key ->
@@ -373,14 +414,14 @@ fun YunmengApp() {
                             // 中转页自己换成编辑器：返回键从编辑器直接回书架，不会退回中转页再跳一次
                             backStack.replaceTop(Route.Editor(novelId = targetNovelId, chapterId = targetChapterId))
                         },
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                     )
                 }
                 entry<Route.Writer>(clazzContentKey = { it.toString() }) { key ->
                     val novelId = key.novelId ?: 0L
                     WriterScreen(
                         novelId = novelId,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenChapter = { chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
@@ -392,7 +433,7 @@ fun YunmengApp() {
                     val novelId = key.novelId ?: 0L
                     OutlineScreen(
                         novelId = novelId,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenChapter = { chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
@@ -402,7 +443,7 @@ fun YunmengApp() {
                     val novelId = key.novelId ?: 0L
                     GraphScreen(
                         novelId = novelId,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onOpenChapter = { chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
@@ -412,7 +453,7 @@ fun YunmengApp() {
                     EditorScreen(
                         novelId = key.novelId ?: 0L,
                         chapterId = key.chapterId ?: 0L,
-                        onBack = { backStack.removeLastOrNull() },
+                        onBack = { backStack.popRoute() },
                         onReadChapter = {
                             val readingNovelId = key.novelId ?: 0L
                             val readingChapterId = key.chapterId ?: 0L
@@ -438,7 +479,7 @@ fun YunmengApp() {
                                 }
             }
             NavDisplay(
-                backStack = backStack,
+                backStack = displayBackStack,
                 // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住。
                 // 编辑器页的顶边让位交给它自己：页面从屏幕最顶开始，目录抽屉才能连状态栏一起盖住。
                 modifier = Modifier.padding(
@@ -447,7 +488,7 @@ fun YunmengApp() {
                     end = innerPadding.calculateEndPadding(layoutDirection),
                     bottom = innerPadding.calculateBottomPadding(),
                 ),
-                onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                onBack = { backStack.popRoute() },
                 entryProvider = routeEntryProvider,
             )
         }
@@ -508,15 +549,21 @@ private fun NavKey.pageLabel(): String = when (this) {
     else -> TranslatePageTag.UNKNOWN
 }
 
+/** 出栈：只剩根页面时不再出栈，避免把返回栈清空。 */
+private fun MutableList<NavKey>.popRoute() {
+    if (size > 1) removeLastOrNull()
+}
+
 /** 根页面切换：保留各自页面状态，避免重复入栈。 */
-/** 底栏切换根页面：清空栈只留目标根。 */
+/** 底栏切换根页面：只留目标根，但先把目标压上去再删旧条目，中途不会出现空栈。 */
 private fun MutableList<NavKey>.replaceRoot(destination: TopLevelDestination) {
     val key: NavKey = when (destination) {
         TopLevelDestination.Bookshelf -> Route.Bookshelf
         TopLevelDestination.Kakuyomu -> Route.Kakuyomu
     }
-    clear()
+    // 原来先 clear() 再 add()，清空那一瞬间 NavDisplay 读到空栈就崩，顺序必须倒过来
     add(key)
+    while (size > 1) removeAt(0)
 }
 
 /** 替换栈顶：换话这类同层级切换用它。 */

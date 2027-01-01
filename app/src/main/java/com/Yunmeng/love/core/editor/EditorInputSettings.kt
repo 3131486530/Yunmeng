@@ -36,9 +36,10 @@ data class EditorInputSettings(
      */
     val paragraphStartBackspaceEnabled: Boolean = DEFAULT_PARAGRAPH_START_BACKSPACE_ENABLED,
     /**
-     * 编辑器内是否隐藏手机状态栏（时间、网络、Wi-Fi、电量等系统图标）。
+     * 是否隐藏手机状态栏（时间、网络、Wi-Fi、电量等系统图标）。
      *
-     * 只改窗口这一层的系统栏可见性，进入编辑器默认隐藏，退出编辑器立即恢复。
+     * 改的是窗口这一层的系统栏可见性，作用范围是整个应用：书架、阅读、写稿各页一致，
+     * 不随页面进出反复显隐。开关入口仍在编辑器的「更多」面板里，由根组合统一执行。
      */
     val hideSystemStatusBar: Boolean = DEFAULT_HIDE_SYSTEM_STATUS_BAR,
 ) {

@@ -45,12 +45,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 
 /** 目录里一行章节的高度：拖动让位的步长直接取自实测行高，所以这里只定排版。 */
 private val ChapterRowHeight = 52.dp
+
+/**
+ * 书名行高度：与章节编辑器顶部工具栏的行高完全一致（34dp 按钮 + 上下各 2dp）。
+ * 行高定死，书名行底部的 8dp 阴影才会落在和顶栏底边同一条水平线上，
+ * 抽屉拉开时两块面板的底边对得齐。
+ */
+private val DrawerTitleRowHeight = 38.dp
 
 /**
  * 编辑器右侧滑出的章节目录栏。
@@ -127,20 +135,23 @@ fun EditorChapterDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(DrawerTitleRowHeight)
                     .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
-                        style = MaterialTheme.typography.titleMedium,
+                        // 两行字要在 34dp 里一起站住，行高收到 18sp / 12sp，
+                        // 总高才能和顶栏一样是 38dp
+                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = stringResource(R.string.novel_meta, chapterCount, totalWords),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
