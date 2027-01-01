@@ -2,6 +2,7 @@ package com.Yunmeng.love.feature.editor
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +78,25 @@ private val ChapterRowHeight = 52.dp
 private val ChapterRowShadowHeight = 8.dp
 
 /**
+ * 拖动到列表上下边缘多少距离之内，列表开始自己滚。
+ *
+ * 章节多到一屏装不下时，光靠手指拖是拖不到屏幕外那几章的，必须让列表跟着走。
+ */
+private val ChapterDragAutoScrollEdge = 72.dp
+
+/**
+ * 贴到最边缘时每帧最多滚多远。
+ *
+ * 按指针深入边缘区的比例在 0 到这个值之间取，越靠边滚得越快，不会一贴边就窜一大段。
+ */
+private val ChapterDragAutoScrollStep = 6.dp
+
+/**
+ * 跨行反馈的最小间隔。快拖时一路跨很多行，不节流会连成一串震动。
+ */
+private const val ChapterDragHapticIntervalMillis = 70L
+
+/**
  * 编辑器右侧滑出的章节目录栏。
  *
  * 样式与顶部工具栏同一套：直角、surface 同色、无圆角色块，标题行照 KakuyomuCompactTopBar
@@ -97,6 +119,7 @@ fun EditorChapterDrawer(
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     // 最后一行章节下面留出系统导航条的高度：末章底部那道投影落在这一段留白上，不压在导航条上
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 状态栏那一条的高度：隐藏开关只把时间、电量这些信息隐掉，高度留着，
@@ -153,6 +176,21 @@ fun EditorChapterDrawer(
         return edge.coerceIn(0, lastIndex)
     }
 
+    // 落位只在指针下的行换了的时候才更新一次；跨过一行给一次很轻的反馈，
+    // 手指上能感觉到插到第几章之间了，快拖时按 70ms 节流，不会连成一串嗡嗡响。
+    var lastHapticAt by remember { mutableStateOf(0L) }
+
+    fun updateDragTarget(y: Float) {
+        val target = indexAtPointer(y)
+        if (target < 0 || target == dragTargetIndex) return
+        dragTargetIndex = target
+        val now = System.currentTimeMillis()
+        if (now - lastHapticAt >= ChapterDragHapticIntervalMillis) {
+            lastHapticAt = now
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
     fun resetDrag() {
         draggingIndex = -1
         draggingId = -1L
@@ -183,10 +221,19 @@ fun EditorChapterDrawer(
     }
 
     // 新顺序到位后收尾：被拖行已经落到新槽位，这时再把拖动位移清零，位置是接上的，看不出跳。
+    // 顺带兜一下可见性：拖到边缘自动滚过之后，落位的那一行可能刚好卡在视口边上，
+    // 收尾把它滚进来，松手就能直接确认最终插到了第几章。
     LaunchedEffect(chapters) {
         if (settlingId < 0L) return@LaunchedEffect
         val landed = chapters.indexOfFirst { it.id == settlingId }
-        if (landed >= 0 && landed != settlingFrom) resetDrag()
+        if (landed < 0 || landed == settlingFrom) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == landed }
+        val fullyVisible = visible != null &&
+            visible.offset >= info.viewportStartOffset &&
+            visible.offset + visible.size <= info.viewportEndOffset
+        resetDrag()
+        if (!fullyVisible) listState.animateScrollToItem(landed)
     }
 
     // 落库失败或顺序没变化时的兜底：最多钉 800ms，之后无条件收尾，不让列表卡在过渡态。
@@ -194,6 +241,44 @@ fun EditorChapterDrawer(
         if (settlingId < 0L) return@LaunchedEffect
         delay(800L)
         if (settlingId >= 0L) resetDrag()
+    }
+
+    // 拖动途中抽屉被关掉（点遮罩、返回键、右滑收起）时把拖动状态清干净：
+    // 手势中断不一定走 onDragCancel，留着 draggingId 下次拉开目录会有一行凭空浮着。
+    LaunchedEffect(isOpen) {
+        if (!isOpen) resetDrag()
+    }
+
+    // 指针贴到列表上下边缘就让列表自己滚：章节多到一屏放不下时，只靠手指是拖不到屏幕外那几章的。
+    // 滚动只在「被拖行本身还在可见项里」的时候做——它的原槽位一旦被滚出视口，LazyColumn 会把这一行
+    // 回收掉，拎起来的那一行就凭空消失。拿这个条件当天然的刹车：既能把后面的章节一段段滚进视野，
+    // 又不会把被拖行弄丢。列表滚了多少，起点基准就反向补多少，拖行才始终黏在手指下面。
+    LaunchedEffect(draggingId) {
+        if (draggingId < 0L) return@LaunchedEffect
+        val edgePx = with(density) { ChapterDragAutoScrollEdge.toPx() }
+        val maxStepPx = with(density) { ChapterDragAutoScrollStep.toPx() }
+        while (true) {
+            withFrameNanos { }
+            val info = listState.layoutInfo
+            val viewportHeight = info.viewportSize.height
+            if (viewportHeight <= 0) continue
+            val y = dragPointerY
+            // 越往边缘深入滚得越快，离开边缘区立刻停，手感是渐进的而不是开关式
+            val step = when {
+                y < edgePx -> -maxStepPx * ((edgePx - y) / edgePx).coerceIn(0f, 1f)
+                y > viewportHeight - edgePx ->
+                    maxStepPx * ((y - (viewportHeight - edgePx)) / edgePx).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (step == 0f) continue
+            if (info.visibleItemsInfo.none { it.index == draggingIndex }) continue
+            val scrolled = listState.scrollBy(step)
+            if (scrolled != 0f) {
+                dragStartY -= scrolled
+                // 列表滚过之后指针底下换了一行，落位要跟着重算，否则松手插到旧位置去
+                updateDragTarget(dragPointerY)
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -253,7 +338,8 @@ fun EditorChapterDrawer(
                                 val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
                                     offset.y.toInt() in item.offset until (item.offset + item.size)
                                 }
-                                if (hit != null && hit.index <= current.lastIndex) {
+                                // 只有一章时排序没有意义，长按不接管，免得拎起来又放回原处
+                                if (hit != null && hit.index <= current.lastIndex && current.size > 1) {
                                     // 新的一次拖动直接覆盖上一次的过渡态，避免旧收尾把新拖动清掉
                                     settlingId = -1L
                                     settlingFrom = -1
@@ -270,8 +356,7 @@ fun EditorChapterDrawer(
                                 if (draggingIndex >= 0) {
                                     change.consume()
                                     dragPointerY += amount.y
-                                    val target = indexAtPointer(dragPointerY)
-                                    if (target >= 0) dragTargetIndex = target
+                                    updateDragTarget(dragPointerY)
                                 }
                             },
                             onDragEnd = { settleDrag() },
@@ -362,10 +447,16 @@ private fun ChapterDirectoryRow(
                     // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
                     .heightIn(min = ChapterRowHeight),
                 shape = RectangleShape,
-                color = if (isCurrent) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
+                // 拎起来的那一行单独换个底色：它此刻既不在原来的槽位，
+                // 也不代表正在读的那一章，与「当前章」的 primaryContainer 分开，一眼能看出手上拎的是谁
+                color = when {
+                    isDragging -> if (isCurrent) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    isCurrent -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surface
                 },
                 tonalElevation = 0.dp,
                 // 被拎起来的行用真正的 8dp 投影，环绕整行、上沿下沿各露一道；
