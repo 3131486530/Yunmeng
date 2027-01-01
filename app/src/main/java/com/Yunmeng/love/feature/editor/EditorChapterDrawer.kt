@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -254,7 +254,6 @@ fun EditorChapterDrawer(
                             onDragCancel = { resetDrag() },
                         )
                     },
-                contentPadding = PaddingValues(bottom = navBarBottom),
             ) {
                 itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     ChapterDirectoryRow(
@@ -280,6 +279,26 @@ fun EditorChapterDrawer(
                 }
 
             }
+
+            // 末章行下沿那道光带：末章行的 8dp 投影整段落在列表底部的空白上，
+            // 空白里没有文字、分割线、高亮去稀释它，同样是 8dp，看着就比书名行底部那道重。
+            // 这里照书名行上面 statusBarCover 的做法反着来——在列表下方补一段不透明同色遮断块：
+            // 它压在列表之上，把末章行向下溢出的投影整段盖掉；它自己再以 8dp 向上投影，
+            // 只在末章行下沿露出一条窄带。于是末章这道光带变成「书名行投到列表首行」的镜像，
+            // 参数同为 8dp，观感一致。高度取导航条那截，块与面板同色，不新增色块。
+            // 空目录走上面的分支，这里不会在空态提示上多出孤立阴影。
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(navBarBottom.coerceAtLeast(8.dp))
+                    .zIndex(1f),
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
+                // 它只负责把导航条那截铺成不透明同色（顶栏上面 statusBarCover 的角色），
+                // 自己不带投影——带了自己会再往上投一道，和末章行的窄带叠在一起又变重。
+                shadowElevation = 0.dp,
+            ) {}
         }
     }
 }
@@ -299,70 +318,83 @@ private fun ChapterDirectoryRow(
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
-            .heightIn(min = ChapterRowHeight)
-            .zIndex(if (isDragging) 1f else 0f)
-            // 绘制阶段只搬位置：阴影、形状统一交给下面的 Surface，
-            // 两处都设会在拖动起落时叠出双层投影，看上去是行自己在闪。
-            .graphicsLayer {
-                translationY = dragTranslationProvider()
+    // 末章行下沿的投影裁成一条窄带：外层先留出 8dp 余量（阴影就画在这 8dp 里），
+    // 再把超出 8dp 的部分裁掉。这样它和顶栏下面那道一样，只在行下沿露出一条 8dp 的光带，
+    // 不再整段铺在列表底部的空白上。拖动中的行不裁，上沿和下沿都要露出来。
+    val rowWrapper = if (isLast && !isDragging) {
+        Modifier.fillMaxWidth().clipToBounds().padding(bottom = 8.dp)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
+    Box(modifier = rowWrapper) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
+                .heightIn(min = ChapterRowHeight)
+                .zIndex(if (isDragging) 1f else 0f)
+                // 绘制阶段只搬位置：阴影、形状统一交给下面的 Surface，
+                // 两处都设会在拖动起落时叠出双层投影，看上去是行自己在闪。
+                .graphicsLayer {
+                    translationY = dragTranslationProvider()
+                },
+            shape = RectangleShape,
+            color = if (isCurrent) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
             },
-        shape = RectangleShape,
-        color = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        // 末行底部那道 8dp 阴影：与书名行底部、编辑器顶栏底部用的是同一个参数，
-        // 阴影从这一行下沿往下投到列表的空白处，章节不满一屏时也照样贴在这一行下面。
-        // 空目录没有行，自然也就不会在空态提示上多出一道孤立阴影。
-        tonalElevation = 0.dp,
-        shadowElevation = if (isLast) 8.dp else 0.dp,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 与分割线合起来正好是一行的高度；文字折行时这行自己往下长
-                    .heightIn(min = ChapterRowHeight - 1.dp)
-                    .clickable(onClick = onClick)
-                    .padding(start = 16.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isCurrent) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    // 长章节名折行显示，不再一行就砍断；行高由文字行数撑开
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+            // 两种行带投影，其余行不带：
+            // 1) 末行：下沿 8dp，和书名行底部、编辑器顶栏底部同一个参数，章节不满一屏时也贴着这一行；
+            // 2) 正被拖动的行：同样 8dp，投影环绕整行，上沿和下沿各露一道，行就像从列表里被拎起来。
+            // 投影只在这一处设（Surface），拖动行的 graphicsLayer 里不再设第二层，
+            // 两层叠在一起会在拖动起落时错位，看着就是行自己在闪。
+            tonalElevation = 0.dp,
+            shadowElevation = if (isDragging || isLast) 8.dp else 0.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 9.dp)
-                        .padding(end = 4.dp),
-                )
-                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.writer_delete_chapter),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        .fillMaxWidth()
+                        // 与分割线合起来正好是一行的高度；文字折行时这行自己往下长
+                        .heightIn(min = ChapterRowHeight - 1.dp)
+                        .clickable(onClick = onClick)
+                        .padding(start = 16.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        // 长章节名折行显示，不再一行就砍断；行高由文字行数撑开
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 9.dp)
+                            .padding(end = 4.dp),
+                    )
+                    Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.writer_delete_chapter),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
             }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-            )
         }
     }
 }
