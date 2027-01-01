@@ -173,4 +173,57 @@ object ReaderDisplayText {
             paragraphStarts = ReaderPaginator.paragraphStartsOf(displayText),
         )
     }
+
+    /**
+     * 整章显示层结果的缓存。
+     *
+     * 换章时阅读页拿到的是一份新的正文字符串，界面侧的 remember 必然要重跑一次；如果每次都
+     * 从头扫一遍全文，跨章翻页、目录来回跳就都要在进页那一帧付一次整章扫描。
+     * 键取内容指纹 + 样式参数，同一章同样式只扫一遍。容量很小：一章带样式文本连同 span 也就
+     * 一两百 KB，留三章足够覆盖「上一章 / 当前章 / 下一章」。
+     */
+    private const val STYLED_CACHE_ENTRIES = 3
+
+    private val styledCache =
+        object : LinkedHashMap<String, StyledChapter>(STYLED_CACHE_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, StyledChapter>,
+            ): Boolean = size > STYLED_CACHE_ENTRIES
+        }
+
+    /** 带缓存的整章显示层构建，结果与 [buildStyledChapter] 完全一致。 */
+    fun buildStyledChapterCached(
+        source: String,
+        indentChars: Int,
+        sentenceLeadStyle: SpanStyle?,
+        dialogueColor: Color,
+        autoBlankLine: Boolean = false,
+    ): StyledChapter {
+        if (source.isEmpty()) {
+            return StyledChapter(
+                displayText = "",
+                styled = AnnotatedString(""),
+                paragraphStarts = intArrayOf(0),
+            )
+        }
+        // String.hashCode 第一次算完会记在字符串里，之后取缓存键不再遍历正文。
+        val key = buildString(96) {
+            append(source.hashCode()).append('#')
+            append(source.length).append('#')
+            append(indentChars).append('#')
+            append(sentenceLeadStyle?.hashCode() ?: 0).append('#')
+            append(dialogueColor.value.toLong()).append('#')
+            append(autoBlankLine)
+        }
+        synchronized(styledCache) { styledCache[key] }?.let { return it }
+        val built = buildStyledChapter(
+            source = source,
+            indentChars = indentChars,
+            sentenceLeadStyle = sentenceLeadStyle,
+            dialogueColor = dialogueColor,
+            autoBlankLine = autoBlankLine,
+        )
+        synchronized(styledCache) { styledCache[key] = built }
+        return built
+    }
 }

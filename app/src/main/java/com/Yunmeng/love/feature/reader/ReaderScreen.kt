@@ -72,7 +72,10 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.reader.ReaderDisplayText
+import com.Yunmeng.love.core.reader.ReaderMeasureSpec
 import com.Yunmeng.love.core.reader.ReaderPage
+import com.Yunmeng.love.core.reader.ReaderPaginator
 import com.Yunmeng.love.core.reader.ReaderPositionStore
 import com.Yunmeng.love.core.reader.ReadingEntry
 import com.Yunmeng.love.core.reader.ReadingSession
@@ -86,8 +89,10 @@ import com.Yunmeng.love.ui.ExpressiveMenuPanelHeader
 import com.Yunmeng.love.ui.ExpressiveMenuPanelScrollColumn
 import com.Yunmeng.love.ui.ExpressiveTocRow
 import com.Yunmeng.love.ui.expressiveMenuPanelMaxHeight
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import com.Yunmeng.love.feature.editor.EditorIconButton
 
@@ -272,6 +277,8 @@ fun ReadingScreen(
     val paginationChapterId = shownChapterId
     val paragraphStarts = readerStyles.paragraphStarts
     val lineRuleColor = readerStyles.lineRuleColor
+    // 正文可用尺寸快照，由阅读模式正文组件回传：拿到后就能在后台把下一章提前排好版。
+    var measureSpec by remember { mutableStateOf<ReaderMeasureSpec?>(null) }
 
     // 翻页规则与阅读位置统一交给共用会话：分页带章节标识、换章冻结页码、回翻停末页；
     // 页码落在 ReaderPositionStore，与轻小说阅读共用同一套位置存储。
@@ -322,6 +329,38 @@ fun ReadingScreen(
                 ReadingEntry.Restore -> session.restoredPage ?: 0
             }
             session.settle(target)
+        }
+    }
+
+    // 预排下一章：正文早就预取进内存了，这里再按当前几何在后台把它排好版。
+    // 于是顺着往下翻到下一章时，带样式正文与分页都已经就绪，进页只剩切页。
+    LaunchedEffect(measureSpec, styledChapter, shownChapterId, chapters, style) {
+        val spec = measureSpec ?: return@LaunchedEffect
+        // 以「屏幕上正在显示的那一章」为基准找下一章：换章途中不会算错位。
+        val index = chapters.indexOfFirst { it.id == shownChapterId }
+        if (index < 0) return@LaunchedEffect
+        val nextChapterId = chapters.getOrNull(index + 1)?.id ?: return@LaunchedEffect
+        val nextText = viewModel.chapterTextFor(nextChapterId)
+        if (nextText.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            val nextStyled = ReaderDisplayText.buildStyledChapterCached(
+                source = nextText,
+                indentChars = readerStyles.indentChars,
+                sentenceLeadStyle = readerStyles.sentenceLeadStyle,
+                dialogueColor = readerStyles.dialogueColor,
+                autoBlankLine = readerStyles.autoBlankLine,
+            )
+            // 排完自动进行表缓存与分页缓存，下一章真正上屏时两者都命中。
+            ReaderPaginator.paginateAsync(
+                text = nextStyled.styled,
+                context = context,
+                style = bodyStyle,
+                widthPx = spec.widthPx,
+                heightPx = spec.heightPx,
+                layoutDirection = spec.layoutDirection,
+                contentHash = nextStyled.styled.hashCode(),
+                density = spec.density,
+            )
         }
     }
 
@@ -486,6 +525,7 @@ fun ReadingScreen(
                     emptyText = stringResource(R.string.reader_chapter_empty),
                     onPaginated = { paginated -> session.onPaginated(paginationChapterId, paginated) },
                     paginationContentKey = paginationChapterId,
+                    onMeasureSpec = { spec -> measureSpec = spec },
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,

@@ -1,11 +1,32 @@
 package com.Yunmeng.love.core.reader
 
+import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * 正文可用尺寸的一次快照：整章排版只跟这三个量与样式有关。
+ *
+ * 阅读页把它从正文组件里回传出来，界面就能在后台提前把下一章按同样的几何排好版。
+ */
+@Immutable
+data class ReaderMeasureSpec(
+    val widthPx: Int,
+    val heightPx: Int,
+    val density: Density,
+    val layoutDirection: LayoutDirection,
+)
 
 /**
  * 真实分页结果：记录每一页在整章文本中的字符区间，以及该页首字符所属的段落索引。
@@ -62,7 +83,7 @@ internal class ReaderLineMetrics(
  * 字号、字体、宽度、横竖排版方向变了才需要真正重排一次。
  */
 internal object ReaderLineCache {
-    private const val MAX_ENTRIES = 4
+    private const val MAX_ENTRIES = 6
 
     private val entries = object : LinkedHashMap<String, ReaderLineMetrics>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(
@@ -186,6 +207,91 @@ object ReaderPaginator {
         return cutPages(raw, metrics, heightPx)
     }
 
+    /**
+     * 后台整章排版：把「一次完整测量」挪出主线程，主线程只拿行表按页高切页。
+     *
+     * 整章测量是按字形逐字断行的纯计算，一章几千到十几万字，压在主线程上就是进页、换章时被
+     * 排版整个占住的那一帧。切页只是几百次整数与浮点比较，放在主线程上是微秒级。
+     *
+     * 后台用独立的 TextMeasurer（关掉自身缓存、单独的字体解析器），不与主线程那份共享可变状态；
+     * 任何一步出错都返回 null，调用方回退到主线程同步排版，宁可慢一点也不会崩。
+     */
+    suspend fun paginateAsync(
+        text: AnnotatedString,
+        context: Context,
+        style: TextStyle,
+        widthPx: Int,
+        heightPx: Int,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        contentHash: Int,
+        density: Density,
+    ): List<ReaderPage>? {
+        val raw = text.text
+        if (raw.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
+
+        val key = ReaderLineCache.keyOf(
+            contentHash = contentHash,
+            textLength = text.length,
+            style = style,
+            widthPx = widthPx,
+            layoutDirection = layoutDirection,
+        )
+        val paginationKey = ReaderPageCache.keyOf(
+            contentHash = contentHash,
+            textLength = text.length,
+            style = style,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            layoutDirection = layoutDirection,
+        )
+        ReaderPageCache.get(paginationKey)?.let { return it }
+        ReaderLineCache.get(key)?.let { metrics ->
+            return cutPages(raw, metrics, heightPx).also { pages ->
+                ReaderPageCache.put(paginationKey, pages)
+            }
+        }
+
+        val paragraphStarts = paragraphStartsOf(raw)
+        val metrics = withContext(Dispatchers.Default) {
+            runCatching {
+                val resolver = backgroundFontResolver(context)
+                val measurer = TextMeasurer(
+                    defaultFontFamilyResolver = resolver,
+                    defaultDensity = density,
+                    defaultLayoutDirection = layoutDirection,
+                    cacheSize = 0,
+                )
+                val layout = measurer.measure(
+                    text = text,
+                    style = style,
+                    constraints = Constraints(maxWidth = widthPx),
+                    layoutDirection = layoutDirection,
+                    density = density,
+                    fontFamilyResolver = resolver,
+                    skipCache = true,
+                )
+                ReaderLineMetrics.from(layout, paragraphStarts)
+            }.getOrNull()
+        } ?: return null
+
+        if (metrics.lineCount <= 0) return emptyList()
+        ReaderLineCache.put(key, metrics)
+        // 顺手把分页结果也写进页缓存：界面侧再问一次就能直接拿偏移区间，不必重切页。
+        return cutPages(raw, metrics, heightPx).also { pages ->
+            ReaderPageCache.put(paginationKey, pages)
+        }
+    }
+
+    /** 后台测量专用的字体解析器：只被后台线程使用，避免和主线程那份缓存互相踩。 */
+    private val backgroundResolver = AtomicReference<FontFamily.Resolver?>(null)
+
+    private fun backgroundFontResolver(context: Context): FontFamily.Resolver {
+        backgroundResolver.get()?.let { return it }
+        val created = createFontFamilyResolver(context.applicationContext)
+        backgroundResolver.compareAndSet(null, created)
+        return backgroundResolver.get() ?: created
+    }
+
     private fun metricsOf(
         text: AnnotatedString,
         measurer: TextMeasurer,
@@ -272,7 +378,8 @@ object ReaderPaginator {
  * 容量保持很小：单章分页结果只是若干偏移区间，长期累积没有意义。
  */
 object ReaderPageCache {
-    private const val MAX_ENTRIES = 6
+    // 每章分页结果只是若干偏移区间；放宽到 10 章后，连续读十几章再往回翻也不会重新排版。
+    private const val MAX_ENTRIES = 10
 
     private val entries = object : LinkedHashMap<String, List<ReaderPage>>(MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(

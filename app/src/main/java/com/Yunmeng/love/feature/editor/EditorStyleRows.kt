@@ -229,6 +229,11 @@ fun EditorLineRules(
         val lineCount = layout.lineCount
         // 段间空行是显示层插入的零宽占位行，行高极小，跳过不画，避免段间多出一条假线
         val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
+        val dashEffect = if (style == EditorLineRuleStyle.Dashed) {
+            PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f))
+        } else {
+            null
+        }
         var index = 0
         while (index < lineCount && layout.getLineBottom(index) <= scrollTop) {
             index++
@@ -247,6 +252,7 @@ fun EditorLineRules(
                     strokeWidth = strokeWidth,
                     y = y,
                     width = size.width,
+                    dashEffect = dashEffect,
                 )
             }
             index++
@@ -274,6 +280,11 @@ fun PagedLineRules(
         val visibleBottom = size.height
         val lineCount = layout.lineCount
         val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
+        val dashEffect = if (style == EditorLineRuleStyle.Dashed) {
+            PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f))
+        } else {
+            null
+        }
         var index = 0
         while (index < lineCount) {
             val top = layout.getLineTop(index)
@@ -288,6 +299,7 @@ fun PagedLineRules(
                         strokeWidth = strokeWidth,
                         y = y,
                         width = size.width,
+                        dashEffect = dashEffect,
                     )
                 }
             }
@@ -299,12 +311,19 @@ fun PagedLineRules(
 /** 低于该行高的行（段间空行占位）不画行间线条。 */
 private val LINE_RULE_MIN_LINE_HEIGHT = 4.dp
 
+/**
+ * 画一条行间线。
+ *
+ * 虚线画笔由调用方按一次绘制准备一份传进来：以前每行都新建一次 PathEffect，
+ * 一屏二三十行就是几十次分配，翻页时白白压在主线程上。
+ */
 private fun DrawScope.drawRule(
     ruleColor: Color,
     style: EditorLineRuleStyle,
     strokeWidth: Float,
     y: Float,
     width: Float,
+    dashEffect: PathEffect? = null,
 ) {
     when (style) {
         EditorLineRuleStyle.Solid -> drawLine(
@@ -319,7 +338,7 @@ private fun DrawScope.drawRule(
             start = Offset(0f, y),
             end = Offset(width, y),
             strokeWidth = strokeWidth,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f)),
+            pathEffect = dashEffect,
         )
 
     }

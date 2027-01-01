@@ -115,6 +115,16 @@ class ReadingViewModel(
         }
     }
 
+    /** 供界面预排下一章：取这一章正文（命中预取直接给，否则读库并记住）。 */
+    suspend fun chapterTextFor(chapterId: Long): String {
+        prefetchedTextOf(chapterId)?.let { return it }
+        val text = chapterDao.readChapterContent(chapterId)
+        rememberPrefetchedText(chapterId, text)
+        // 读到这一章了，顺手把它后面那一章也备上，连续阅读不必停在这一步。
+        prefetchNextOf(chapterId)
+        return text
+    }
+
     /**
      * 当前章节正文，与章节 id 绑定返回。
      *

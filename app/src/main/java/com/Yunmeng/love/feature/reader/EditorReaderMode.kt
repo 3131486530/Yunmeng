@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -43,6 +42,7 @@ import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorLineRuleStyle
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.reader.ReaderDisplayText
+import com.Yunmeng.love.core.reader.ReaderMeasureSpec
 import com.Yunmeng.love.core.reader.ReaderPage
 import com.Yunmeng.love.core.reader.ReaderPageCache
 import com.Yunmeng.love.core.reader.ReaderPaginator
@@ -51,7 +51,6 @@ import com.Yunmeng.love.feature.editor.rememberEditorBodyTextStyle
 import com.Yunmeng.love.feature.editor.toColor
 import com.Yunmeng.love.feature.editor.toTextAlign
 import com.Yunmeng.love.ui.theme.LocalBaseColorScheme
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 章节编辑器的阅读模式：正文排版、显示层样式与分页渲染只有这一份实现。
@@ -69,6 +68,16 @@ class EditorReaderTextStyles(
     val paragraphStarts: IntArray,
     /** 行间线条颜色。 */
     val lineRuleColor: Color,
+    /**
+     * 下面四项是构建整章显示层用的原始参数。
+     *
+     * 留着它们是为了让调用方能按同一套规则在后台把「下一章」提前排好版：
+     * 换章时正文与分页都已经在缓存里，进页只剩切页，不用再等一次全文扫描与整章测量。
+     */
+    val indentChars: Int,
+    val autoBlankLine: Boolean,
+    val sentenceLeadStyle: SpanStyle?,
+    val dialogueColor: Color,
 )
 
 /**
@@ -136,7 +145,7 @@ fun rememberEditorReaderTextStyles(
         sentenceLeadStyle,
         dialogueStyleColor,
     ) {
-        ReaderDisplayText.buildStyledChapter(
+        ReaderDisplayText.buildStyledChapterCached(
             source = chapterText,
             indentChars = indentChars,
             sentenceLeadStyle = sentenceLeadStyle,
@@ -153,6 +162,10 @@ fun rememberEditorReaderTextStyles(
             styledChapter = styledChapter,
             paragraphStarts = paragraphStarts,
             lineRuleColor = lineRuleColor,
+            indentChars = indentChars,
+            autoBlankLine = autoBlankLine,
+            sentenceLeadStyle = sentenceLeadStyle,
+            dialogueColor = dialogueStyleColor,
         )
     }
 }
@@ -181,6 +194,11 @@ fun EditorReaderPagedBody(
      * 上层就永远不知道新的一章已经分好页。
      */
     paginationContentKey: Any? = null,
+    /**
+     * 正文可用尺寸回传：调用方拿到一次几何快照后，就能在后台按同样尺寸把下一章预先排好版，
+     * 跨章翻页时不必再等一次整章测量。
+     */
+    onMeasureSpec: ((ReaderMeasureSpec) -> Unit)? = null,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = style.horizontalPaddingDp.dp,
     verticalPadding: Dp = 16.dp,
@@ -201,6 +219,18 @@ fun EditorReaderPagedBody(
         val textHeightPx = with(density) {
             (maxHeight - verticalPadding * 2 - footerHeight - bottomPadding).roundToPx().coerceAtLeast(0)
         }
+        // 几何尺寸每次变化只回调一次：上层据此在后台预排下一章，不参与本组件的重组。
+        val measureSpec = remember(textWidthPx, textHeightPx, density, layoutDirection) {
+            ReaderMeasureSpec(
+                widthPx = textWidthPx,
+                heightPx = textHeightPx,
+                density = density,
+                layoutDirection = layoutDirection,
+            )
+        }
+        LaunchedEffect(measureSpec) {
+            if (textWidthPx > 0 && textHeightPx > 0) onMeasureSpec?.invoke(measureSpec)
+        }
         val contentHash = remember(styledChapter) { styledChapter.hashCode() }
         val paginationKey = remember(
             contentHash,
@@ -219,42 +249,52 @@ fun EditorReaderPagedBody(
                 layoutDirection = layoutDirection,
             )
         }
-        // 屏幕上已经有过分页：页高或样式再变时一律当场重排，不做延后。
-        // 这时候行表缓存基本都命中，重排只是按新页高重切页，反而比延后早一帧出字。
-        // 用普通引用而不是 State：这个标记只影响「要不要延后排版」，不需要参与重组。
-        val hasShownPages = remember { AtomicBoolean(false) }
-        // 整章排版是进页的主要成本：命中缓存就直接复用偏移区间，
-        // 目录来回跳、从相邻章翻回都不再重新排版整章。
-        // 短章在本次组合里一次排完（常见章节只有几毫秒，第一帧就有正文，行为与以前一致）；
-        // 首次进入超过阈值的长章把整章排版挪到首帧之后，点进超长章节时不会有那么一帧被排版整个占住。
+        // 上次真正排好版的是哪一章：内容变了才算「换章」，页高/字号变化是同一章重排。
+        val measuredContentHash = remember { intArrayOf(Int.MIN_VALUE) }
+        val applicationContext = LocalContext.current.applicationContext
+        val cacheHit = remember(paginationKey) { ReaderPageCache.get(paginationKey) }
+        // 整章测量搬到后台线程：只有「换到一章没排过的长章」才走后台，
+        // 同一章因为页高、字号、边距变化而重排仍然当场排——行表缓存基本都命中，
+        // 重切页是微秒级，改成后台反而会让正文区先空几帧。
+        val measureOffMain = cacheHit == null &&
+            styledChapter.length > READER_DEFERRED_PAGINATION_CHARS &&
+            measuredContentHash[0] != contentHash
         val immediatePages = remember(paginationKey) {
-            ReaderPageCache.get(paginationKey) ?: run {
-                val deferPagination =
-                    !hasShownPages.get() && styledChapter.length > READER_DEFERRED_PAGINATION_CHARS
-                if (deferPagination) {
-                    null
-                } else {
-                    ReaderPaginator.paginate(
-                        text = styledChapter,
-                        measurer = measurer,
-                        style = bodyStyle,
-                        widthPx = textWidthPx,
-                        heightPx = textHeightPx,
-                        layoutDirection = layoutDirection,
-                        contentHash = contentHash,
-                    ).also { pages -> ReaderPageCache.put(paginationKey, pages) }
+            cacheHit ?: if (measureOffMain) {
+                null
+            } else {
+                ReaderPaginator.paginate(
+                    text = styledChapter,
+                    measurer = measurer,
+                    style = bodyStyle,
+                    widthPx = textWidthPx,
+                    heightPx = textHeightPx,
+                    layoutDirection = layoutDirection,
+                    contentHash = contentHash,
+                ).also { pages ->
+                    measuredContentHash[0] = contentHash
+                    ReaderPageCache.put(paginationKey, pages)
                 }
             }
         }
-        var deferredPages by remember(paginationKey) {
+        var backgroundPages by remember(paginationKey) {
             mutableStateOf<List<ReaderPage>?>(null)
         }
-        val paginated: List<ReaderPage>? = immediatePages ?: deferredPages
+        val paginated: List<ReaderPage>? = immediatePages ?: backgroundPages
         LaunchedEffect(paginationKey) {
             if (immediatePages != null) return@LaunchedEffect
-            // 先把这一帧画出去（背景、页码栏、换章途中的上一章画面），紧接着再对整章排版。
-            withFrameNanos { }
-            deferredPages = ReaderPaginator.paginate(
+            // 长章整章测量在后台线程完成，主线程这一帧不被逐字断行占住，返回后只按页高切页上屏。
+            // 后台测量不可用时退回主线程同步排版，宁可慢一点也不会空着。
+            val pages = ReaderPaginator.paginateAsync(
+                text = styledChapter,
+                context = applicationContext,
+                style = bodyStyle,
+                widthPx = textWidthPx,
+                heightPx = textHeightPx,
+                layoutDirection = layoutDirection,
+                contentHash = contentHash,
+                density = density,
+            ) ?: ReaderPaginator.paginate(
                 text = styledChapter,
                 measurer = measurer,
                 style = bodyStyle,
@@ -262,15 +302,14 @@ fun EditorReaderPagedBody(
                 heightPx = textHeightPx,
                 layoutDirection = layoutDirection,
                 contentHash = contentHash,
-            ).also { pages -> ReaderPageCache.put(paginationKey, pages) }
+            )
+            measuredContentHash[0] = contentHash
+            ReaderPageCache.put(paginationKey, pages)
+            backgroundPages = pages
         }
         val pageList: List<ReaderPage> = paginated ?: emptyList()
         // 内容键一起进 key：换章即使分页列表命中同一份缓存，也要把「新一章已分页」这件事报给上层。
         LaunchedEffect(pageList, paginationContentKey) { onPaginated(pageList) }
-        LaunchedEffect(pageList.isEmpty()) {
-            if (pageList.isNotEmpty()) hasShownPages.set(true)
-        }
-
         // 页码越界时落到最后一页：回翻上一章用最大下标表示「末页」意图，
         // 新章分页一出来就直接落在末页，不会先闪第一页再跳过去。
         val safePageIndex = if (pageList.isEmpty()) 0 else pageIndex.coerceIn(0, pageList.lastIndex)
