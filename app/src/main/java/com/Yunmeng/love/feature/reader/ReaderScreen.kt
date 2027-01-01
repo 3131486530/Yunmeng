@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -327,7 +324,6 @@ fun ReadingScreen(
         )
     }
     val pages = session.pages
-    val pageIndex = session.pageIndex
     // 当前页起始偏移只给定位逻辑看，不参与界面绘制：用普通数组存，翻页时不再多一次重组。
     val anchorOffset = remember(currentChapter?.id) { intArrayOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
@@ -471,51 +467,44 @@ fun ReadingScreen(
     val canGoPrevious = currentIndex > 0
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
-    // 当前页直接取整章带样式文本的切片，span 随切片一起带过来，页内不再重复判定。
-    val pageSlice: AnnotatedString = remember(pages, pageIndex, styledChapter) {
-        val page = pages.getOrNull(pageIndex)
-        if (page == null) {
-            AnnotatedString("")
-        } else {
-            styledChapter.subSequence(
-                page.startOffset.coerceIn(0, styledChapter.length),
-                page.endOffset.coerceIn(0, styledChapter.length),
-            )
-        }
-    }
-    val pageText = pageSlice.text
-
     val speech = remember { ReaderSpeechController(context) }
     DisposableEffect(Unit) { onDispose { speech.release() } }
-    val speechState by speech.state.collectAsStateWithLifecycle()
-    LaunchedEffect(speechState.error) {
-        val message = speechState.error ?: return@LaunchedEffect
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    }
-    val highlightedPage: AnnotatedString = remember(
-        pageSlice,
-        pageText,
-        speechState.speaking,
-        speechState.sentenceIndex,
-        speechState.spokenText,
-        palette.content,
-    ) {
-        val range = speechState.sentences.getOrNull(speechState.sentenceIndex)
-        if (speechState.speaking && speechState.spokenText == pageText && range != null && range.last < pageText.length) {
-            buildAnnotatedString {
-                // 先带上整章样式（句首放大、对话高亮），再叠朗读背景色
-                append(pageSlice)
-                addStyle(SpanStyle(background = palette.content.copy(alpha = 0.14f)), range.first, range.last + 1)
-            }
-        } else {
-            pageSlice
+    // 这里只拿 State 本身，不把「读到第几句」这类字段读进本层组合：
+    // 读了就会在每推进一句时把整个阅读页（Scaffold、顶栏、浮层、页脚）重组一遍。
+    val speechState = speech.state.collectAsStateWithLifecycle()
+    val speechSpeaking = remember(speechState) { derivedStateOf { speechState.value.speaking } }
+    LaunchedEffect(speech) {
+        snapshotFlow { speechState.value.error }.collectLatest { message ->
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
+    }
+    // 朗读高亮只在页内按这一页的真实排版结果画背景，正文不再为了高亮复制一份带样式的副本：
+    // 以前每推进一句正文实例都变，Text 就要把整页重新排一次版。
+    val highlightColor = palette.content.copy(alpha = 0.14f)
+
+    fun currentHighlight(pageText: String): ReaderPageHighlight? {
+        val state = speechState.value
+        if (!state.speaking || state.spokenText != pageText) return null
+        val range = state.sentences.getOrNull(state.sentenceIndex) ?: return null
+        if (range.first < 0 || range.last >= pageText.length) return null
+        return ReaderPageHighlight(range, highlightColor)
+    }
+
+    // 当前页文本只在真正要朗读时才取，不在组合期算：算在组合期等于又在读页码和分页。
+    fun currentPageText(): String {
+        val page = session.pages.getOrNull(session.pageIndex) ?: return ""
+        val chapterText = readerStyles.styledChapter
+        return chapterText.subSequence(
+            page.startOffset.coerceIn(0, chapterText.length),
+            page.endOffset.coerceIn(0, chapterText.length),
+        ).text
     }
 
     fun saveCurrentPage() {
         val chapterId = currentChapter?.id ?: return
         // 分页还没跟上这一章时（换章途中屏幕上仍是上一章），这一页码不属于当前章，不能落盘
         if (!session.isReady(chapterId)) return
+        val pageIndex = session.pageIndex
         val page = pages.getOrNull(pageIndex) ?: return
         // 页码就是这一章的阅读位置，落在与轻小说共用的位置存储里；段落索引仍写进 Room。
         ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
@@ -544,25 +533,16 @@ fun ReadingScreen(
 
     BackHandler { leaveReader() }
 
-    LaunchedEffect(pageIndex, currentChapter?.id) { speech.stop() }
-
-    LaunchedEffect(pageIndex, pages) {
-        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
-        anchorOffset[0] = page.startOffset
-    }
-
-    LaunchedEffect(pageIndex, pages, currentChapter?.id, session.pagesKey) {
-        val chapterId = currentChapter?.id ?: return@LaunchedEffect
-        // 换章途中分页结果还属于上一章，这一页码不能写进当前章的位置：
-        // 否则「第一章 27 页翻到第二章 13 页」会把第二章的页码记成第一章读到第 13 页。
-        if (!session.isReady(chapterId)) return@LaunchedEffect
-        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
-        // 页码先落位置存储（内存即刻生效，进程被杀也不丢），段落索引随后防抖写进 Room，
-        // 供作品页「继续阅读」与同步使用。
-        ReaderPositionStore.save(context, novelId, chapterId, pageIndex)
-        delay(READER_PROGRESS_DEBOUNCE_MILLIS)
-        viewModel.saveProgress(page.paragraphIndex)
-    }
+    // 翻页的收尾动作单独一组：页码只在这里订阅，翻页重组的就只是这个小组合，
+    // 不必把整个阅读页（Scaffold、顶栏、浮层、页脚）重跑一遍。
+    ReaderPageTurnEffects(
+        session = session,
+        novelId = novelId,
+        chapterId = currentChapter?.id,
+        anchorOffset = anchorOffset,
+        onPageTurn = { if (speechSpeaking.value) speech.stop() },
+        onProgressDebounced = { paragraphIndex -> viewModel.saveProgress(paragraphIndex) },
+    )
 
     // 分页结果由阅读模式正文组件回传；页码定位、跨章续读与「上一章回退到末页」仍由阅读页负责。
     LaunchedEffect(pages, currentChapter?.id, session.pagesKey) {
@@ -624,7 +604,8 @@ fun ReadingScreen(
                     bodyStyle = bodyStyle,
                     style = style,
                     lineRuleColor = lineRuleColor,
-                    pageIndex = pageIndex,
+                    // 页码由正文组件自己读：翻页时重组的是正文，阅读页主体不跟着重跑。
+                    pageIndexProvider = { session.pageIndex },
                     emptyText = stringResource(R.string.reader_chapter_empty),
                     onPaginated = { paginated -> session.onPaginated(paginationChapterId, paginated) },
                     paginationContentKey = paginationChapterId,
@@ -636,7 +617,7 @@ fun ReadingScreen(
                     footerHeight = 26.dp,
                     // 正文底部留白是阅读页自己的口径，不再取章节编辑器的 bottomPaddingDp。
                     bottomPadding = 0.dp,
-                    pageOverride = highlightedPage,
+                    pageHighlight = { pageText -> currentHighlight(pageText) },
                     // 超长章还没建好显示层：先留空，别把正常长章显示成「本章还没有内容」。
                     deferStyled = styledDeferred,
                     footer = { index, count ->
@@ -659,43 +640,118 @@ fun ReadingScreen(
                         }
                     },
                     overlay = {
-                        if (chromeVisible) {
-                            ReaderTopBar(
-                                title = headerReaderTitle,
-                                speaking = speechState.speaking,
-                                tocExpanded = showToc,
-                                tocPanel = {
-                                    ReaderTocPanel(
-                                        chapters = chapters,
-                                        currentChapterId = currentChapter?.id,
-                                        onClose = { showToc = false },
-                                        onPick = { chapterId ->
-                                            showToc = false
-                                            // 目录选章是单章阅读，按这一章记住的页码进入
-                                            entryIntent = ReadingEntry.Restore
-                                            viewModel.openChapter(chapterId)
-                                        },
-                                    )
-                                },
-                                onTocDismiss = { showToc = false },
-                                modifier = Modifier.align(Alignment.TopCenter),
-                                onBack = { leaveReader() },
-                                onSpeak = {
-                                    if (speechState.speaking) {
-                                        speech.stop()
-                                    } else {
-                                        speech.speak(pageText)
-                                    }
-                                },
-                                onToc = { showToc = true },
-                            )
-                        }
+                        // 浮层显隐、目录展开、朗读状态都只在这一层订阅：
+                        // 叫出工具栏或推进一句朗读，不会让正文分页组件跟着重组。
+                        ReaderOverlayChrome(
+                            visible = { chromeVisible },
+                            title = headerReaderTitle,
+                            speaking = { speechSpeaking.value },
+                            tocExpanded = { showToc },
+                            chapters = chapters,
+                            currentChapterId = currentChapter?.id,
+                            onTocClose = { showToc = false },
+                            onTocPick = { chapterId ->
+                                showToc = false
+                                // 目录选章是单章阅读，按这一章记住的页码进入
+                                entryIntent = ReadingEntry.Restore
+                                viewModel.openChapter(chapterId)
+                            },
+                            onBack = { leaveReader() },
+                            onSpeak = {
+                                if (speechSpeaking.value) {
+                                    speech.stop()
+                                } else {
+                                    speech.speak(currentPageText())
+                                }
+                            },
+                            onToc = { showToc = true },
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
                     },
                 )
             }
         }
     }
 
+}
+
+/**
+ * 翻页之后的收尾动作：停朗读、记当前页起点、把阅读位置落盘。
+ *
+ * 页码只在这个小组合里订阅。以前这三件事直接写在阅读页里，页码一变整个阅读页
+ * （Scaffold、正文分页组件、顶栏、页脚）都要重组一遍；现在翻页重组的只有这里。
+ */
+@Composable
+private fun ReaderPageTurnEffects(
+    session: ReadingSession,
+    novelId: Long,
+    chapterId: Long?,
+    anchorOffset: IntArray,
+    onPageTurn: () -> Unit,
+    onProgressDebounced: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val pageIndex = session.pageIndex
+    val pages = session.pages
+    LaunchedEffect(pageIndex, chapterId) { onPageTurn() }
+    LaunchedEffect(pageIndex, pages) {
+        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+        anchorOffset[0] = page.startOffset
+    }
+    LaunchedEffect(pageIndex, pages, chapterId, session.pagesKey) {
+        val currentChapterId = chapterId ?: return@LaunchedEffect
+        // 换章途中分页结果还属于上一章，这一页码不能写进当前章的位置：
+        // 否则「第一章 27 页翻到第二章 13 页」会把第二章的页码记成第一章读到第 13 页。
+        if (!session.isReady(currentChapterId)) return@LaunchedEffect
+        val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
+        // 页码先落位置存储（内存即刻生效，进程被杀也不丢），段落索引随后防抖写进 Room，
+        // 供作品页「继续阅读」与同步使用。
+        ReaderPositionStore.save(context, novelId, currentChapterId, pageIndex)
+        delay(READER_PROGRESS_DEBOUNCE_MILLIS)
+        onProgressDebounced(page.paragraphIndex)
+    }
+}
+
+/**
+ * 阅读页浮层（顶栏 + 目录面板）。
+ *
+ * 显隐、目录展开与朗读状态都用「读的时候才取值」的入口传入：这些状态只在这里被读到，
+ * 叫出工具栏、开合目录、开始/停止朗读都只让这一层重组，正文分页组件不受影响。
+ */
+@Composable
+private fun ReaderOverlayChrome(
+    visible: () -> Boolean,
+    title: String,
+    speaking: () -> Boolean,
+    tocExpanded: () -> Boolean,
+    chapters: List<ChapterEntity>,
+    currentChapterId: Long?,
+    onTocClose: () -> Unit,
+    onTocPick: (Long) -> Unit,
+    onBack: () -> Unit,
+    onSpeak: () -> Unit,
+    onToc: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!visible()) return
+    ReaderTopBar(
+        title = title,
+        speaking = speaking(),
+        tocExpanded = tocExpanded(),
+        tocPanel = {
+            ReaderTocPanel(
+                chapters = chapters,
+                currentChapterId = currentChapterId,
+                onClose = onTocClose,
+                onPick = onTocPick,
+            )
+        },
+        onTocDismiss = onTocClose,
+        modifier = modifier,
+        onBack = onBack,
+        onSpeak = onSpeak,
+        onToc = onToc,
+    )
 }
 
 private const val READER_PROGRESS_DEBOUNCE_MILLIS = 600L

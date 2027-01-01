@@ -77,7 +77,8 @@ internal fun EpisodeReaderBody(
         bodyStyle = readerStyles.bodyStyle,
         style = editorStyle,
         lineRuleColor = readerStyles.lineRuleColor,
-        pageIndex = session.pageIndex,
+        // 页码由正文组件自己读：翻页只重组正文，这一层不跟着重跑。
+        pageIndexProvider = { session.pageIndex },
         emptyText = stringResource(R.string.reader_chapter_empty),
         onPaginated = { paginated ->
             session.onPaginated(episodeId, paginated)

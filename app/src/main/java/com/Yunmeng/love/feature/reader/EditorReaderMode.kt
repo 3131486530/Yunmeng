@@ -1,5 +1,6 @@
 package com.Yunmeng.love.feature.reader
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,7 +23,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -243,7 +248,11 @@ fun EditorReaderPagedBody(
     bodyStyle: TextStyle,
     style: EditorStyle,
     lineRuleColor: Color,
-    pageIndex: Int,
+    /**
+     * 当前页码。想避免翻页时连带重组整个页面时改用 [pageIndexProvider]，
+     * 由本组件自己订阅页码，重组的范围就只落在正文里。
+     */
+    pageIndex: Int = 0,
     emptyText: String,
     onPaginated: (List<ReaderPage>) -> Unit,
     onRequestPage: (Int) -> Unit,
@@ -259,13 +268,26 @@ fun EditorReaderPagedBody(
      * 跨章翻页时不必再等一次整章测量。
      */
     onMeasureSpec: ((ReaderMeasureSpec) -> Unit)? = null,
+    /**
+     * 页码读取入口。给了它就以它为准，[pageIndex] 只作兜底：
+     * 页码在这个 lambda 里读，订阅它的是本组件，翻页时上层页面不会被一起重组。
+     */
+    pageIndexProvider: (() -> Int)? = null,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = style.horizontalPaddingDp.dp,
     verticalPadding: Dp = 16.dp,
     footerHeight: Dp = 26.dp,
     bottomPadding: Dp = 0.dp,
-    /** 朗读高亮等场景可以整页替换渲染内容；为空时按 [styledChapter] 切片。 */
-    pageOverride: AnnotatedString? = null,
+    /**
+     * 朗读高亮：给一个「按当前页正文算出高亮区间」的入口，页面按自己的真实排版结果把背景画在
+     * 正文下面。
+     *
+     * 以前是把整页正文复制一份、再往副本上叠一层背景 span 交给 Text：每推进一句，正文实例就变一次，
+     * Text 就要把整页重新排版一遍，读长章时逐句都在排一次版。改成画在下面之后，正文实例始终不变，
+     * 排一次版用到底，高亮推进只是重画几个矩形。状态也只在这个入口被调用时读，
+     * 订阅范围落在页内，不会因为朗读推进把整页重组一遍。
+     */
+    pageHighlight: ((pageText: String) -> ReaderPageHighlight?)? = null,
     /**
      * 整章显示层还在后台构建（只有超长章第一次上屏才会出现）。
      *
@@ -276,6 +298,8 @@ fun EditorReaderPagedBody(
     footer: @Composable (pageIndex: Int, pageCount: Int) -> Unit,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
+    // 页码优先从 provider 读：这样「翻页」只让本组件重组，宿主页面不必跟着重跑一遍。
+    val currentPageIndex = pageIndexProvider?.invoke() ?: pageIndex
     if (deferStyled) {
         Box(modifier = modifier.fillMaxSize()) {
             Column(
@@ -284,7 +308,7 @@ fun EditorReaderPagedBody(
                     .padding(horizontal = horizontalPadding, vertical = verticalPadding),
             ) {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f))
-                footer(pageIndex, 0)
+                footer(currentPageIndex, 0)
             }
             overlay?.invoke(this)
         }
@@ -393,11 +417,11 @@ fun EditorReaderPagedBody(
         LaunchedEffect(pageList, paginationContentKey) { onPaginated(pageList) }
         // 页码越界时落到最后一页：回翻上一章用最大下标表示「末页」意图，
         // 新章分页一出来就直接落在末页，不会先闪第一页再跳过去。
-        val safePageIndex = if (pageList.isEmpty()) 0 else pageIndex.coerceIn(0, pageList.lastIndex)
+        val safePageIndex = if (pageList.isEmpty()) 0 else currentPageIndex.coerceIn(0, pageList.lastIndex)
         val page = pageList.getOrNull(safePageIndex)
         // 当前页直接取整章带样式文本的切片，span 随切片一起带过来，页面里不再重复判定。
-        val pageSlice: AnnotatedString = remember(page, styledChapter, pageOverride) {
-            pageOverride ?: if (page == null) {
+        val pageSlice: AnnotatedString = remember(page, styledChapter) {
+            if (page == null) {
                 AnnotatedString("")
             } else {
                 styledChapter.subSequence(
@@ -442,6 +466,7 @@ fun EditorReaderPagedBody(
                         lineRuleColor = lineRuleColor,
                         lineRuleAlpha = style.lineRuleAlpha,
                         lineRuleStyle = style.lineRuleStyle,
+                        highlight = pageHighlight,
                         modifier = Modifier.fillMaxSize(),
                     )
                     // 长章分页还没回来：这里什么都不画（背景由调用方给），
@@ -454,7 +479,7 @@ fun EditorReaderPagedBody(
                     )
                 }
             }
-            footer(pageIndex, pageList.size)
+            footer(currentPageIndex, pageList.size)
         }
         overlay?.invoke(this)
     }
@@ -476,9 +501,19 @@ private fun ReaderPageContent(
     lineRuleAlpha: Float,
     lineRuleStyle: EditorLineRuleStyle,
     modifier: Modifier = Modifier,
+    /** 朗读高亮入口；被调用时才读朗读状态，订阅范围落在本组件，不牵动分页组件。 */
+    highlight: ((pageText: String) -> ReaderPageHighlight?)? = null,
 ) {
     var pageLayout by remember(pageText) { mutableStateOf<TextLayoutResult?>(null) }
     Box(modifier = modifier) {
+        // 朗读高亮画在正文下面：正文实例不变，Text 只排一次版，高亮推进只重画这几个矩形。
+        val layout = pageLayout
+        val mark = highlight?.invoke(pageText.text)
+        if (layout != null && mark != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawReaderHighlight(layout, mark.range, mark.color)
+            }
+        }
         Text(
             text = pageText,
             style = bodyStyle,
@@ -499,6 +534,55 @@ private fun ReaderPageContent(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+/**
+ * 页内朗读高亮：要涂的一段字符区间与颜色。
+ *
+ * 只描述区间、不携带文本，正文因此不必为了高亮复制一份带样式的副本。
+ */
+@Immutable
+class ReaderPageHighlight(
+    val range: IntRange,
+    val color: Color,
+)
+
+/**
+ * 按这一页的真实排版结果把高亮区间涂出来。
+ *
+ * 左右边界取区间首尾字符的字形框，顶底取同一行的字形框：与以前叠在 span 上的背景色
+ * 走的是同一份排版数据，视觉上一致，但不再需要重建带样式的正文。
+ */
+private fun DrawScope.drawReaderHighlight(
+    layout: TextLayoutResult,
+    range: IntRange,
+    color: Color,
+) {
+    val length = layout.layoutInput.text.length
+    if (length <= 0) return
+    val start = range.first.coerceIn(0, length - 1)
+    val endExclusive = (range.last + 1).coerceIn(start + 1, length)
+    val firstLine = layout.getLineForOffset(start)
+    val lastLine = layout.getLineForOffset(endExclusive - 1)
+    for (line in firstLine..lastLine) {
+        // 一行一行涂：一句跨行时按行切开，行尾与行首不会多涂到别的行上。
+        val segmentStart = maxOf(start, layout.getLineStart(line))
+        val segmentEnd = minOf(endExclusive, layout.getLineEnd(line, visibleEnd = true))
+        if (segmentStart >= segmentEnd) continue
+        val head = layout.getBoundingBox(segmentStart)
+        val tail = layout.getBoundingBox(segmentEnd - 1)
+        if (head == Rect.Zero && tail == Rect.Zero) continue
+        val left = minOf(head.left, tail.left)
+        val right = maxOf(head.right, tail.right)
+        val top = minOf(head.top, tail.top)
+        val bottom = maxOf(head.bottom, tail.bottom)
+        if (right <= left || bottom <= top) continue
+        drawRect(
+            color = color,
+            topLeft = Offset(left, top),
+            size = Size(right - left, bottom - top),
+        )
     }
 }
 
