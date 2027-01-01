@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ fun EditorChapterDrawer(
     onMoveChapter: (fromIndex: Int, toIndex: Int) -> Unit,
     onNewChapter: () -> Unit,
     modifier: Modifier = Modifier,
+    isOpen: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
@@ -84,6 +86,21 @@ fun EditorChapterDrawer(
     // 状态栏那一条的高度：隐藏开关只把时间、电量这些信息隐掉，高度留着，
     // 书名行照旧从状态栏下面开始，和章节编辑器顶栏保持同一条基线
     val statusBarTop = statusBarKeepHeight()
+
+    // 每次拉开目录都落在当前章节上：从书架续写回到上次那一章之后，侧滑栏一拉就能直接看到它，
+    // 不用从头往下翻。已经在可见范围内的不动，免得每次打开都平白跳一下；
+    // 列表还没测量出可见项时 scrollToItem 只记下目标下标，等首屏布局出来自己生效。
+    LaunchedEffect(isOpen, currentChapterId, chapters.size) {
+        if (!isOpen) return@LaunchedEffect
+        val index = chapters.indexOfFirst { it.id == currentChapterId }
+        if (index < 0) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == index }
+        val fullyVisible = visible != null &&
+            visible.offset >= info.viewportStartOffset &&
+            visible.offset + visible.size <= info.viewportEndOffset
+        if (!fullyVisible) listState.scrollToItem(index)
+    }
 
     // 拖动期间只改这三个状态：被拖行下标、指针当前位置、目标插槽下标。全程不落库。
     var draggingIndex by remember { mutableIntStateOf(-1) }

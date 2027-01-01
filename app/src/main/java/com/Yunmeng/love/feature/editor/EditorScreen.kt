@@ -602,6 +602,8 @@ fun EditorScreen(
                     novelTitle = directoryNovel?.title.orEmpty(),
                     chapters = directoryChapters,
                     currentChapterId = chapterId,
+                    // 拉开（含正在拉开的动画）就算打开：目录要在这时候滚到当前章节
+                    isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                     onOpenChapter = { targetId ->
                         scope.launch { drawerState.close() }
                         if (targetId != chapterId) onOpenChapter(targetId)
