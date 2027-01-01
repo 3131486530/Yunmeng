@@ -10,12 +10,14 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 整块排版、块内字数统计、块模型局部替换，全都是「与当前块长度成正比」的活。
  * 5.13.144 之前取 4096、上限 8192，实际输入时活动块会长到八千字，
  * 一次按键就要对八千字扫一遍变换再重排一遍，这是打字发涩的主因。
- * 收到 1024 后同样的活少了四分之三，而一屏只看得下五百字上下，块数变多并不增加同屏组合量。
+ * 5.13.144 收到 1024 后同样的活少了四分之三；5.13.145 再收到 512：
+ * 前缀和改成树状数组后，块数翻倍不再带来每次按键的额外开销，而一次按键要走的
+ * 排版与变换字数又少一半，长章连续输入的手感差别就出在这一半上。
  */
-const val BLOCK_TARGET_CHARS = 1024
+const val BLOCK_TARGET_CHARS = 512
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 2048
+const val BLOCK_MAX_CHARS = 1024
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
 const val BLOCK_MIN_CHARS = 256
@@ -23,11 +25,11 @@ const val BLOCK_MIN_CHARS = 256
 /**
  * 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。
  *
- * 间隔从 4096 提到 1<<20：同一处反复分裂会不断对半压缩空隙，间隔小的时候十几次就耗尽，
- * 触发一次整章重编号（所有块标脏、下次保存全量写库）。块长收到 1024 后分裂次数变多，
- * 把间隔放大可以让这种整章代价在实际写作里基本不再发生。
+ * 间隔从 4096 提到 1<<20 再到 1<<24：同一处反复分裂会不断对半压缩空隙，间隔小的时候
+ * 十几次就耗尽，触发一次整章重编号（所有块标脏、下次保存全量写库）。
+ * 块长收到 512 后分裂次数更多，间隔再放大一档，让这种整章代价在实际写作里基本不再发生。
  */
-const val BLOCK_POS_STEP = 1L shl 20
+const val BLOCK_POS_STEP = 1L shl 24
 
 /**
  * 编辑点两侧参与比对的字符数。
@@ -85,13 +87,14 @@ class BlockDocument {
     private val blocks = ArrayList<DocumentBlock>()
 
     /**
-     * 每块起始偏移的前缀和。
+     * 块长的树状数组（Fenwick，1-based）：第 i 块之前各块长度之和就是第 i 块的起点。
      *
-     * 用 [IntArray] 而不是 `ArrayList<Int>`：逐键提交时要按块写回起点，
-     * 装箱列表在这里会产生成千上万次 `Integer` 分配与拆箱，是打字路径上的隐形开销。
-     * 容量按块数翻倍扩容，下标语义与原来的列表完全一致。
+     * 原来存的是各块起点的前缀和数组，单块长度一变就得把它后面每一块的起点逐个平移，
+     * 一次按键 O(块数)：块长收到 512 后，千万字章有近两万块，等于每敲一个字写两万次数组，
+     * 这是打字路径上唯一还跟块数成正比的活。改成树状数组后，改动只落一次点更新，
+     * 其后各块的起点按前缀和自然平移，每键成本从 O(块数) 降到 O(log 块数)。
      */
-    private var starts = IntArray(64)
+    private var lengthTree = IntArray(64)
     private val dirty = LinkedHashSet<DocumentBlock>()
     private val deletedIds = ArrayList<Long>()
     private var fullReplace = false
@@ -130,10 +133,51 @@ class BlockDocument {
     /** 第 [index] 块的纯文本，越界返回空串。 */
     fun textAt(index: Int): String = blocks.getOrNull(index)?.text.orEmpty()
 
+    /**
+     * 第 [index] 块是否以换行结尾。
+     *
+     * 判断「块尾换行」原来要把整块正文取出来再取最后一个字符，等于每敲一个字复制上千字；
+     * 这里直接看块里存的字符串末位，不复制。
+     */
+    fun endsWithNewline(index: Int): Boolean {
+        val text = blocks.getOrNull(index)?.text ?: return false
+        return text.isNotEmpty() && text[text.length - 1] == '\n'
+    }
+
     /** 第 [index] 块在整章里的起始偏移，越界按最近的边界返回。 */
     fun startOf(index: Int): Int {
         if (blocks.isEmpty()) return 0
-        return starts[index.coerceIn(0, blocks.lastIndex)]
+        return prefixLengths(index.coerceIn(0, blocks.lastIndex))
+    }
+
+    /** 树状数组容量按块数翻倍扩，块数上万也只有很少几次重建。 */
+    private fun ensureTreeSize(count: Int) {
+        if (lengthTree.size > count) return
+        var capacity = if (lengthTree.size <= 1) 64 else lengthTree.size
+        while (capacity <= count) capacity = capacity shl 1
+        lengthTree = IntArray(capacity)
+    }
+
+    /** 第 [count] 块之前各块的长度合计，也就是第 count 块的起点。 */
+    private fun prefixLengths(count: Int): Int {
+        var index = count.coerceIn(0, blocks.size)
+        var sum = 0
+        while (index > 0) {
+            sum += lengthTree[index]
+            index -= index and (-index)
+        }
+        return sum
+    }
+
+    /** 第 [index] 块长度变化 [delta]：只写一次点，其后各块的起点自然跟着平移。 */
+    private fun addLength(index: Int, delta: Int) {
+        if (delta == 0 || index < 0) return
+        var cursor = index + 1
+        val size = blocks.size
+        while (cursor <= size) {
+            lengthTree[cursor] += delta
+            cursor += cursor and (-cursor)
+        }
     }
 
     /**
@@ -171,14 +215,15 @@ class BlockDocument {
         val builder = StringBuilder(to - from)
         var index = indexOfOffset(from)
         var cursor = from
+        var blockStart = prefixLengths(index)
         while (cursor < to && index < blocks.size) {
             val text = blocks[index].text
-            val blockStart = starts[index]
             val localFrom = cursor - blockStart
             val localTo = minOf(text.length, to - blockStart)
             builder.append(text, localFrom, localTo)
             cursor = blockStart + localTo
             index++
+            blockStart += text.length
         }
         return builder.toString()
     }
@@ -195,12 +240,13 @@ class BlockDocument {
         // 行首：从光标所在块往前找最近的换行，找不到就翻到前一块继续
         var start = pos
         var index = indexOfOffset(pos)
+        var blockStart = prefixLengths(index)
         while (true) {
             val text = blocks[index].text
-            val local = (start - starts[index]).coerceIn(0, text.length)
+            val local = (start - blockStart).coerceIn(0, text.length)
             val newline = if (local <= 0) -1 else text.lastIndexOf('\n', local - 1)
             if (newline >= 0) {
-                start = starts[index] + newline + 1
+                start = blockStart + newline + 1
                 break
             }
             if (index == 0) {
@@ -208,25 +254,28 @@ class BlockDocument {
                 break
             }
             index--
-            start = starts[index] + blocks[index].text.length
+            blockStart -= blocks[index].text.length
+            start = blockStart + blocks[index].text.length
         }
         // 行尾：从光标所在块往后找第一个换行（含），找不到就翻到后一块继续
         var end = pos
         index = indexOfOffset(pos)
+        blockStart = prefixLengths(index)
         while (true) {
             val text = blocks[index].text
-            val local = (end - starts[index]).coerceIn(0, text.length)
+            val local = (end - blockStart).coerceIn(0, text.length)
             val newline = text.indexOf('\n', local)
             if (newline >= 0) {
-                end = starts[index] + newline + 1
+                end = blockStart + newline + 1
                 break
             }
             if (index == blocks.lastIndex) {
                 end = totalChars
                 break
             }
+            blockStart += text.length
             index++
-            end = starts[index]
+            end = blockStart
         }
         return intArrayOf(start, end)
     }
@@ -313,10 +362,15 @@ class BlockDocument {
         }
         val first = indexOfOffset(start)
         val tail = start + removed
+        val firstStart = prefixLengths(first)
         var last = first
-        while (last < blocks.lastIndex && starts[last] + blocks[last].text.length < tail) last++
-        val localStart = (start - starts[first]).coerceIn(0, blocks[first].text.length)
-        val localEnd = (tail - starts[last]).coerceIn(0, blocks[last].text.length)
+        var lastStart = firstStart
+        while (last < blocks.lastIndex && lastStart + blocks[last].text.length < tail) {
+            lastStart += blocks[last].text.length
+            last++
+        }
+        val localStart = (start - firstStart).coerceIn(0, blocks[first].text.length)
+        val localEnd = (tail - lastStart).coerceIn(0, blocks[last].text.length)
         val head = blocks[first].text
         val tailText = blocks[last].text
         val builder = StringBuilder(localStart + inserted.length + tailText.length - localEnd)
@@ -344,7 +398,9 @@ class BlockDocument {
             val delta = merged.length - oldLength
             if (delta != 0) {
                 totalChars += delta
-                for (index in first + 1..blocks.lastIndex) starts[index] += delta
+                // 长度落在树状数组上：只需一次点更新，其后各块起点按前缀和自动平移。
+                // 原来是按块数逐个平移起点数组，块数上万时每键就是上万次写。
+                addLength(first, delta)
             }
             lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
             return true
@@ -484,7 +540,7 @@ class BlockDocument {
     private fun charAt(offset: Int): Char {
         if (offset < 0 || offset >= totalChars) return '\u0000'
         val index = indexOfOffset(offset)
-        return blocks[index].text[offset - starts[index]]
+        return blocks[index].text[offset - startOf(index)]
     }
 
     /**
@@ -505,7 +561,7 @@ class BlockDocument {
         }
         val index = indexOfOffset(target)
         val text = blocks[index].text
-        val local = (target - starts[index]).coerceIn(0, text.length)
+        val local = (target - startOf(index)).coerceIn(0, text.length)
         if (local <= 0) return index
         if (local >= text.length) {
             if (index < blocks.lastIndex) return index + 1
@@ -641,7 +697,7 @@ class BlockDocument {
         var high = blocks.lastIndex
         while (low < high) {
             val mid = (low + high + 1) ushr 1
-            if (starts[mid] <= offset) low = mid else high = mid - 1
+            if (prefixLengths(mid) <= offset) low = mid else high = mid - 1
         }
         return low
     }
@@ -736,20 +792,15 @@ class BlockDocument {
 
     /** 重算块起点、总字符数与总字数；跨块拼接的单词扣掉重复计入的那一次。 */
     private fun recompute() {
-        // 块数只增不减的场景（分帧导入、分裂）才会扩容，扩容按翻倍走，避免每加一块就复制一次
-        if (starts.size < blocks.size) {
-            var capacity = if (starts.isEmpty()) 64 else starts.size
-            while (capacity < blocks.size) capacity = capacity shl 1
-            starts = IntArray(capacity)
-        }
-        var offset = 0
+        // 整章级重建才走这里（装载、分裂、合并、整段改写），块数上万也就一次
+        ensureTreeSize(blocks.size)
+        lengthTree.fill(0)
         var words = 0
         var stitch = 0
         for (index in blocks.indices) {
             val block = blocks[index]
-            starts[index] = offset
+            lengthTree[index + 1] = block.text.length
             words += block.wordCount
-            offset += block.text.length
             if (index > 0) {
                 val previous = blocks[index - 1].text
                 val current = block.text
@@ -760,8 +811,13 @@ class BlockDocument {
                 }
             }
         }
+        // 树状数组自底向上一次叠好，比逐块点更新少一个 log
+        for (index in 1..blocks.size) {
+            val parent = index + (index and (-index))
+            if (parent <= blocks.size) lengthTree[parent] += lengthTree[index]
+        }
         stitchCount = stitch
-        totalChars = offset
+        totalChars = prefixLengths(blocks.size)
         totalWords = words - stitch
     }
 }

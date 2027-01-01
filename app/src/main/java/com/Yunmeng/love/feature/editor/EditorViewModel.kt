@@ -334,7 +334,8 @@ class EditorViewModel(
      * 开着「自动空一行」时这一行正好就是段间空行，保持原样。
      */
     fun trimsTailNewline(index: Int): Boolean =
-        index < document.blockCount - 1 && document.textAt(index).endsWith("\n")
+        // 只看块尾那一个字符：原来走 textAt 会把整块正文取出来再判断，每键一次整块复制
+        index < document.blockCount - 1 && document.endsWithNewline(index)
 
     /** 块 [index] 在整章里的起始偏移。 */
     fun startOfBlock(index: Int): Int = document.startOf(index)

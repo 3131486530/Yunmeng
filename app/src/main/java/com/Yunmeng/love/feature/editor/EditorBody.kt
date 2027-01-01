@@ -157,6 +157,7 @@ import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.editor.EditorBracketRule
 import com.Yunmeng.love.core.editor.EditorCursorStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
+import com.Yunmeng.love.core.editor.EditorDisplayLayoutCache
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorInputSettings
@@ -911,6 +912,9 @@ private fun ActiveBlock(
             }
         }
     }
+    // 显示布局缓存：变换在测量阶段扫出来的插入点表留一份给光标图层，
+    // 同一个键的正文不必被扫两遍、两套坐标数组各建一次
+    val displayLayoutCache = remember { EditorDisplayLayoutCache() }
     val transformation = remember(
         visuals,
         localMatches,
@@ -932,6 +936,7 @@ private fun ActiveBlock(
             dialogueColor = visuals.dialogueColor,
             focusRange = focusRange,
             dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
+            layoutCache = displayLayoutCache,
         )
     }
     // 块内滚动容器：活动块高度封顶在一屏以内，超出的部分由它自己滚。
@@ -977,9 +982,12 @@ private fun ActiveBlock(
                 // 光标位置与正文改成 lambda，在光标层内部才真正读取：
                 // 这一层因此不在父级作用域里订阅正文快照，敲字只重组光标自己
                 caretOffset = { state.selection.end },
-                sourceText = { state.text.toString() },
+                // 传 CharSequence 而不是 toString()：每键一次整块字符串复制没有必要，
+                // 缓存比对与坐标换算都能直接在缓冲视图上做
+                sourceText = { state.text },
                 indentChars = visuals.indentChars,
                 autoBlankLine = visuals.autoBlankLine,
+                layoutCache = displayLayoutCache,
                 // 块内滚动量：这一层固定盖在可视区上，靠它把光标画到滚动后的真实位置
                 scrollState = blockScrollState,
                 color = MaterialTheme.colorScheme.primary,

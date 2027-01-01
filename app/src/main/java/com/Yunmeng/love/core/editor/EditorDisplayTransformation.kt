@@ -191,6 +191,46 @@ class EditorDisplayLayout internal constructor(
     }
 }
 
+/**
+ * 活动块最近一帧显示布局的缓存。
+ *
+ * 显示变换在测量阶段已经把整块正文扫了一遍、建好插入点表；光标图层要的是同一份
+ * 「源坐标 → 显示坐标」换算，若它自己再调一次 [EditorDisplayTransformation.displayLayoutOf]，
+ * 同一段正文每按一个键就要被扫两遍、两套坐标数组各建一次。这里把变换算出的那份留下，
+ * 光标图层按「正文内容 + 缩进设置」核对后直接复用，只做一次二分换算。
+ *
+ * 只留一份：活动块一次只有一块，留多份只是白占内存。命中不了（换块后第一帧、
+ * 缩进设置刚改）就返回 null，由调用方照旧自己算一遍，正确性不依赖缓存。
+ */
+class EditorDisplayLayoutCache {
+
+    private var source: CharSequence? = null
+    private var indentChars = 0
+    private var blankLine = false
+    private var layout: EditorDisplayLayout? = null
+
+    fun put(source: CharSequence, indentChars: Int, blankLine: Boolean, layout: EditorDisplayLayout) {
+        this.source = source
+        this.indentChars = indentChars
+        this.blankLine = blankLine
+        this.layout = layout
+    }
+
+    /** 正文与排版设置都与缓存一致时返回那份布局，否则返回 null。 */
+    fun layoutFor(source: CharSequence, indentChars: Int, blankLine: Boolean): EditorDisplayLayout? {
+        val cached = layout ?: return null
+        if (this.indentChars != indentChars || this.blankLine != blankLine) return null
+        val stored = this.source ?: return null
+        if (stored.length != source.length) return null
+        var index = 0
+        while (index < stored.length) {
+            if (stored[index] != source[index]) return null
+            index++
+        }
+        return cached
+    }
+}
+
 class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
     /** 自动空一行：段落之间由显示层多渲染一个空行，正文不写空行字符。 */
@@ -204,6 +244,8 @@ class EditorDisplayTransformation(
     private val dialogueColor: Color = Color.Unspecified,
     private val focusRange: ParagraphRange? = null,
     private val dimColor: Color = Color.Unspecified,
+    /** 算出这一帧的插入点表后顺手留给光标图层复用，省掉同一段正文的第二次整块扫描。 */
+    private val layoutCache: EditorDisplayLayoutCache? = null,
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
@@ -243,6 +285,8 @@ class EditorDisplayTransformation(
             collectDialogue = needDialogue,
         )
         val layout = scan.layout
+        // 这一份插入点表同时留给光标图层：同一段正文不必再被扫一遍、再建一套坐标数组
+        layoutCache?.put(source, firstLineIndentChars, autoBlankLine, layout)
 
         // 倒序逐点插入「空行 + 缩进」，每一处都是明确的局部插入，不做整篇一次性替换：
         // 整篇 replace(0, length, ...) 会被框架记为「全文一段变动」，显示坐标与源坐标的映射随之退化，

@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.editor.EditorDialogueColor
+import com.Yunmeng.love.core.editor.EditorDisplayLayoutCache
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorFontOption
@@ -235,9 +236,10 @@ private val CARET_BAR_WIDTH = 2.dp
 internal fun EditorCaret(
     layoutState: State<TextLayoutResult?>,
     caretOffset: () -> Int,
-    sourceText: () -> String,
+    sourceText: () -> CharSequence,
     indentChars: Int = 0,
     autoBlankLine: Boolean = false,
+    layoutCache: EditorDisplayLayoutCache? = null,
     scrollState: ScrollState,
     color: Color,
     caretHeight: Dp,
@@ -264,18 +266,26 @@ internal fun EditorCaret(
     // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
     val caretPosition = caretOffset()
     val source = sourceText()
-    // 插入点布局只跟正文与缩进设置有关，先单独缓存一层：
-    // 点击定位、方向键移动光标时正文没变，这一层直接命中，不必再整篇扫一遍重新找空行与缩进点。
-    val displayLayout = remember(source, indentChars, autoBlankLine) {
-        EditorDisplayTransformation.displayLayoutOf(
-            source = source,
-            indentChars = indentChars,
-            autoBlankLine = autoBlankLine,
-        )
-    }
-    // 光标在布局里的位置单独一层缓存：光标一动只重算这一步换算，四个位置数组不再重建。
-    val displayOffset = remember(displayLayout, caretPosition) {
-        displayLayout.caretMap(caretPosition)
+    // 段首缩进与自动空一行都关掉时，显示文本与正文逐字相同，源坐标就是显示坐标：
+    // 整篇扫描、四个坐标数组、二分换算全都省掉，纯写字场景按键只剩一次取光标位置。
+    val displayOffset = if (indentChars <= 0 && !autoBlankLine) {
+        caretPosition
+    } else {
+        // 插入点布局只跟正文与缩进设置有关，先单独缓存一层：
+        // 点击定位、方向键移动光标时正文没变，这一层直接命中，不必再整篇扫一遍重新找空行与缩进点。
+        // 打字时正文变了，但显示变换刚为同一段正文扫过一次，优先复用它那份插入点表。
+        val displayLayout = remember(source, indentChars, autoBlankLine) {
+            layoutCache?.layoutFor(source, indentChars, autoBlankLine)
+                ?: EditorDisplayTransformation.displayLayoutOf(
+                    source = source,
+                    indentChars = indentChars,
+                    autoBlankLine = autoBlankLine,
+                )
+        }
+        // 光标在布局里的位置单独一层缓存：光标一动只重算这一步换算，四个位置数组不再重建。
+        remember(displayLayout, caretPosition) {
+            displayLayout.caretMap(caretPosition)
+        }
     }
     Canvas(modifier.clipToBounds()) {
         val layout = layoutState.value ?: return@Canvas
