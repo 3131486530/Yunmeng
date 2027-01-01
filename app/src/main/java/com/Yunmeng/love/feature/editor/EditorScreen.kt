@@ -25,6 +25,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -524,14 +526,15 @@ fun EditorScreen(
         // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
         scrimColor = Color.Transparent,
         drawerContent = {
+            // 状态栏那一条照顶栏的做法处理：内容从状态栏下面开始排，再用同色块往上把状态栏盖成
+            // 面板色。块宽带上右侧留出来的那一条，所以状态栏整条（含右侧）都是抽屉的底色。
+            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            Box(modifier = Modifier.fillMaxHeight().requiredWidth(drawerWidth)) {
             // 面板整体照抄章节编辑器顶部工具栏那层 Surface：直角、surface 同色、tonal 0、
             // shadowElevation 8dp。抽屉右侧露出来的那条就是这层阴影投出来的，和顶栏底部
             // 是同一套参数，不是透明也不是压暗遮罩，正文不做任何处理。
-            // 面板自己的 insets 清空，状态栏交给抽屉内的标题行处理，顶栏才能贴到屏幕顶。
             Surface(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .requiredWidth(drawerWidth),
+                modifier = Modifier.fillMaxSize(),
                 shape = RectangleShape,
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 0.dp,
@@ -562,6 +565,16 @@ fun EditorScreen(
                         onOpenGraph()
                     },
                 )
+            }
+            if (statusBarTop > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .requiredWidth(drawerWidth + EditorDirectoryDrawerEdgeGap.dp)
+                        .height(statusBarTop)
+                        .offset(y = -statusBarTop)
+                        .background(MaterialTheme.colorScheme.surface),
+                )
+            }
             }
         },
     ) {
