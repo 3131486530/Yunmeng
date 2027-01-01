@@ -1,5 +1,8 @@
 package com.Yunmeng.love.feature.editor
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -31,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +118,40 @@ private val ChapterDragHysteresis = 10.dp
 private const val ChapterDragAutoScrollDelayNanos = 80_000_000L
 
 /**
+ * 让位行从原位滑到让出的那格要用的时长。
+ *
+ * 以前让位是一帧的事：指针跨过一行，那一行瞬间错开一整行高。整列在几十毫秒里"哔"地跳一格，
+ * 看着就是闪。这里给让位补一小段插值，手指推动、行被推开的顺序感是连续的。
+ * 只影响绘制（translationY），不影响布局与落位判定，所以动画再慢也不会算错槽位。
+ */
+private const val ChapterShiftAnimNanos = 110_000_000L
+
+/**
+ * 松手后把被拖行滑进目标槽位要用的时长。
+ *
+ * 之前松手是当场把位移校到槽位（等于瞬移半行），再立刻提交顺序；位置是对的，
+ * 但看着像被"啪"一下贴上去。这里改成从松手位置滑到槽位，滑完再提交顺序，
+ * 顺序一生效、位移同时清零，视觉正好接在动画终点上，中间没有跳。
+ */
+private const val ChapterDragSettleAnimNanos = 130_000_000L
+
+/**
+ * 拎起/放下时那道 8dp 投影的渐变时长。投影从 0 直接变到 8dp 会硬闪一下。
+ */
+private const val ChapterDragLiftMillis = 100
+
+/**
+ * 落位动画之后等新顺序回来的上限。超过就无条件收尾，不让列表卡在过渡态。
+ */
+private const val ChapterSettleWatchdogMillis = 600L
+
+/**
+ * 收尾时把落位行补进可见范围的那段滚动时长。走 tween 而不是默认 spring，
+ * 避免贴边时先冲过一点再弹回来——那一下回吐很容易被看成抖动。
+ */
+private const val ChapterScrollFinishMillis = 180
+
+/**
  * 编辑器右侧滑出的章节目录栏。
  *
  * 样式与顶部工具栏同一套：直角、surface 同色、无圆角色块，标题行照 KakuyomuCompactTopBar
@@ -182,6 +220,9 @@ fun EditorChapterDrawer(
     // 中间那一两帧回弹就是「晃一下」的来源。
     var settlingId by remember { mutableStateOf(-1L) }
     var settlingFrom by remember { mutableIntStateOf(-1) }
+    // 松手那一刻的落位动画参数：滑到哪、以及滑完再提交给谁
+    var settleAnimTarget by remember { mutableStateOf(0f) }
+    var settlePendingTo by remember { mutableIntStateOf(-1) }
 
     fun indexAtPointer(y: Float): Int {
         val items = listState.layoutInfo.visibleItemsInfo
@@ -228,13 +269,15 @@ fun EditorChapterDrawer(
         dragStepPx = 0f
         settlingId = -1L
         settlingFrom = -1
+        settleAnimTarget = 0f
+        settlePendingTo = -1
     }
 
-    // 松手：先把目标顺序交给 ViewModel 去落库，视觉上原地钉住不再动，等新顺序生效再收尾。
-    // 钉住的位置不是手指最后停的地方，而是目标槽位：之前是保持在指针处等新顺序推上来，
-    // 中间隔着几十毫秒的「悬空」再被拽到槽位，这一下才最像闪。当场把位移校成
-    // 「目标行的位置 - 自己原来的位置」，行直接停在它将要落进去的槽位上；
-    // 新顺序一到，布局位置本来就到了这个槽位，位移清零与换位在同一帧，视觉是接上的。
+    // 松手：先算清要滑到哪，剩下的交给下面的落位动画。
+    // 一路改过三版：最早是悬在指针处等新顺序推上来，中间几十毫秒「悬空」再被拽到槽位；
+    // 上一版反过来，当场把位移校到槽位再立刻提交，位置对了但那半行是瞬移过去的，像被「啪」地贴上；
+    // 这一版补上中间这段：从松手位置滑到槽位，滑到位再把顺序交给 ViewModel。
+    // 新顺序一生效，布局位置本来就在这个槽位，位移清零与换位同帧，视觉正好接在动画终点。
     fun settleDrag() {
         val from = draggingIndex
         val to = dragTargetIndex
@@ -250,16 +293,16 @@ fun EditorChapterDrawer(
         val info = listState.layoutInfo
         val startOffset = info.visibleItemsInfo.firstOrNull { it.index == from }?.offset
         val targetOffset = info.visibleItemsInfo.firstOrNull { it.index == to }?.offset
-        dragTranslateY = if (startOffset != null && targetOffset != null) {
+        settleAnimTarget = if (startOffset != null && targetOffset != null) {
             // 两端都还看得见就按实测位置对齐顶边，行高不等（章节名折行）也不会错位
             (targetOffset - startOffset).toFloat()
         } else {
             // 目标行已经滚出视口时按让位步长估算，至少不会缩回原位
             (to - from) * dragStepPx
         }
+        settlePendingTo = to
         settlingId = draggingId
         settlingFrom = from
-        onMoveChapter(from, to)
     }
 
     // 新顺序到位后收尾：被拖行已经落到新槽位，这时再把拖动位移清零，位置是接上的，看不出跳。
@@ -285,14 +328,42 @@ fun EditorChapterDrawer(
         when {
             // 整行都滚没了，只能按槽位把它拉回来
             visible == null -> listState.animateScrollToItem(landed)
-            shortfall != 0 -> listState.animateScrollBy(shortfall.toFloat())
+            // 默认的 spring 收尾会带一点回弹，落位行贴边时那一小段回吐看着像抖，这里换成匀速减速
+            shortfall != 0 -> listState.animateScrollBy(
+                shortfall.toFloat(),
+                tween(durationMillis = ChapterScrollFinishMillis, easing = LinearOutSlowInEasing),
+            )
         }
     }
 
-    // 落库失败或顺序没变化时的兜底：最多钉 800ms，之后无条件收尾，不让列表卡在过渡态。
+    // 落位动画：松手之后把被拖行从当前位置滑进目标槽位，滑完再把顺序交给 ViewModel。
+    // 顺序一换、位移清零，两者同帧，视觉正好接在动画终点上，所以看不到跳。
+    // 提交后还要兜一手：万一顺序没变（落库失败、或这次移动被忽略），不能让列表一直停在过渡态。
     LaunchedEffect(settlingId, settlingFrom) {
         if (settlingId < 0L) return@LaunchedEffect
-        delay(800L)
+        val to = settlePendingTo
+        if (to < 0) {
+            resetDrag()
+            return@LaunchedEffect
+        }
+        // 松手时的手势已经结束，这里读到的就是抬手指那一刻的位移，中途不会再有别的写入
+        val from = dragTranslateY
+        val target = settleAnimTarget
+        if (from != target) {
+            val start = withFrameNanos { it }
+            while (true) {
+                val frame = withFrameNanos { it }
+                val t = ((frame - start) / ChapterDragSettleAnimNanos.toFloat()).coerceIn(0f, 1f)
+                // 先快后慢：抬手那一下行还有惯性，收尾要软，不能急停
+                val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                dragTranslateY = from + (target - from) * eased
+                if (t >= 1f) break
+            }
+            dragTranslateY = target
+        }
+        onMoveChapter(settlingFrom, to)
+        delay(ChapterSettleWatchdogMillis)
+        // 走到这里说明新顺序没回来（顺序没变就不会触发下面的收尾），直接复位
         if (settlingId >= 0L) resetDrag()
     }
 
@@ -438,17 +509,20 @@ fun EditorChapterDrawer(
                         isCurrent = chapter.id == currentChapterId,
                         // 按 id 判定被拖行：顺序换过之后下标会变，id 不会
                         isDragging = draggingId >= 0L && chapter.id == draggingId,
+                        // 手上有没有拎着行。false 时位移必须同帧归零：那时顺序已经换过，
+                        // 行的布局位置本身就在新槽位，再补一段动画就是多出来的一跳
+                        dragActive = draggingId >= 0L,
                         // 只有末章静止时带底部阴影，其余章节只在自己被拖动时才显示
                         isLast = index == chapters.lastIndex,
-                        // 位移与让位都在绘制阶段算，拖动过程中不触发重组
-                        dragTranslationProvider = {
-                            when {
-                                draggingIndex < 0 -> 0f
-                                index == draggingIndex -> dragTranslateY
-                                index > draggingIndex && index <= dragTargetIndex -> -dragStepPx
-                                index < draggingIndex && index >= dragTargetIndex -> dragStepPx
-                                else -> 0f
-                            }
+                        // 拖行跟手的位移放绘制期读，拖动过程中不触发任何一行重组
+                        dragTranslateProvider = { dragTranslateY },
+                        // 让位目标准入组合参数：它只在指针跨行时变，那本来就是该动的行
+                        shiftTarget = when {
+                            draggingIndex < 0 -> 0f
+                            index == draggingIndex -> 0f
+                            index > draggingIndex && index <= dragTargetIndex -> -dragStepPx
+                            index < draggingIndex && index >= dragTargetIndex -> dragStepPx
+                            else -> 0f
                         },
                         onClick = { onOpenChapter(chapter.id) },
                         onDelete = { onDeleteChapter(chapter) },
@@ -470,11 +544,47 @@ private fun ChapterDirectoryRow(
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
+    // 手上有没有拎着行。为 false 时本行位移必须同帧归零
+    dragActive: Boolean,
     isLast: Boolean,
-    dragTranslationProvider: () -> Float,
+    // 被拖行跟手位移，绘制期读取，不重组
+    dragTranslateProvider: () -> Float,
+    // 让位目标：0、让开一格；拖动开始/结束时整体归零
+    shiftTarget: Float,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    // 让位不再是一帧的事：指针跨过一行时，这一行从当前位移滑到让出的那格。
+    // 以前是瞬间错开一整行高，整列"哔"地跳一格，最容易被看成闪；补上这一小段之后，
+    // 手指推动、行被推开的顺序感是连着的。动画只作用在 translationY 上、不动布局，
+    // 所以落位判定（读 layoutInfo）与滞回边界完全不受它影响，两者不会互相追着抖。
+    val shiftValue = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(dragActive, shiftTarget) {
+        if (!dragActive) {
+            // 这时的顺序已经换过了，本行的布局位置本身就在新槽位，位移直接归零才是对的；
+            // 这里再补一段动画，等于在正确位置上多滑一下，反而是一跳
+            shiftValue.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val start = shiftValue.floatValue
+        if (start == shiftTarget) return@LaunchedEffect
+        val first = withFrameNanos { it }
+        while (true) {
+            val frame = withFrameNanos { it }
+            val t = ((frame - first) / ChapterShiftAnimNanos.toFloat()).coerceIn(0f, 1f)
+            val eased = 1f - (1f - t) * (1f - t)
+            shiftValue.floatValue = start + (shiftTarget - start) * eased
+            if (t >= 1f) break
+        }
+        shiftValue.floatValue = shiftTarget
+    }
+
+    // 拎起、放下时那道 8dp 投影渐入渐出：从 0 直接跳到 8dp 会硬闪一下
+    val dragShadow by animateDpAsState(
+        targetValue = if (isDragging) 8.dp else 0.dp,
+        animationSpec = tween(durationMillis = ChapterDragLiftMillis),
+    )
+
     // 底部渐隐暗带只挂在末章下沿（融进下方留白）；其余章节静止时没有这道带，
     // 拖动时靠 Surface 的 8dp elevation 投影露出上沿与下沿阴影。
     // 带的高度只跟 isLast 走、不跟 isDragging 变，拖动开始时行高不会突然多 8dp，
@@ -491,7 +601,15 @@ private fun ChapterDirectoryRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // 行和它下面那条阴影带一起搬：拖动时阴影跟着行走，不会留在原位
-                .graphicsLayer { translationY = dragTranslationProvider() }
+                .graphicsLayer {
+                    translationY = when {
+                        // 拖动结束：布局位置已经是新槽位，位移必须当场为 0
+                        !dragActive -> 0f
+                        isDragging -> dragTranslateProvider()
+                        // 让位行走平滑插值，不再一帧错位
+                        else -> shiftValue.floatValue
+                    }
+                }
                 // 末章底部那条渐隐暗带画在行下沿之外，不占布局高度：
                 // 所有章节行等高，拖动让位步长（实测行高）与实际行距一致，跨章拖动不累积误差。
                 .drawWithContent {
@@ -527,7 +645,7 @@ private fun ChapterDirectoryRow(
                 tonalElevation = 0.dp,
                 // 被拎起来的行用真正的 8dp 投影，环绕整行、上沿下沿各露一道；
                 // 平时的底部阴影交给下面那条渐变带，走 elevation 只会投出一块硬边方块
-                shadowElevation = if (isDragging) 8.dp else 0.dp,
+                shadowElevation = dragShadow,
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
