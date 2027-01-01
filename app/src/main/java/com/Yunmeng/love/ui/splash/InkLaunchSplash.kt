@@ -5,435 +5,213 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import com.Yunmeng.love.R
-import com.Yunmeng.love.core.startup.StartupGate
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.random.Random
 
 /**
- * 「彩墨」启动动画：小蝌蚪找妈妈。
+ * 启动页上的彩墨《小蝌蚪找妈妈》：宣纸底 + 五幕蝌蚪游动找妈妈。
  *
- * 题材取自小学语文课文《小蝌蚪找妈妈》，也就是中国第一部水墨动画片的意象：
- * 宣纸底、淡墨晕染、几只墨点似的小蝌蚪摆着尾巴游过去，最后在荷叶边上找到青蛙妈妈。
- * 实现上不是位图序列帧，全部是 Canvas 现画的矢量墨迹，任何屏幕密度都不会糊，
- * 也不用往 APK 里塞几十张图。
- *
- * 时间轴（占比按 [TotalMillis] 归一）：
- * - 0.00–0.10 宣纸铺开；
- * - 0.06–0.50 藤黄、草绿、赭石三层淡彩化开（“彩墨”里的那点彩）；
- * - 0.14–0.78 五只小蝌蚪从左侧水面游向画面中部，尾巴正弦摆动；
- * - 0.50–0.72 青蛙妈妈在荷叶上显影；
- * - 0.72–0.90 蝌蚪围到妈妈身边，题字「小蝌蚪找妈妈」落到画面上方；
- * - 0.90–1.00 整幅淡出，交还首屏。
- *
- * 播放时机很关键：系统启动遮罩（androidx SplashScreen）还在的时候这一层是透明的，
- * 等 [StartupGate.contentReady] 变真、遮罩撤场之后才从第一帧开始播，
- * 否则动画前半段会被系统遮罩白白盖掉。
+ * 场景与动画节奏按参考文件 `彩墨启动动画_小蝌蚪找妈妈.html` 复刻：
+ * 宣纸、墨色洇晕、水波、水草、荷叶、鲤鱼、乌龟、青蛙妈妈、两只小青蛙，都是 SVG 路径逐条搬到 Canvas 上画的；
+ * 小蝌蚪那七只按五幕路线游、长腿、缩尾、换皮，和网页版共用一套参数。
+ * 启动页不等整段演完：到最后一幕就淡出，中途点一下也能跳过。
  */
-private const val TotalMillis = 2100
-
-/** 同时出场的小蝌蚪数量。 */
-private const val TadpoleCount = 5
-
-/** 淡墨：主体线条与蝌蚪。 */
-private val InkColor = Color(0xFF2A2724)
-
-/** 淡彩三色：草绿、藤黄、赭石，只用来化开底色，不参与主体。 */
-private val WashGreen = Color(0xFF7DA45F)
-private val WashYellow = Color(0xFFD9B44A)
-private val WashOchre = Color(0xFFB0704A)
-
-/** 题字。 */
-private const val SplashTitle = "小蝌蚪找妈妈"
-
 @Composable
-fun InkLaunchSplash(
-    onFinished: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var started by remember { mutableStateOf(false) }
-    val textMeasurer = rememberTextMeasurer()
-    // 字号按屏宽取比例，保证大小屏观感一致；文本只排版一次，绘制时只改透明度
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val titleStyle = remember(screenWidthDp) {
-        TextStyle(color = InkColor, fontSize = (screenWidthDp * 0.058f).sp, letterSpacing = 4.sp)
-    }
-    val titleLayout = remember(titleStyle) { textMeasurer.measure(text = SplashTitle, style = titleStyle) }
-    // 宣纸色不写死在这，直接取启动遮罩用的同一个颜色资源，两边永远一致
+fun InkLaunchSplash(onFinished: () -> Unit) {
     val paperColor = colorResource(R.color.ink_splash_paper)
+    val density = LocalDensity.current
 
-    // 系统遮罩没退场之前不推进进度，保证用户看到的是完整的一段
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val paperImage = remember(canvasSize, paperColor) {
+        if (canvasSize.width > 8 && canvasSize.height > 8) {
+            buildPaper(canvasSize.width, canvasSize.height, density, paperColor)
+        } else {
+            null
+        }
+    }
+
+    // 场景节点解析有几百条路径，放后台先热一遍，别卡在第一帧
+    var sceneReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.Default) { InkScene.roots.size }
+        sceneReady = true
+    }
+
+    var started by remember { mutableStateOf(false) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    var skipRequested by remember { mutableStateOf(false) }
+
+    // 等系统启动遮罩撤场后才开始计时，避免动画在遮罩后面空转
     LaunchedEffect(Unit) {
         while (!StartupGate.contentReady) delay(16L)
         started = true
+        var origin = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (origin == 0L) origin = now
+                elapsedMs = (now - origin) / 1_000_000L
+            }
+        }
     }
 
-    LaunchedEffect(started) {
-        if (!started) return@LaunchedEffect
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = TotalMillis, easing = LinearEasing),
+    val fadeOut = remember { Animatable(1f) }
+    var finishing by remember { mutableStateOf(false) }
+    LaunchedEffect(started, skipRequested) {
+        if (!started || finishing) return@LaunchedEffect
+        if (!skipRequested) {
+            // 演到最后一幕再收，不然看不到「找到妈妈」
+            snapshotFlow { elapsedMs }.first { it >= MinVisibleMillis }
+        }
+        finishing = true
+        fadeOut.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(
+                durationMillis = if (skipRequested) 200 else FadeOutMillis,
+                easing = LinearEasing,
+            ),
         )
-        // 正常播完；被点击打断时 animateTo 会被取消，走不到这里，由点击那边收尾
         onFinished()
     }
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            // 任意位置点一下就直接进首屏，不让一段动画挡住正常使用
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    scope.launch { progress.snapTo(1f) }
-                    onFinished()
+    val field = remember { InkTadpoleField() }
+    val topAlphas = remember { HashMap<String, Float>() }
+    // 用普通数组存上一帧的位置：这两个值每帧都在变，放进 snapshot state 会每帧重组一次
+    val lastLoop = remember { longArrayOf(-1L) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { skipRequested = true })
+                },
+        ) {
+            val measured = IntSize(size.width.toInt(), size.height.toInt())
+            if (measured != canvasSize) canvasSize = measured
+            drawRect(paperColor)
+            paperImage?.let { drawImage(it, dstSize = canvasSize) }
+            if (!sceneReady) return@Canvas
+
+            val loopMs = elapsedMs % InkTadpoleField.LoopMillis
+            if (loopMs < lastLoop[0]) field.reset()
+            lastLoop[0] = loopMs
+
+            // 一轮播完墨色淡去，再重回池塘
+            val loopFade = if (loopMs > InkTadpoleField.LoopMillis - InkTadpoleField.FadeMillis) {
+                (InkTadpoleField.LoopMillis - loopMs) / InkTadpoleField.FadeMillis.toFloat()
+            } else {
+                1f
+            }
+            val sceneAlpha = fadeOut.value * loopFade.coerceIn(0f, 1f)
+            val stage = (loopMs / InkTadpoleField.StageMillis).toInt()
+
+            // 750×1334 的 viewBox 等比铺满，短边不留缝
+            val fit = max(size.width / InkSceneData.VIEW_WIDTH, size.height / InkSceneData.VIEW_HEIGHT)
+            val offsetX = (size.width - InkSceneData.VIEW_WIDTH * fit) / 2f
+            val offsetY = (size.height - InkSceneData.VIEW_HEIGHT * fit) / 2f
+            withTransform({
+                translate(offsetX, offsetY)
+                scale(fit, fit, Offset.Zero)
+            }) {
+                for (root in InkScene.roots) {
+                    val target = InkScene.targetAlpha(root.top, stage)
+                    val current = topAlphas[root.top] ?: target
+                    val next = current + (target - current) * 0.05f
+                    topAlphas[root.top] = next
+                    if (next > 0.004f) drawInkNode(root, loopMs, next * sceneAlpha)
                 }
-            },
+                field.update(loopMs, stage)
+                field.draw(this, loopMs, stage)
+            }
+        }
+    }
+}
+
+/** 演到这一毫秒就准备淡出：正好是五幕走完、整群聚到荷叶边的时候。 */
+private const val MinVisibleMillis = 5250L
+
+private const val FadeOutMillis = 620L
+
+/** 宣纸底：一层纸色 + 两团很淡的彩墨晕染 + 纸纤维 + 四角压暗，整块预渲染一次。 */
+private fun buildPaper(width: Int, height: Int, density: androidx.compose.ui.unit.Density, paper: Color): ImageBitmap {
+    val bitmap = ImageBitmap(width, height)
+    val canvas = GraphicsCanvas(bitmap)
+    CanvasDrawScope().draw(
+        density = density,
+        layoutDirection = LayoutDirection.Ltr,
+        canvas = canvas,
+        size = Size(width.toFloat(), height.toFloat()),
     ) {
-        val p = progress.value
-        if (p <= 0.001f) return@Canvas
-        val w = size.width
-        val h = size.height
-        // 末段整层淡出，和首屏之间不留硬切
-        val layerAlpha = 1f - ((p - 0.90f) / 0.10f).coerceIn(0f, 1f)
-        if (layerAlpha <= 0f) return@Canvas
-
-        drawPaper(w, h, (p / 0.10f).coerceIn(0f, 1f), layerAlpha, paperColor)
-        drawWashes(w, h, p, layerAlpha)
-        drawRipples(w, h, p, layerAlpha)
-
-        // 青蛙妈妈：0.50 开始显影，之后一直留在画上
-        val frogRaw = ((p - 0.50f) / 0.22f).coerceIn(0f, 1f)
-        val frogIn = frogRaw * frogRaw * (3f - 2f * frogRaw)
-        val frogCenter = Offset(w * 0.58f, h * 0.58f)
-        val frogSize = w * 0.40f
-        if (frogIn > 0f) {
-            drawLotusLeaf(frogCenter, frogSize, frogIn, w, layerAlpha)
-            drawFrog(frogCenter, frogSize, frogIn * layerAlpha, (p - 0.50f) * 6f)
-        }
-
-        // 小蝌蚪：0.14 出发，0.78 到齐，之后只在终点附近轻轻浮动
-        val swim = ((p - 0.14f) / 0.64f).coerceIn(0f, 1f)
-        val swimT = 1f - (1f - swim) * (1f - swim) * (1f - swim)
-        if (swim > 0f) {
-            for (i in 0 until TadpoleCount) {
-                val from = Offset(-w * 0.08f + i * w * 0.012f, h * 0.34f + i * h * 0.085f)
-                val control = Offset(w * 0.34f, h * 0.20f + i * h * 0.13f)
-                val rest = Offset(
-                    x = frogCenter.x - frogSize * (0.52f + 0.10f * (i % 3)),
-                    y = frogCenter.y + frogSize * (-0.30f + 0.20f * i),
-                )
-                val pos = quadratic(from, control, rest, swimT)
-                val tangent = quadraticTangent(from, control, rest, swimT)
-                val heading = atan2(tangent.y, tangent.x) * 180f / PI.toFloat()
-                // 到位之后绕着小圈飘，尾巴一直不停
-                val idle = ((p - 0.78f) / 0.22f).coerceIn(0f, 1f)
-                val bob = sin(p * 26f + i * 1.7f) * w * 0.008f
-                val sway = cos(p * 18f + i) * w * 0.010f * idle
-                drawTadpole(
-                    center = Offset(pos.x + sway, pos.y + bob),
-                    angle = heading + idle * sin(p * 20f + i) * 12f,
-                    bodySize = w * (0.030f + 0.004f * (i % 2)),
-                    tailPhase = p * 46f + i * 1.3f,
-                    alpha = layerAlpha * swim,
-                    ink = InkColor,
-                )
-            }
-        }
-
-        // 题字：0.72 落墨，像落款一样压在画面上方
-        val titleIn = ((p - 0.72f) / 0.18f).coerceIn(0f, 1f)
-        if (titleIn > 0f) {
-            drawText(
-                textLayoutResult = titleLayout,
-                topLeft = Offset(
-                    x = (w - titleLayout.size.width) / 2f,
-                    // 轻轻往上浮一点，像墨刚落下去还在润
-                    y = h * 0.115f - (1f - titleIn) * w * 0.02f,
-                ),
-                alpha = 0.86f * titleIn * layerAlpha,
-            )
-        }
-    }
-}
-
-/** 宣纸：暖白底 + 一层极淡的顶光，避免整屏死白。 */
-private fun DrawScope.drawPaper(
-    w: Float,
-    h: Float,
-    alphaIn: Float,
-    layerAlpha: Float,
-    paperColor: Color,
-) {
-    drawRect(color = paperColor, alpha = layerAlpha * alphaIn)
-    drawRect(
-        color = Color.White,
-        alpha = 0.26f * alphaIn * layerAlpha,
-        topLeft = Offset.Zero,
-        size = Size(w, h * 0.55f),
-    )
-}
-
-/** 淡彩晕染：三团颜料从中心化开，位置错开，不抢主体的墨。 */
-private fun DrawScope.drawWashes(w: Float, h: Float, p: Float, layerAlpha: Float) {
-    val washIn = ((p - 0.06f) / 0.44f).coerceIn(0f, 1f)
-    if (washIn <= 0f) return
-    val spots = listOf(
-        Triple(Offset(w * 0.30f, h * 0.36f), w * 0.46f, WashGreen),
-        Triple(Offset(w * 0.74f, h * 0.30f), w * 0.34f, WashYellow),
-        Triple(Offset(w * 0.56f, h * 0.74f), w * 0.50f, WashOchre),
-    )
-    spots.forEachIndexed { index, spot ->
-        val center = spot.first
-        val radius = spot.second * (0.70f + 0.50f * washIn)
-        val color = spot.third
-        val local = (washIn - index * 0.08f).coerceIn(0f, 1f)
-        if (local <= 0f) return@forEachIndexed
-        // 边缘完全透明，只留中间一抹，像水把颜料推开
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    color.copy(alpha = 0.16f),
-                    color.copy(alpha = 0.07f),
-                    Color.Transparent,
-                ),
-                center = center,
-                radius = radius,
+        val maxDim = max(size.width, size.height)
+        drawRect(paper)
+        // 右上偏暖、左下偏青，像宣纸上先铺了两笔淡彩
+        drawRect(
+            Brush.radialGradient(
+                colorStops = arrayOf(0f to Color(0x1AC9A96B), 1f to Color(0x00C9A96B)),
+                center = Offset(size.width * 0.76f, size.height * 0.10f),
+                radius = maxDim * 0.62f,
             ),
-            radius = radius,
-            center = center,
-            alpha = layerAlpha * local,
         )
-    }
-}
-
-/** 水纹：底部几道横线，随进度轻轻荡，给静画面一点“水在动”的意思。 */
-private fun DrawScope.drawRipples(w: Float, h: Float, p: Float, layerAlpha: Float) {
-    val alpha = layerAlpha * (((p - 0.10f) / 0.30f).coerceIn(0f, 1f)) * 0.13f
-    if (alpha <= 0f) return
-    for (i in 0 until 3) {
-        val y = h * (0.44f + i * 0.055f)
-        val segment = w / 3f
-        val path = Path().apply {
-            moveTo(-w * 0.05f, y)
-            for (s in 0 until 3) {
-                val x0 = -w * 0.05f + segment * s
-                quadraticBezierTo(
-                    x0 + segment * 0.5f,
-                    y + sin(p * 12f + s + i) * h * 0.006f,
-                    x0 + segment,
-                    y,
-                )
-            }
-        }
-        drawPath(
-            path = path,
-            color = InkColor.copy(alpha = alpha),
-            style = Stroke(width = w * 0.004f),
+        drawRect(
+            Brush.radialGradient(
+                colorStops = arrayOf(0f to Color(0x168FA8AD), 1f to Color(0x008FA8AD)),
+                center = Offset(size.width * 0.18f, size.height * 0.72f),
+                radius = maxDim * 0.58f,
+            ),
         )
-    }
-}
-
-/** 荷叶：青蛙脚下那一片，淡彩填充 + 淡墨勾边。 */
-private fun DrawScope.drawLotusLeaf(
-    center: Offset,
-    frogSize: Float,
-    alpha: Float,
-    screenWidth: Float,
-    layerAlpha: Float,
-) {
-    val leafCenter = Offset(center.x + frogSize * 0.04f, center.y + frogSize * 0.34f)
-    val radius = frogSize * 0.62f
-    val topLeft = Offset(leafCenter.x - radius, leafCenter.y - radius * 0.34f)
-    val leafSize = Size(radius * 2f, radius * 0.68f)
-    drawOval(
-        color = WashGreen,
-        topLeft = topLeft,
-        size = leafSize,
-        alpha = 0.24f * alpha * layerAlpha,
-    )
-    drawOval(
-        color = InkColor,
-        topLeft = topLeft,
-        size = leafSize,
-        alpha = 0.22f * alpha * layerAlpha,
-        style = Stroke(width = screenWidth * 0.0035f),
-    )
-}
-
-/**
- * 青蛙妈妈：蹲坐侧影，墨块身体、两只凸起的眼睛、两条折起的后腿。
- *
- * [bobPhase] 只让她轻轻起伏，不像静态贴图那样钉在画面上。
- */
-private fun DrawScope.drawFrog(center: Offset, s: Float, alpha: Float, bobPhase: Float) {
-    val cx = center.x
-    val cy = center.y + sin(bobPhase) * s * 0.012f
-
-    // 后腿：从身体两侧绕出去再收回，是水墨画里青蛙最好认的那两笔
-    val legStroke = Stroke(width = s * 0.055f, cap = StrokeCap.Round)
-    val leftLeg = Path().apply {
-        moveTo(cx - s * 0.34f, cy + s * 0.06f)
-        quadraticBezierTo(cx - s * 0.62f, cy + s * 0.20f, cx - s * 0.58f, cy + s * 0.40f)
-        quadraticBezierTo(cx - s * 0.50f, cy + s * 0.30f, cx - s * 0.26f, cy + s * 0.26f)
-    }
-    val rightLeg = Path().apply {
-        moveTo(cx + s * 0.34f, cy + s * 0.06f)
-        quadraticBezierTo(cx + s * 0.62f, cy + s * 0.20f, cx + s * 0.58f, cy + s * 0.40f)
-        quadraticBezierTo(cx + s * 0.50f, cy + s * 0.30f, cx + s * 0.26f, cy + s * 0.26f)
-    }
-    drawPath(leftLeg, InkColor.copy(alpha = 0.72f * alpha), style = legStroke)
-    drawPath(rightLeg, InkColor.copy(alpha = 0.72f * alpha), style = legStroke)
-
-    // 身体：先铺一层淡墨，再勾一道边，边缘不至于像矢量图那样硬
-    val bodyTopLeft = Offset(cx - s * 0.40f, cy - s * 0.26f)
-    val bodySize = Size(s * 0.80f, s * 0.62f)
-    drawOval(
-        color = InkColor,
-        topLeft = bodyTopLeft,
-        size = bodySize,
-        alpha = 0.26f * alpha,
-    )
-    drawOval(
-        color = InkColor,
-        topLeft = bodyTopLeft,
-        size = bodySize,
-        alpha = 0.70f * alpha,
-        style = Stroke(width = s * 0.026f),
-    )
-
-    // 前腿
-    val armWidth = s * 0.042f
-    drawLine(
-        color = InkColor.copy(alpha = 0.60f * alpha),
-        start = Offset(cx - s * 0.20f, cy + s * 0.20f),
-        end = Offset(cx - s * 0.24f, cy + s * 0.40f),
-        strokeWidth = armWidth,
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color = InkColor.copy(alpha = 0.60f * alpha),
-        start = Offset(cx + s * 0.20f, cy + s * 0.20f),
-        end = Offset(cx + s * 0.24f, cy + s * 0.40f),
-        strokeWidth = armWidth,
-        cap = StrokeCap.Round,
-    )
-
-    // 两只大眼睛：墨点 + 一点高光，是全画最“活”的地方
-    listOf(-1f, 1f).forEach { side ->
-        val eye = Offset(cx + side * s * 0.17f, cy - s * 0.34f)
-        drawCircle(color = InkColor, alpha = 0.86f * alpha, radius = s * 0.115f, center = eye)
-        drawCircle(
-            color = Color.White,
-            alpha = 0.80f * alpha,
-            radius = s * 0.032f,
-            center = Offset(eye.x - s * 0.030f, eye.y - s * 0.035f),
-        )
-    }
-
-    // 嘴：一道上翘的弧，正对着游过来的孩子
-    val mouth = Path().apply {
-        moveTo(cx - s * 0.15f, cy + s * 0.02f)
-        quadraticBezierTo(cx, cy + s * 0.13f, cx + s * 0.15f, cy + s * 0.02f)
-    }
-    drawPath(
-        path = mouth,
-        color = InkColor.copy(alpha = 0.70f * alpha),
-        style = Stroke(width = s * 0.024f, cap = StrokeCap.Round),
-    )
-}
-
-/**
- * 一只小蝌蚪：一个墨点当身子，一条越摆越细的曲线当尾巴。
- *
- * [angle] 是行进方向（角度制），整只按身体中心旋转，尾巴始终拖在身后。
- */
-private fun DrawScope.drawTadpole(
-    center: Offset,
-    angle: Float,
-    bodySize: Float,
-    tailPhase: Float,
-    alpha: Float,
-    ink: Color,
-) {
-    if (alpha <= 0f) return
-    rotate(degrees = angle, pivot = center) {
-        val wag = sin(tailPhase) * bodySize * 0.9f
-        val tail = Path().apply {
-            moveTo(center.x - bodySize * 0.55f, center.y)
-            quadraticBezierTo(
-                center.x - bodySize * 1.35f,
-                center.y + wag,
-                center.x - bodySize * 2.60f,
-                center.y + wag * 0.45f,
+        // 纸纤维：细短线随机铺，颜色压在纸色里只留一点粗粝感
+        val random = Random(20270101)
+        repeat(260) {
+            val y = random.nextFloat() * size.height
+            val x = random.nextFloat() * size.width
+            val len = (size.width * 0.02f) + random.nextFloat() * (size.width * 0.12f)
+            val slope = (random.nextFloat() - 0.5f) * 2.2f
+            val tone = if (random.nextBoolean()) Color(0x146B5A41) else Color(0x10FFFFFF)
+            drawLine(
+                color = tone,
+                start = Offset(x, y),
+                end = Offset(x + len, y + slope),
+                strokeWidth = 0.8f + random.nextFloat() * 1.1f,
             )
         }
-        drawPath(
-            path = tail,
-            color = ink.copy(alpha = 0.72f * alpha),
-            style = Stroke(width = bodySize * 0.30f, cap = StrokeCap.Round),
-        )
-        // 身子
-        drawOval(
-            color = ink,
-            topLeft = Offset(center.x - bodySize * 0.62f, center.y - bodySize * 0.44f),
-            size = Size(bodySize * 1.24f, bodySize * 0.90f),
-            alpha = alpha,
-        )
-        // 墨点外面再罩一层极淡的晕，像宣纸把墨吸开
-        drawCircle(
-            color = ink,
-            alpha = 0.16f * alpha,
-            radius = bodySize * 0.86f,
-            center = center,
+        // 四角压暗，收出纸的边
+        drawRect(
+            Brush.radialGradient(
+                colorStops = arrayOf(0f to Color(0x00000000), 0.62f to Color(0x06000000), 1f to Color(0x1A3A2C18)),
+                center = Offset(size.width / 2f, size.height / 2f),
+                radius = maxDim * 0.78f,
+            ),
         )
     }
-}
-
-/** 二次贝塞尔取点。 */
-private fun quadratic(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
-    val u = 1f - t
-    return Offset(
-        x = u * u * p0.x + 2f * u * t * p1.x + t * t * p2.x,
-        y = u * u * p0.y + 2f * u * t * p1.y + t * t * p2.y,
-    )
-}
-
-/** 二次贝塞尔切线，用来定蝌蚪的朝向。 */
-private fun quadraticTangent(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
-    val u = 1f - t
-    return Offset(
-        x = 2f * u * (p1.x - p0.x) + 2f * t * (p2.x - p1.x),
-        y = 2f * u * (p1.y - p0.y) + 2f * t * (p2.y - p1.y),
-    )
+    return bitmap
 }

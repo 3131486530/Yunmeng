@@ -36,7 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -59,6 +60,16 @@ import kotlinx.coroutines.delay
  * 拖动让位的步长取实测行高（`hit.size`），所以不再需要给每行定死高度。
  */
 private val ChapterRowHeight = 52.dp
+
+/**
+ * 每行底部那条阴影带的高度。
+ *
+ * 章节行之间是紧贴的，Surface 的 elevation 投影一投出来就被下一行的不透明底色整段盖掉，
+ * 所以以前只有末章行和拖动行看得见阴影。改成每行自己带一条 8dp 渐变暗带之后，
+ * 上沿最深、下沿完全透明，每行的底部阴影都在，末章那道也是渐隐到无，
+ * 不再压在留白上变成一条实心长方块。
+ */
+private val ChapterRowShadowHeight = 8.dp
 
 /**
  * 编辑器右侧滑出的章节目录栏。
@@ -255,8 +266,7 @@ fun EditorChapterDrawer(
                             onDragCancel = { resetDrag() },
                         )
                     },
-                // 末章下面那段留给导航条的空白交回列表自己让：末章行的 8dp 投影落在这一段留白上，
-                // 不压在导航条上。下面那段不透明遮断块再把溢出到留白里的投影盖掉，只留一条窄带。
+                // 列表底部给导航条留白。每行的阴影带只在行内，不会漏到这一段留白上。
                 contentPadding = PaddingValues(bottom = navBarBottom),
             ) {
                 itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
@@ -265,8 +275,6 @@ fun EditorChapterDrawer(
                         isCurrent = chapter.id == currentChapterId,
                         // 按 id 判定被拖行：顺序换过之后下标会变，id 不会
                         isDragging = draggingId >= 0L && chapter.id == draggingId,
-                        // 最底一章下沿要有一道和书名行同款的 8dp 分界阴影，只有末行带投影
-                        isLast = index == chapters.lastIndex,
                         // 位移与让位都在绘制阶段算，拖动过程中不触发重组
                         dragTranslationProvider = {
                             when {
@@ -283,27 +291,6 @@ fun EditorChapterDrawer(
                 }
 
             }
-
-            // 末章行下沿那道光带：末章行的 8dp 投影整段落在列表底部的空白上（列表自己的
-            // contentPadding 让出来的那一段），空白里没有文字、分割线、高亮去稀释它，
-            // 同样是 8dp，看着就比书名行底部那道重。
-            // 这里照书名行上面 statusBarCover 的做法反着来——在列表下方补一段不透明同色遮断块：
-            // 它压在列表之上，把末章行向下溢出的投影整段盖掉；它自己再以 8dp 向上投影，
-            // 只在末章行下沿露出一条窄带。于是末章这道光带变成「书名行投到列表首行」的镜像，
-            // 参数同为 8dp，观感一致。高度取导航条那截，块与面板同色，不新增色块。
-            // 空目录走上面的分支，这里不会在空态提示上多出孤立阴影。
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(navBarBottom.coerceAtLeast(8.dp))
-                    .zIndex(1f),
-                shape = RectangleShape,
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 0.dp,
-                // 它只负责把导航条那截铺成不透明同色（顶栏上面 statusBarCover 的角色），
-                // 自己不带投影——带了自己会再往上投一道，和末章行的窄带叠在一起又变重。
-                shadowElevation = 0.dp,
-            ) {}
         }
     }
 }
@@ -318,88 +305,97 @@ private fun ChapterDirectoryRow(
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
-    isLast: Boolean,
     dragTranslationProvider: () -> Float,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    // 末章行下沿的投影裁成一条窄带：外层先留出 8dp 余量（阴影就画在这 8dp 里），
-    // 再把超出 8dp 的部分裁掉。这样它和顶栏下面那道一样，只在行下沿露出一条 8dp 的光带，
-    // 不再整段铺在列表底部的空白上。拖动中的行不裁，上沿和下沿都要露出来。
-    val rowWrapper = if (isLast && !isDragging) {
-        Modifier.fillMaxWidth().clipToBounds().padding(bottom = 8.dp)
-    } else {
-        Modifier.fillMaxWidth()
-    }
-
-    Box(modifier = rowWrapper) {
-        Surface(
+    // 每行底部一条渐变暗带：上沿最深、下沿完全透明。
+    // 章节行紧贴在一起，elevation 投影会被下一行整段盖掉，所以改由行自己画这条带，
+    // 于是「所有章节都有底部阴影」；末章那道渐隐到无，融进下面的留白，不是实心方块。
+    val shadowTop = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 拖动中的行压过邻行，投影才不会被下一行盖住
+            .zIndex(if (isDragging) 1f else 0f),
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
-                .heightIn(min = ChapterRowHeight)
-                .zIndex(if (isDragging) 1f else 0f)
-                // 绘制阶段只搬位置：阴影、形状统一交给下面的 Surface，
-                // 两处都设会在拖动起落时叠出双层投影，看上去是行自己在闪。
-                .graphicsLayer {
-                    translationY = dragTranslationProvider()
-                },
-            shape = RectangleShape,
-            color = if (isCurrent) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-            // 两种行带投影，其余行不带：
-            // 1) 末行：下沿 8dp，和书名行底部、编辑器顶栏底部同一个参数，章节不满一屏时也贴着这一行；
-            // 2) 正被拖动的行：同样 8dp，投影环绕整行，上沿和下沿各露一道，行就像从列表里被拎起来。
-            // 投影只在这一处设（Surface），拖动行的 graphicsLayer 里不再设第二层，
-            // 两层叠在一起会在拖动起落时错位，看着就是行自己在闪。
-            tonalElevation = 0.dp,
-            shadowElevation = if (isDragging || isLast) 8.dp else 0.dp,
+                // 行和它下面那条阴影带一起搬：拖动时阴影跟着行走，不会留在原位
+                .graphicsLayer { translationY = dragTranslationProvider() },
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // 与分割线合起来正好是一行的高度；文字折行时这行自己往下长
-                        .heightIn(min = ChapterRowHeight - 1.dp)
-                        .clickable(onClick = onClick)
-                        .padding(start = 16.dp, end = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        // 长章节名折行显示，不再一行就砍断；行高由文字行数撑开
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
+                    .heightIn(min = ChapterRowHeight),
+                shape = RectangleShape,
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                tonalElevation = 0.dp,
+                // 被拎起来的行用真正的 8dp 投影，环绕整行、上沿下沿各露一道；
+                // 平时的底部阴影交给下面那条渐变带，走 elevation 只会投出一块硬边方块
+                shadowElevation = if (isDragging) 8.dp else 0.dp,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 9.dp)
-                            .padding(end = 4.dp),
-                    )
-                    Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = stringResource(R.string.writer_delete_chapter),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            .fillMaxWidth()
+                            // 与分割线合起来正好是一行的高度；文字折行时这行自己往下长
+                            .heightIn(min = ChapterRowHeight - 1.dp)
+                            .clickable(onClick = onClick)
+                            .padding(start = 16.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            // 长章节名折行显示，不再一行就砍断；行高由文字行数撑开
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 9.dp)
+                                .padding(end = 4.dp),
+                        )
+                        Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            IconButton(onClick = onDelete) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = stringResource(R.string.writer_delete_chapter),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    )
                 }
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                )
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(ChapterRowShadowHeight)
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(shadowTop, shadowTop.copy(alpha = 0f)),
+                            ),
+                        )
+                    },
+            )
         }
     }
 }
