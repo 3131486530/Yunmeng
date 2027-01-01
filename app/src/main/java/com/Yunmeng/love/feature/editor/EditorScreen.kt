@@ -71,7 +71,6 @@ import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.AssistChip
@@ -525,14 +524,18 @@ fun EditorScreen(
         // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
         scrimColor = Color.Transparent,
         drawerContent = {
-            // 直角、surface 同色、无抬升：与顶部工具栏同一套样式，右侧留出的宽度露正文。
+            // 面板整体照抄章节编辑器顶部工具栏那层 Surface：直角、surface 同色、tonal 0、
+            // shadowElevation 8dp。抽屉右侧露出来的那条就是这层阴影投出来的，和顶栏底部
+            // 是同一套参数，不是透明也不是压暗遮罩，正文不做任何处理。
             // 面板自己的 insets 清空，状态栏交给抽屉内的标题行处理，顶栏才能贴到屏幕顶。
-            ModalDrawerSheet(
-                modifier = Modifier.requiredWidth(drawerWidth),
-                drawerShape = RectangleShape,
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                drawerTonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0),
+            Surface(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .requiredWidth(drawerWidth),
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
+                shadowElevation = 8.dp,
             ) {
                 EditorChapterDrawer(
                     novelTitle = directoryNovel?.title.orEmpty(),
