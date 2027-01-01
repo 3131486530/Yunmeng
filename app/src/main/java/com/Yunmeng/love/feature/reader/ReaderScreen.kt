@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -265,10 +266,45 @@ fun ReadingScreen(
     // 只有「正文已经属于当前章节」时才替换显示内容，换章途中保持上一章画面，避免空白闪一下
     var shownChapterText by remember { mutableStateOf("") }
     var shownChapterId by remember { mutableStateOf<Long?>(null) }
+    // 整章显示层参数与正文样式同源：界面与后台预排用同一份推导，不各推一遍。
+    val styledAccentColor = MaterialTheme.colorScheme.primary
+    val styledParams = remember(style, styledAccentColor) {
+        editorReaderStyledParamsOf(
+            style = style,
+            dialogueColor = editorReaderDialogueStyleColorOf(style, styledAccentColor),
+        )
+    }
+    // 后台已经扫好的这一章显示层。超长章第一次上屏时，整章扫描不再压在主线程那一帧上。
+    var preparedChapter by remember { mutableStateOf<ReaderPreparedChapter?>(null) }
+    // 上一次真正把显示层建出来的是哪一章（普通数组保存，写它不触发重组）。
+    val styledChapterIdRef = remember { longArrayOf(Long.MIN_VALUE) }
+    val preparedForShown = preparedChapter?.takeIf { it.source === shownChapterText }
+    // 只有「换到一章没建过显示层的超长章」才把整章扫描挪到后台：
+    // 短章、缓存里已有的章、以及同一章改字号/边距导致的重建，仍旧当场建，
+    // 出字时机与以前完全一致，也不会平白多一帧空白。
+    val styledDeferred = preparedForShown == null &&
+        shownChapterText.length > READER_DEFERRED_PAGINATION_CHARS &&
+        shownChapterId != null &&
+        styledChapterIdRef[0] != shownChapterId &&
+        ReaderDisplayText.cachedStyledChapter(
+            source = shownChapterText,
+            indentChars = styledParams.indentChars,
+            sentenceLeadStyle = styledParams.sentenceLeadStyle,
+            dialogueColor = styledParams.dialogueColor,
+            autoBlankLine = styledParams.autoBlankLine,
+        ) == null
     val readerStyles = rememberEditorReaderTextStyles(
-        chapterText = shownChapterText,
+        chapterText = if (styledDeferred) "" else shownChapterText,
         style = style,
+        prepared = preparedForShown,
     )
+    // 记下这一章已经有了显示层：之后同一章改样式不会再走后台，避免重排时先空一帧。
+    SideEffect {
+        val chapterId = shownChapterId
+        if (!styledDeferred && chapterId != null && shownChapterText.isNotEmpty()) {
+            styledChapterIdRef[0] = chapterId
+        }
+    }
     val bodyStyle = readerStyles.bodyStyle
     val styledChapter = readerStyles.styledChapter
     // 屏幕上车这一份正文（也就是马上要被排版的这份正文）属于哪一章。
@@ -292,7 +328,8 @@ fun ReadingScreen(
     }
     val pages = session.pages
     val pageIndex = session.pageIndex
-    var anchorOffset by remember(currentChapter?.id) { mutableStateOf(0) }
+    // 当前页起始偏移只给定位逻辑看，不参与界面绘制：用普通数组存，翻页时不再多一次重组。
+    val anchorOffset = remember(currentChapter?.id) { intArrayOf(0) }
     var lastChapterId by remember { mutableStateOf<Long?>(null) }
 
     // 本次换章落在哪一页：单章阅读（进入阅读模式、编辑器点读、目录选章）按这一章记住的页码；
@@ -332,39 +369,105 @@ fun ReadingScreen(
         }
     }
 
-    // 预排下一章：正文早就预取进内存了，这里再按当前几何在后台把它排好版。
-    // 于是顺着往下翻到下一章时，带样式正文与分页都已经就绪，进页只剩切页。
-    LaunchedEffect(measureSpec, styledChapter, shownChapterId, chapters, style) {
+    // 超长章整章显示层在后台建：一次全文扫描动辄几十毫秒，压在主线程上就是进页那一帧被占住。
+    // 扫完顺手按当前几何把这一章也排好版，正文一上屏就能直接切页，中间不再等第二次。
+    LaunchedEffect(styledDeferred, shownChapterText, styledParams, bodyStyle, measureSpec) {
+        if (!styledDeferred) return@LaunchedEffect
+        val text = shownChapterText
+        val prepared = withContext(Dispatchers.Default) {
+            val built = ReaderDisplayText.buildStyledChapterCached(
+                source = text,
+                indentChars = styledParams.indentChars,
+                sentenceLeadStyle = styledParams.sentenceLeadStyle,
+                dialogueColor = styledParams.dialogueColor,
+                autoBlankLine = styledParams.autoBlankLine,
+            )
+            val spec = measureSpec
+            if (spec != null) {
+                ReaderPaginator.paginateAsync(
+                    text = built.styled,
+                    context = context,
+                    style = bodyStyle,
+                    widthPx = spec.widthPx,
+                    heightPx = spec.heightPx,
+                    layoutDirection = spec.layoutDirection,
+                    contentHash = built.styled.hashCode(),
+                    density = spec.density,
+                )
+            }
+            ReaderPreparedChapter(text, built)
+        }
+        preparedChapter = prepared
+    }
+
+    // 预排相邻章：正文早就预取进内存了，这里再按当前几何在后台把显示层与分页一起排好。
+    // 顺着往下翻到下一章、或者退回去翻上一章，带样式正文与分页都已经就绪，进页只剩切页。
+    LaunchedEffect(measureSpec, shownChapterId, styledParams, bodyStyle, chapters) {
         val spec = measureSpec ?: return@LaunchedEffect
-        // 以「屏幕上正在显示的那一章」为基准找下一章：换章途中不会算错位。
+        // 以「屏幕上正在显示的那一章」为基准找相邻章：换章途中不会算错位。
         val index = chapters.indexOfFirst { it.id == shownChapterId }
         if (index < 0) return@LaunchedEffect
-        val nextChapterId = chapters.getOrNull(index + 1)?.id ?: return@LaunchedEffect
-        val nextText = viewModel.chapterTextFor(nextChapterId)
-        if (nextText.isEmpty()) return@LaunchedEffect
-        withContext(Dispatchers.Default) {
-            val nextStyled = ReaderDisplayText.buildStyledChapterCached(
-                source = nextText,
-                indentChars = readerStyles.indentChars,
-                sentenceLeadStyle = readerStyles.sentenceLeadStyle,
-                dialogueColor = readerStyles.dialogueColor,
-                autoBlankLine = readerStyles.autoBlankLine,
-            )
-            // 排完自动进行表缓存与分页缓存，下一章真正上屏时两者都命中。
-            ReaderPaginator.paginateAsync(
-                text = nextStyled.styled,
-                context = context,
-                style = bodyStyle,
-                widthPx = spec.widthPx,
-                heightPx = spec.heightPx,
-                layoutDirection = spec.layoutDirection,
-                contentHash = nextStyled.styled.hashCode(),
-                density = spec.density,
-            )
+        val nextChapterId = chapters.getOrNull(index + 1)?.id
+        val previousChapterId = chapters.getOrNull(index - 1)?.id
+        if (nextChapterId == null && previousChapterId == null) return@LaunchedEffect
+        // 先把上一章正文取进内存，再取下一章：预取表按访问顺序淘汰，
+        // 下一章放在最后取，翻到它的时候才不会被刚取的上一章挤掉。
+        val previousText = previousChapterId?.let { viewModel.chapterTextFor(it) }.orEmpty()
+        val nextText = nextChapterId?.let { viewModel.chapterTextFor(it) }.orEmpty()
+        val preparedNext = withContext(Dispatchers.Default) {
+            var preparedNext: ReaderPreparedChapter? = null
+            if (nextText.isNotEmpty()) {
+                val nextStyled = ReaderDisplayText.buildStyledChapterCached(
+                    source = nextText,
+                    indentChars = styledParams.indentChars,
+                    sentenceLeadStyle = styledParams.sentenceLeadStyle,
+                    dialogueColor = styledParams.dialogueColor,
+                    autoBlankLine = styledParams.autoBlankLine,
+                )
+                // 排完自动进行表缓存与分页缓存，下一章真正上屏时两者都命中。
+                ReaderPaginator.paginateAsync(
+                    text = nextStyled.styled,
+                    context = context,
+                    style = bodyStyle,
+                    widthPx = spec.widthPx,
+                    heightPx = spec.heightPx,
+                    layoutDirection = spec.layoutDirection,
+                    contentHash = nextStyled.styled.hashCode(),
+                    density = spec.density,
+                )
+                preparedNext = ReaderPreparedChapter(nextText, nextStyled)
+            }
+            // 上一章只往缓存里放：往回翻时不至于再从零扫一遍整章、量一遍行。
+            if (previousText.isNotEmpty()) {
+                val previousStyled = ReaderDisplayText.buildStyledChapterCached(
+                    source = previousText,
+                    indentChars = styledParams.indentChars,
+                    sentenceLeadStyle = styledParams.sentenceLeadStyle,
+                    dialogueColor = styledParams.dialogueColor,
+                    autoBlankLine = styledParams.autoBlankLine,
+                )
+                ReaderPaginator.paginateAsync(
+                    text = previousStyled.styled,
+                    context = context,
+                    style = bodyStyle,
+                    widthPx = spec.widthPx,
+                    heightPx = spec.heightPx,
+                    layoutDirection = spec.layoutDirection,
+                    contentHash = previousStyled.styled.hashCode(),
+                    density = spec.density,
+                )
+            }
+            preparedNext
+        }
+        // 认得上（同一份正文实例）才会被采用，认不上就当没预排过，行为与以前一致。
+        if (preparedNext != null) {
+            preparedChapter = preparedNext
         }
     }
 
-    val currentIndex = chapters.indexOfFirst { it.id == currentChapter?.id }
+    val currentIndex = remember(chapters, currentChapter?.id) {
+        chapters.indexOfFirst { it.id == currentChapter?.id }
+    }
     val canGoPrevious = currentIndex > 0
     val canGoNext = currentIndex >= 0 && currentIndex < chapters.lastIndex
 
@@ -445,7 +548,7 @@ fun ReadingScreen(
 
     LaunchedEffect(pageIndex, pages) {
         val page = pages.getOrNull(pageIndex) ?: return@LaunchedEffect
-        anchorOffset = page.startOffset
+        anchorOffset[0] = page.startOffset
     }
 
     LaunchedEffect(pageIndex, pages, currentChapter?.id, session.pagesKey) {
@@ -486,7 +589,7 @@ fun ReadingScreen(
                     val paragraphIndex = restoreIndex.coerceIn(0, paragraphStarts.lastIndex)
                     paragraphStarts[paragraphIndex]
                 } else {
-                    anchorOffset
+                    anchorOffset[0]
                 }
                 pages.indexOfLast { it.startOffset <= targetOffset }.coerceAtLeast(0)
             }
@@ -534,6 +637,8 @@ fun ReadingScreen(
                     // 正文底部留白是阅读页自己的口径，不再取章节编辑器的 bottomPaddingDp。
                     bottomPadding = 0.dp,
                     pageOverride = highlightedPage,
+                    // 超长章还没建好显示层：先留空，别把正常长章显示成「本章还没有内容」。
+                    deferStyled = styledDeferred,
                     footer = { index, count ->
                         Row(
                             modifier = Modifier

@@ -81,6 +81,67 @@ class EditorReaderTextStyles(
 )
 
 /**
+ * 构建整章显示层所需的原始参数。
+ *
+ * 单独抽出来是为了让阅读页在后台用同一套参数把「下一章」或者「还没扫过的超长章」提前建好：
+ * 缩进、自动空一行、句首放大、对话高亮这些推导只留一份实现，界面侧不再各推一遍。
+ */
+@Immutable
+class EditorReaderStyledParams(
+    val indentChars: Int,
+    val autoBlankLine: Boolean,
+    val sentenceLeadStyle: SpanStyle?,
+    val dialogueColor: Color,
+)
+
+/** 对话高亮色：关闭时为 [Color.Unspecified]，等同于「不套对话样式」。 */
+fun editorReaderDialogueStyleColorOf(style: EditorStyle, accentColor: Color): Color =
+    if (style.dialogueHighlightEnabled) {
+        style.dialogueHighlightColor.toColor(accentColor, style.dialogueCustomColorArgb)
+    } else {
+        Color.Unspecified
+    }
+
+/**
+ * 按编辑器偏好推导整章显示层参数。纯函数，界面线程与后台线程都按这一份口径取参数。
+ *
+ * [dialogueColor] 传 [editorReaderDialogueStyleColorOf] 的结果：关闭对话高亮时为
+ * [Color.Unspecified]，扫描时就不会去收集对话区间。
+ */
+fun editorReaderStyledParamsOf(style: EditorStyle, dialogueColor: Color): EditorReaderStyledParams {
+    // 句首强调只有放大一种形态，关闭或放大比例为 0 时不着样式。
+    val sentenceLeadStyle = if (
+        !style.sentenceLeadEnabled || style.sentenceLeadScale <= EditorStyle.MIN_SENTENCE_LEAD_SCALE
+    ) {
+        null
+    } else {
+        SpanStyle(
+            fontSize = (style.fontSizeSp * style.sentenceLeadScale).sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = style.letterSpacingEm.em,
+        )
+    }
+    return EditorReaderStyledParams(
+        indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS,
+        autoBlankLine = style.autoBlankLineEnabled,
+        sentenceLeadStyle = sentenceLeadStyle,
+        dialogueColor = dialogueColor,
+    )
+}
+
+/**
+ * 后台已经建好的整章显示层。
+ *
+ * [source] 与界面当前这一章的正文是同一个字符串实例，用来确认这份结果属于要上屏的那一章：
+ * 认不上就退回当场构建，宁可贵一点也不会把上一章的排版贴到新章上。
+ */
+@Immutable
+class ReaderPreparedChapter(
+    val source: String,
+    val styled: ReaderDisplayText.StyledChapter,
+)
+
+/**
  * 按章节编辑器偏好构建阅读模式正文样式。
  *
  * [chapterText] 是数据库/网络给的原始纯文本；段首缩进与句首放大只存在于展示文本里，
@@ -90,6 +151,11 @@ class EditorReaderTextStyles(
 fun rememberEditorReaderTextStyles(
     chapterText: String,
     style: EditorStyle,
+    /**
+     * 后台已经建好的这一章显示层。认得上就直接用，主线程这一次只做装配；
+     * 认不上（不是同一份正文）就当场构建，行为与以前一致。
+     */
+    prepared: ReaderPreparedChapter? = null,
 ): EditorReaderTextStyles {
     val application = LocalContext.current.applicationContext
     // 界面字体颜色不应串进正文，「跟随主题」取未染色的原始配色。
@@ -106,23 +172,20 @@ fun rememberEditorReaderTextStyles(
     )
     val accentColor = MaterialTheme.colorScheme.primary
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val dialogueColor = style.dialogueHighlightColor.toColor(accentColor, style.dialogueCustomColorArgb)
-    // 句首强调只有放大一种形态，关闭或放大比例为 0 时不着样式。
-    val sentenceLeadStyle = remember(
+    // 缩进、自动空一行、句首放大、对话高亮四项参数与阅读页后台预排共用同一份推导，
+    // 界面侧与后台侧不会出现两套口径。
+    val styledParams = remember(
         style.sentenceLeadEnabled,
         style.sentenceLeadScale,
         style.fontSizeSp,
         style.letterSpacingEm,
+        style.autoBlankLineEnabled,
+        style.dialogueHighlightEnabled,
+        style.dialogueHighlightColor,
+        style.dialogueCustomColorArgb,
+        accentColor,
     ) {
-        if (!style.sentenceLeadEnabled || style.sentenceLeadScale <= EditorStyle.MIN_SENTENCE_LEAD_SCALE) {
-            null
-        } else {
-            SpanStyle(
-                fontSize = (style.fontSizeSp * style.sentenceLeadScale).sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = style.letterSpacingEm.em,
-            )
-        }
+        editorReaderStyledParamsOf(style, editorReaderDialogueStyleColorOf(style, accentColor))
     }
     val lineRuleColor = remember(style.lineRuleColor, bodyColor, accentColor, mutedColor) {
         style.lineRuleColor.toColor(
@@ -131,27 +194,24 @@ fun rememberEditorReaderTextStyles(
             mutedColor = mutedColor,
         )
     }
-    val indentChars = EditorStyle.PARAGRAPH_INDENT_CHARS
+    val indentChars = styledParams.indentChars
     // 自动空一行：与编辑器共用同一份排版计划，段落之间补一行空行，正文里不写空行字符。
-    val autoBlankLine = style.autoBlankLineEnabled
-    val dialogueStyleColor = if (style.dialogueHighlightEnabled) dialogueColor else Color.Unspecified
+    val autoBlankLine = styledParams.autoBlankLine
+    val sentenceLeadStyle = styledParams.sentenceLeadStyle
+    val dialogueStyleColor = styledParams.dialogueColor
     // 整章只扫一遍：展示文本、带样式文本与段落起点由同一次全文扫描产出。
     // 以前展示文本扫一遍、样式中再扫一遍、段落起点又数一遍，长章进页白走两遍全文。
     // 句首放大改变字宽，分页必须按带样式的文本排版，所以样式也在这一次里套好。
-    val styled = remember(
-        chapterText,
-        indentChars,
-        autoBlankLine,
-        sentenceLeadStyle,
-        dialogueStyleColor,
-    ) {
-        ReaderDisplayText.buildStyledChapterCached(
-            source = chapterText,
-            indentChars = indentChars,
-            sentenceLeadStyle = sentenceLeadStyle,
-            dialogueColor = dialogueStyleColor,
-            autoBlankLine = autoBlankLine,
-        )
+    val styled = remember(chapterText, styledParams, prepared) {
+        // 后台已经扫好的这一章直接用，主线程这一次不再扫全文。
+        prepared?.takeIf { it.source === chapterText }?.styled
+            ?: ReaderDisplayText.buildStyledChapterCached(
+                source = chapterText,
+                indentChars = styledParams.indentChars,
+                sentenceLeadStyle = styledParams.sentenceLeadStyle,
+                dialogueColor = styledParams.dialogueColor,
+                autoBlankLine = styledParams.autoBlankLine,
+            )
     }
     val styledChapter = styled.styled
     // 段落起点按展示文本计算：缩进不增删换行符，段落索引与原始正文一致。
@@ -206,9 +266,30 @@ fun EditorReaderPagedBody(
     bottomPadding: Dp = 0.dp,
     /** 朗读高亮等场景可以整页替换渲染内容；为空时按 [styledChapter] 切片。 */
     pageOverride: AnnotatedString? = null,
+    /**
+     * 整章显示层还在后台构建（只有超长章第一次上屏才会出现）。
+     *
+     * 这一帧不排版、也不显示「本章还没有内容」：正常的长章不能被误读成空章，
+     * 正文区留空等后台结果上屏，页脚照旧出。
+     */
+    deferStyled: Boolean = false,
     footer: @Composable (pageIndex: Int, pageCount: Int) -> Unit,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
+    if (deferStyled) {
+        Box(modifier = modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f))
+                footer(pageIndex, 0)
+            }
+            overlay?.invoke(this)
+        }
+        return
+    }
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
@@ -428,7 +509,7 @@ private fun ReaderPageContent(
  * 首帧被排版占住，触摸与返回键都要等它跑完。短章（绝大多数章节）仍然在首帧内一次排完，
  * 出字时机与以前一致，不会有空白帧；只有超长章节才先出界面、紧接着排版。
  */
-private const val READER_DEFERRED_PAGINATION_CHARS = 20_000
+internal const val READER_DEFERRED_PAGINATION_CHARS = 20_000
 
 /**
  * 浮层顶栏的触摸拦截。

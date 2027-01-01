@@ -191,6 +191,40 @@ object ReaderDisplayText {
             ): Boolean = size > STYLED_CACHE_ENTRIES
         }
 
+    /** 缓存键：内容指纹 + 样式参数。String.hashCode 第一次算完会记在字符串里，之后取键不再遍历正文。 */
+    private fun styledCacheKey(
+        source: String,
+        indentChars: Int,
+        sentenceLeadStyle: SpanStyle?,
+        dialogueColor: Color,
+        autoBlankLine: Boolean,
+    ): String = buildString(96) {
+        append(source.hashCode()).append('#')
+        append(source.length).append('#')
+        append(indentChars).append('#')
+        append(sentenceLeadStyle?.hashCode() ?: 0).append('#')
+        append(dialogueColor.value.toLong()).append('#')
+        append(autoBlankLine)
+    }
+
+    /**
+     * 只查缓存，不构建。
+     *
+     * 界面据此判断「这一章现在能不能当场拿到显示层」：拿不到的超长章就交给后台扫，
+     * 主线程不为了这一次进页先卡一下。
+     */
+    fun cachedStyledChapter(
+        source: String,
+        indentChars: Int,
+        sentenceLeadStyle: SpanStyle?,
+        dialogueColor: Color,
+        autoBlankLine: Boolean = false,
+    ): StyledChapter? {
+        if (source.isEmpty()) return null
+        val key = styledCacheKey(source, indentChars, sentenceLeadStyle, dialogueColor, autoBlankLine)
+        return synchronized(styledCache) { styledCache[key] }
+    }
+
     /** 带缓存的整章显示层构建，结果与 [buildStyledChapter] 完全一致。 */
     fun buildStyledChapterCached(
         source: String,
@@ -207,14 +241,7 @@ object ReaderDisplayText {
             )
         }
         // String.hashCode 第一次算完会记在字符串里，之后取缓存键不再遍历正文。
-        val key = buildString(96) {
-            append(source.hashCode()).append('#')
-            append(source.length).append('#')
-            append(indentChars).append('#')
-            append(sentenceLeadStyle?.hashCode() ?: 0).append('#')
-            append(dialogueColor.value.toLong()).append('#')
-            append(autoBlankLine)
-        }
+        val key = styledCacheKey(source, indentChars, sentenceLeadStyle, dialogueColor, autoBlankLine)
         synchronized(styledCache) { styledCache[key] }?.let { return it }
         val built = buildStyledChapter(
             source = source,
