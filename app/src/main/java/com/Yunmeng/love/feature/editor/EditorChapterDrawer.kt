@@ -62,12 +62,13 @@ import kotlinx.coroutines.delay
 private val ChapterRowHeight = 52.dp
 
 /**
- * 每行底部那条阴影带的高度。
+ * 底部阴影带的高度。
  *
  * 章节行之间是紧贴的，Surface 的 elevation 投影一投出来就被下一行的不透明底色整段盖掉，
- * 所以以前只有末章行和拖动行看得见阴影。改成每行自己带一条 8dp 渐变暗带之后，
- * 上沿最深、下沿完全透明，每行的底部阴影都在，末章那道也是渐隐到无，
- * 不再压在留白上变成一条实心长方块。
+ * 所以静止时只有末章行看得见底部阴影。这条带改成按需绘制：静止时只挂在末章行下沿
+ * （上沿最深、下沿完全透明，渐隐融进下面的留白，不是实心长方块），
+ * 拖动时被拎起的那一行才补上同一条带，跟着行走；其余章节平时不画、也不占高度，
+ * 行距与加阴影之前一致。
  */
 private val ChapterRowShadowHeight = 8.dp
 
@@ -275,6 +276,8 @@ fun EditorChapterDrawer(
                         isCurrent = chapter.id == currentChapterId,
                         // 按 id 判定被拖行：顺序换过之后下标会变，id 不会
                         isDragging = draggingId >= 0L && chapter.id == draggingId,
+                        // 只有末章静止时带底部阴影，其余章节只在自己被拖动时才显示
+                        isLast = index == chapters.lastIndex,
                         // 位移与让位都在绘制阶段算，拖动过程中不触发重组
                         dragTranslationProvider = {
                             when {
@@ -305,13 +308,16 @@ private fun ChapterDirectoryRow(
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
+    isLast: Boolean,
     dragTranslationProvider: () -> Float,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    // 每行底部一条渐变暗带：上沿最深、下沿完全透明。
-    // 章节行紧贴在一起，elevation 投影会被下一行整段盖掉，所以改由行自己画这条带，
-    // 于是「所有章节都有底部阴影」；末章那道渐隐到无，融进下面的留白，不是实心方块。
+    // 底部渐隐暗带只挂在末章下沿（融进下方留白）；其余章节静止时没有这道带，
+    // 拖动时靠 Surface 的 8dp elevation 投影露出上沿与下沿阴影。
+    // 带的高度只跟 isLast 走、不跟 isDragging 变，拖动开始时行高不会突然多 8dp，
+    // 让位步长（实测 hit.size）与实际行距始终一致，不会抖。
+    val showBottomShadow = isLast
     val shadowTop = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
     Box(
         modifier = Modifier
@@ -387,13 +393,22 @@ private fun ChapterDirectoryRow(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(ChapterRowShadowHeight)
+                    // 只有末章静止时才占这 8dp：其余章节平时不画、也不撑高，行距与原来一致
+                    .then(
+                        if (showBottomShadow) {
+                            Modifier.height(ChapterRowShadowHeight)
+                        } else {
+                            Modifier.height(0.dp)
+                        }
+                    )
                     .drawBehind {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(shadowTop, shadowTop.copy(alpha = 0f)),
-                            ),
-                        )
+                        if (showBottomShadow) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(shadowTop, shadowTop.copy(alpha = 0f)),
+                                ),
+                            )
+                        }
                     },
             )
         }
