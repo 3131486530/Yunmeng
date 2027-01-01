@@ -9,23 +9,30 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuPublicationGenre
 import com.Yunmeng.love.feature.bookshelf.BookshelfScreen
+import com.Yunmeng.love.feature.editor.EditorDrawerStatusBarState
 import com.Yunmeng.love.feature.editor.EditorScreen
 import com.Yunmeng.love.feature.graph.GraphScreen
 import com.Yunmeng.love.core.translate.TranslatePageTag
@@ -443,7 +450,22 @@ fun YunmengApp() {
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
                 .background(MaterialTheme.colorScheme.surface),
-        )
+        ) {
+            // 编辑器目录抽屉打开时，状态栏这一条也按抽屉面板画：同样的宽度、同样的 8dp 右缘阴影，
+            // 阴影从状态栏一路连到面板底部，右边不会被截成一段没有边界感的纯色。
+            val drawerProgress = EditorDrawerStatusBarState.progress
+            val drawerWidthPx = EditorDrawerStatusBarState.panelWidthPx
+            if (drawerProgress > 0f && drawerWidthPx > 0) {
+                val panelWidth = with(LocalDensity.current) { (drawerWidthPx * drawerProgress).toDp() }
+                Surface(
+                    modifier = Modifier.width(panelWidth).fillMaxHeight(),
+                    shape = RectangleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 8.dp,
+                ) {}
+            }
+        }
     }
 }
 

@@ -9,6 +9,8 @@ import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -101,7 +103,9 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -262,6 +266,22 @@ fun EditorScreen(
     // 侧滑栏不铺满全屏：右边固定留出一个顶栏图标按钮的宽度，正文一眼可见
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val drawerWidth = (screenWidthDp - EditorDirectoryDrawerEdgeGap).dp.coerceAtLeast(240.dp)
+    // 抽屉画不到状态栏那一条（页面顶边已经让位），把宽度和开合进度交给根层去画
+    val drawerWidthPx = with(LocalDensity.current) { drawerWidth.toPx() }
+    DisposableEffect(drawerWidthPx) {
+        EditorDrawerStatusBarState.panelWidthPx = drawerWidthPx.roundToInt()
+        onDispose {
+            EditorDrawerStatusBarState.panelWidthPx = 0
+            EditorDrawerStatusBarState.progress = 0f
+        }
+    }
+    // 从点图标或滑到位的这一刻起算，状态栏那一条跟着面板一起长出来、一起收回去
+    val drawerOpenProgress by animateFloatAsState(
+        targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "editorDrawerStatusBar",
+    )
+    SideEffect { EditorDrawerStatusBarState.progress = drawerOpenProgress }
     val directoryChapters by viewModel.chapters.collectAsStateWithLifecycle()
     val directoryNovel by viewModel.novel.collectAsStateWithLifecycle()
     var pendingDeleteChapter by remember { mutableStateOf<ChapterEntity?>(null) }
@@ -526,9 +546,6 @@ fun EditorScreen(
         // 右侧留出来的那一窄条是正文本身，不压暗：不要遮罩，露出来的就是顶栏下面那块正文
         scrimColor = Color.Transparent,
         drawerContent = {
-            // 状态栏那一条照顶栏的做法处理：内容从状态栏下面开始排，再用同色块往上把状态栏盖成
-            // 面板色。块宽带上右侧留出来的那一条，所以状态栏整条（含右侧）都是抽屉的底色。
-            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             Box(modifier = Modifier.fillMaxHeight().requiredWidth(drawerWidth)) {
             // 面板整体照抄章节编辑器顶部工具栏那层 Surface：直角、surface 同色、tonal 0、
             // shadowElevation 8dp。抽屉右侧露出来的那条就是这层阴影投出来的，和顶栏底部
@@ -564,15 +581,6 @@ fun EditorScreen(
                         scope.launch { drawerState.close() }
                         onOpenGraph()
                     },
-                )
-            }
-            if (statusBarTop > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .requiredWidth(drawerWidth + EditorDirectoryDrawerEdgeGap.dp)
-                        .height(statusBarTop)
-                        .offset(y = -statusBarTop)
-                        .background(MaterialTheme.colorScheme.surface),
                 )
             }
             }
