@@ -31,6 +31,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.startup.StartupGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -160,7 +161,7 @@ fun InkLaunchSplash(onFinished: () -> Unit) {
 /** 演到这一毫秒就准备淡出：正好是五幕走完、整群聚到荷叶边的时候。 */
 private const val MinVisibleMillis = 5250L
 
-private const val FadeOutMillis = 620L
+private const val FadeOutMillis = 620
 
 /** 宣纸底：一层纸色 + 两团很淡的彩墨晕染 + 纸纤维 + 四角压暗，整块预渲染一次。 */
 private fun buildPaper(width: Int, height: Int, density: androidx.compose.ui.unit.Density, paper: Color): ImageBitmap {
