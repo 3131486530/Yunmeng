@@ -213,21 +213,37 @@ fun EditorChapterDrawer(
             }
         }
 
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-        )
-        Row(
+        // 目录列表最底一章下面也要有那道分界阴影，做法和书名行完全同源：把底部操作区做成一块
+        // 不透明的 surface 同色条带，带同样的 8dp shadowElevation，并压在列表之上（列表仍是
+        // zIndex(-1f)，所以永远先画）。向上溢出的投影落在最后一个章节行的下沿，观感就和书名行
+        // 往下投到列表首行一致；向下溢出的那截被面板边界裁掉，抽屉底边不会多出横线。
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .zIndex(1f),
+            shape = RectangleShape,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp,
         ) {
-            TextButton(onClick = onOpenOutline, modifier = Modifier.weight(1f)) {
-                Text(text = stringResource(R.string.outline_entry), style = MaterialTheme.typography.labelLarge)
-            }
-            TextButton(onClick = onOpenGraph, modifier = Modifier.weight(1f)) {
-                Text(text = stringResource(R.string.graph_entry), style = MaterialTheme.typography.labelLarge)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    TextButton(onClick = onOpenOutline, modifier = Modifier.weight(1f)) {
+                        Text(text = stringResource(R.string.outline_entry), style = MaterialTheme.typography.labelLarge)
+                    }
+                    TextButton(onClick = onOpenGraph, modifier = Modifier.weight(1f)) {
+                        Text(text = stringResource(R.string.graph_entry), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
     }
