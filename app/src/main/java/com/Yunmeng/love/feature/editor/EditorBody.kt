@@ -852,39 +852,29 @@ private fun ActiveBlock(
         }
     }
     // 每次改动都立刻提交：滚动把输入框移出组合、切后台、进程被杀都不会丢字。
-    // 先做括号回车跳出的兜底（输入法直接落换行时显示变换来不及改），再整块提交。
+    // 先做括号回车跳出的兜底（输入法直接落换行时显示变换来不及改），再提交进块模型。
     LaunchedEffect(state) {
-        var lastText = state.text.toString()
         var lastAtEnd = false
-        var lastNewlines = newlineCount(lastText)
-        // 快照里带上整块文本与选区：等长替换（选中一个字改成另一个字）块长不变，
-        // 只按块长做信号会漏掉这种改动，块模型就会停在旧文本上。
-        // 文本在快照里取一次就够，协程里直接复用，不再进来再拼第二份——
-        // 原来每按一键要做两次整块拷贝。
-        snapshotFlow { state.text.toString() to state.selection }.collect { (current, selection) ->
-            val previousNewlines = lastNewlines
-            if (current != lastText) {
-                // 换行数跟着改动区间增量修正，不再每键重扫整块
-                lastNewlines += newlineDelta(lastText, current)
-                lastText = current
-                repairBracketExit(state)
+        // 快照里只放缓冲区视图与选区，不再为每键复制一份整块正文到快照值里。
+        // 视图本身随正文改动换新，等长替换（选中一个字改成另一个字）也照样捕获得到；
+        // 真正要比对时直接读这层视图，只有改动那一两个字会被取成字符串。
+        snapshotFlow { state.text to state.selection }
+            .collect { (_, selection) ->
+                val commit = viewModel.onBufferChanged(state, index, trimTail)
+                if (commit.changed) repairBracketExit(state)
+                // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
+                // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
+                // 不会像坐标上报那样一旦过期就整条链路失灵
+                val atEnd = selection.end >= state.text.length
+                onCaretAtEnd(atEnd)
+                // 章末滚底只在「真的多了一行」或「光标刚刚落到块尾」时做一次。
+                // 若每敲一个字都去推列表最底，就会与输入框自己的 bringIntoView 动画
+                // 反复抢同一段滚动，实机表现是文末的字一上一下地抖
+                if (atEnd != lastAtEnd || commit.newlineAdded) {
+                    lastAtEnd = atEnd
+                    onTailEdit()
+                }
             }
-            // 块尾换行：块模型只认整块坐标，界面上被吃掉的这一个换行在这里补回来
-            val full = if (trimTail && !current.endsWith("\n")) current + "\n" else current
-            viewModel.onBufferTextChanged(state, index, full, selection)
-            // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
-            // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
-            // 不会像坐标上报那样一旦过期就整条链路失灵
-            val atEnd = selection.end >= current.length
-            onCaretAtEnd(atEnd)
-            // 章末滚底只在「真的多了一行」或「光标刚刚落到块尾」时做一次。
-            // 若每敲一个字都去推列表最底，就会与输入框自己的 bringIntoView 动画
-            // 反复抢同一段滚动，实机表现是文末的字一上一下地抖
-            if (atEnd != lastAtEnd || lastNewlines != previousNewlines) {
-                lastAtEnd = atEnd
-                onTailEdit()
-            }
-        }
     }
     // 块内滚动交给 Compose 自己：BasicTextField 在选区或文本变化时会把自己的光标矩形
     // bringIntoView 一遍，外层 verticalScroll 收到请求就滚到「光标刚好露出」。
@@ -1109,42 +1099,6 @@ private fun CaretAutoScroll(
             if (!visible) listState.scrollToItem(index, 0)
         }
     }
-}
-
-/** 统计换行数量：给章末滚底判断「是不是真的多了一行」用。 */
-private fun newlineCount(text: CharSequence): Int {
-    var count = 0
-    for (index in 0 until text.length) {
-        if (text[index] == '\n') count += 1
-    }
-    return count
-}
-
-/**
- * 两版文本之间的换行数差值：只数改动的那一小段。
- *
- * 打字时新旧文本只有一两个字符不同，先剥掉公共前缀与公共后缀，剩下的区间才是真正的改动，
- * 于是换行数可以增量维护，不必每按一键把整块正文重扫一遍。
- * 结果与直接对 [after] 调用 [newlineCount] 再相减完全一致。
- */
-private fun newlineDelta(before: String, after: String): Int {
-    val max = minOf(before.length, after.length)
-    var prefix = 0
-    while (prefix < max && before[prefix] == after[prefix]) prefix += 1
-    var suffix = 0
-    while (suffix < max - prefix &&
-        before[before.length - 1 - suffix] == after[after.length - 1 - suffix]
-    ) {
-        suffix += 1
-    }
-    var delta = 0
-    for (index in prefix until before.length - suffix) {
-        if (before[index] == '\n') delta -= 1
-    }
-    for (index in prefix until after.length - suffix) {
-        if (after[index] == '\n') delta += 1
-    }
-    return delta
 }
 
 /**

@@ -390,7 +390,8 @@ class BlockDocument {
             val oldLength = block.text.length
             val oldWords = block.wordCount
             block.text = merged
-            block.wordCount = TextMetrics.countWords(merged)
+            // 字数只按改动窗口增量修正：每键整块重扫一次是纯多余扫描
+            block.wordCount = oldWords + TextMetrics.wordDelta(head, localStart, localEnd - localStart, inserted)
             dirty.add(block)
             val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
             stitchCount += afterStitch - beforeStitch

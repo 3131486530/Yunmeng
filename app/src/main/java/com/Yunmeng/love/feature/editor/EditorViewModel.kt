@@ -105,6 +105,18 @@ private class UndoEntry(
 )
 
 /**
+ * 一次缓冲提交的结果。
+ *
+ * [changed] 为 false 表示这次信号里缓冲区其实没变（只是挪了选区，或快照指纹误触发）；
+ * [newlineAdded] 表示改动窗口里真的多出了一个换行——章末滚底只认这一件事。
+ */
+class BufferCommit(val changed: Boolean, val newlineAdded: Boolean) {
+    companion object {
+        val NoChange = BufferCommit(false, false)
+    }
+}
+
+/**
  * 写作台章节编辑器。
  *
  * 正文自 5.13.95 起改成「块列表 + 单活输入框」：整章正文由 [BlockDocument] 与 chapter_blocks
@@ -205,9 +217,6 @@ class EditorViewModel(
     /** 要求列表把活动块滚进视野的信号，每加一滚一次。 */
     val scrollNonce: State<Int> = _scrollNonce
 
-    /** 当前灌进单活输入框的块文本（整块，含块尾换行）。 */
-    private var activeText: String = ""
-
     /** 当前单活输入框的缓冲，由界面登记。 */
     private var activeBuffer: TextFieldState? = null
 
@@ -282,7 +291,6 @@ class EditorViewModel(
                 _wordCount.value = document.totalWords
                 _blockCount.value = document.blockCount
                 _totalChars.value = document.totalChars
-                activeText = document.textAt(0)
                 _activeIndex.value = 0
                 _pendingCaret.value = 0
                 _saveState.value = SaveState.Saved
@@ -413,35 +421,29 @@ class EditorViewModel(
     }
 
     /**
-     * 输入框内容变化。
+     * 输入框内容变化（逐键路径）。
      *
-     * [fullText] 是整块文本（块尾换行已经补回）：块模型只认整块坐标，
-     * 界面那层去掉换行的显示细节不往模型里带。
+     * 直接拿缓冲区视图和块模型比对：原来每按一键要先把整块正文 toString() 一份做快照，
+     * 再为块尾换行拼第二份，提交时又整块比一遍——块长 512 时每键白复制上千字符。
+     * 现在只有改动窗口那一段（通常一两个字）会取成字符串。
      */
-    fun onBufferTextChanged(state: TextFieldState, index: Int, fullText: String, selection: TextRange) {
-        if (state !== activeBuffer || index != _activeIndex.value) return
+    fun onBufferChanged(state: TextFieldState, index: Int, trimTail: Boolean): BufferCommit {
+        if (state !== activeBuffer || index != _activeIndex.value) return BufferCommit.NoChange
         // 导入期间块文本与光标都由导入协程掌管：那一帧的缓冲只是槽位块快照，
         // 回写会把已经挂上的片冲掉，光标也会被快照的 0 位置拉回块首
-        if (importing) return
-        _caret.value = BlockCursor(index, selection.end.coerceIn(0, fullText.length))
-        commitBuffer(index, fullText)
+        if (importing) return BufferCommit.NoChange
+        val buffer = state.text
+        _caret.value = BlockCursor(index, state.selection.end.coerceIn(0, buffer.length))
+        return commitBuffer(index, buffer, trimTail)
     }
 
-    /** 光标或选区变化（文本没变）。 */
-    fun onBufferSelectionChanged(state: TextFieldState, index: Int, selection: TextRange) {
-        if (state !== activeBuffer || index != _activeIndex.value) return
-        _caret.value = BlockCursor(index, selection.end)
-    }
-
-    /** 把当前缓冲的最新文本同步进块模型；没有活动缓冲时什么都不做。 */
+    /** 把当前缓冲的最新内容同步进块模型；没有活动缓冲时什么都不做。 */
     private fun syncActive() {
         // 导入期间的块文本由导入协程负责，缓冲这一刻的文本只是槽位块的快照
         if (importing) return
         val state = activeBuffer ?: return
         val index = _activeIndex.value
-        val text = state.text.toString()
-        val full = if (trimsTailNewline(index) && !text.endsWith("\n")) text + "\n" else text
-        commitBuffer(index, full)
+        commitBuffer(index, state.text, trimsTailNewline(index))
     }
 
     /**
@@ -450,23 +452,40 @@ class EditorViewModel(
      * 逐键路径不做块分裂与合并：块边界一变，输入框缓冲里的坐标就和块模型对不上，
      * 光标会跳位。块写超长留到离开该块后再切（[BlockDocument.splitOversized]）。
      */
-    private fun commitBuffer(index: Int, newText: String) {
-        if (committing || !loaded) return
-        if (index < 0 || index >= document.blockCount) return
+    private fun commitBuffer(index: Int, buffer: CharSequence, trimTail: Boolean): BufferCommit {
+        if (committing || !loaded) return BufferCommit.NoChange
+        if (index < 0 || index >= document.blockCount) return BufferCommit.NoChange
         val old = document.textAt(index)
-        if (old == newText) return
+        // 块尾换行：界面上被吃掉的那一个换行本来就不在缓冲区里，比对时把它从旧正文里摘掉，
+        // 提交时也不必再拼回来——它原地留在块模型里。于是「补齐块尾换行」这一步整块拼接整个消失。
+        val bufferKeepsTail = buffer.isNotEmpty() && buffer[buffer.length - 1] == '\n'
+        val tailTrimmed = trimTail && !bufferKeepsTail &&
+            old.isNotEmpty() && old[old.length - 1] == '\n'
+        val oldLength = if (tailTrimmed) old.length - 1 else old.length
+        val newLength = buffer.length
         // 最长公共前后缀：一次按键通常只差一个字符，改动区间就是一个点
+        val max = minOf(oldLength, newLength)
         var prefix = 0
-        val max = minOf(old.length, newText.length)
-        while (prefix < max && old[prefix] == newText[prefix]) prefix++
+        while (prefix < max && old[prefix] == buffer[prefix]) prefix++
         var suffix = 0
         while (suffix < max - prefix &&
-            old[old.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+            old[oldLength - 1 - suffix] == buffer[newLength - 1 - suffix]
         ) {
             suffix++
         }
-        val removed = old.length - prefix - suffix
-        val inserted = newText.substring(prefix, newText.length - suffix)
+        val removedLength = oldLength - prefix - suffix
+        val bodyEnd = newLength - suffix
+        if (removedLength == 0 && bodyEnd == prefix) return BufferCommit.NoChange
+        // 改动窗口里的换行净增量：章末滚底靠它判断「是不是真的多了一行」，只数改动段
+        var newlineDelta = 0
+        for (position in prefix until prefix + removedLength) {
+            if (old[position] == '\n') newlineDelta -= 1
+        }
+        for (position in prefix until bodyEnd) {
+            if (buffer[position] == '\n') newlineDelta += 1
+        }
+        // 只有改动窗口这一段取成字符串：块模型与撤销记账都用它
+        val inserted = buildString(bodyEnd - prefix) { append(buffer, prefix, bodyEnd) }
         val blockStart = document.startOf(index)
         val start = blockStart + prefix
         // 正文一改，跨块选区就作废：选区的整章偏移是旧正文上的坐标，留着会删错地方
@@ -474,27 +493,31 @@ class EditorViewModel(
         // 一次性粘进来几十万字：逐键路径会先把整段并进一块再当场切开，
         // 拼接、分裂、撤销各留一份副本，主线程要卡好几秒。改走分片导入，块模型逐帧变长
         if (inserted.length > STREAM_IMPORT_MIN_CHARS) {
-            beginStreamImport(start = start, removed = removed, text = inserted)
-            return
+            beginStreamImport(start = start, removed = removedLength, text = inserted)
+            return BufferCommit(true, newlineDelta > 0)
         }
         committing = true
         try {
-            if (!document.replace(start, removed, inserted, normalize = false)) {
+            if (!document.replace(start, removedLength, inserted, normalize = false)) {
                 // 坐标对不上（整块被外部替换过）：按整块原位替换一次
-                document.replace(blockStart, old.length, newText)
+                val whole = StringBuilder(oldLength + inserted.length)
+                    .append(old, 0, prefix)
+                    .append(inserted)
+                    .append(old, prefix + removedLength, oldLength)
+                    .toString()
+                document.replace(blockStart, old.length, whole)
             }
         } finally {
             committing = false
         }
-        activeText = newText
         // 撤销记账：插入与删除都记成一次区间替换，撤销即反向替换
         pushUndo(
             UndoEntry(
                 start = start,
-                removed = old.substring(prefix, prefix + removed),
+                removed = old.substring(prefix, prefix + removedLength),
                 inserted = inserted,
                 // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
-                caretBefore = start + removed,
+                caretBefore = start + removedLength,
                 caretAfter = start + inserted.length,
             ),
         )
@@ -503,6 +526,7 @@ class EditorViewModel(
         scheduleAutoSave()
         // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
         if (findPanelVisible) scheduleMatchRefresh()
+        return BufferCommit(true, newlineDelta > 0)
     }
 
     // ---- 跨块选择与整段操作 ----
@@ -640,7 +664,6 @@ class EditorViewModel(
         syncUndoFlags()
         _importProgress.value = 0
         _activeIndex.value = right.coerceIn(0, (document.blockCount - 1).coerceAtLeast(0))
-        activeText = document.textAt(_activeIndex.value)
         _pendingCaret.value = 0
         _caret.value = BlockCursor(_activeIndex.value, 0)
         _blockCount.value = document.blockCount
@@ -681,7 +704,6 @@ class EditorViewModel(
                     val active = if (atEnd) (frameBlocks - 1).coerceAtLeast(0) else slot
                     val caret = if (atEnd) document.textAt(active).length else 0
                     _activeIndex.value = active
-                    activeText = document.textAt(active)
                     _pendingCaret.value = caret
                     _caret.value = BlockCursor(active, caret)
                     _activeSeed.value += 1
@@ -840,7 +862,6 @@ class EditorViewModel(
         document.splitOversized(except = -1)
         val index = document.indexOf(target)
         val text = document.textAt(index)
-        activeText = text
         _activeIndex.value = index
         _pendingCaret.value = (target - document.startOf(index)).coerceIn(0, text.length)
         _activeSeed.value += 1
