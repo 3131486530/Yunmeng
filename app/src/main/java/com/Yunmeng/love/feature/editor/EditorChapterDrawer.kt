@@ -115,9 +115,10 @@ fun EditorChapterDrawer(
     Column(modifier = modifier.fillMaxSize()) {
         // 标题行直接复用章节编辑器那根顶栏组件：行高、内边距、按钮尺寸、文字排版全同源，
         // 抽屉拉开时书名行和编辑器顶栏必然等高对齐。
-        // 这一层不再带投影：面板本身已经是 surface 同色，顶栏再压一道 8dp 阴影就会在书名行上边
-        // 和下边各出现一条横线，看着是贴上去的一块板，融不进面板背景。行高定死之后靠高度本身
-        // 就能和下面章节列表分开，不需要阴影来划线，所以传 0dp。
+        // 这一层保留底部投影：书名行和下面的章节列表之间靠一道 8dp 阴影分开，和章节编辑器顶栏
+        // 底部那一道完全同源。向上溢出的一截由 statusBarCover 那层同色盖块压住（盖块画在顶栏
+        // 之后、高度取固定状态栏高度），所以抽屉顶边不会出现横线；左右两侧的溢出落在面板内部，
+        // 面板本身同色，看不出接缝。书名行带 zIndex(2f)，列表首行的不透明底色盖不掉这道阴影。
         // 书名行也不再显示「共 N 章 · M 字」那行小字：目录里要的是书名和章节，统计数字挤在书名下
         // 只会把标题行撑成两层，去掉之后书名行是干净的单行。
         KakuyomuCompactTopBar(
@@ -128,7 +129,7 @@ fun EditorChapterDrawer(
             titleRowHeight = EDITOR_TOP_BAR_ROW_HEIGHT,
             // 书名行上方那一截状态栏同色块也用固定高度，和编辑器顶栏完全一样
             statusBarCover = statusBarTop,
-            shadowElevation = 0.dp,
+            shadowElevation = 8.dp,
             modifier = Modifier.fillMaxWidth().zIndex(2f),
             actions = {
                 EditorIconButton(
