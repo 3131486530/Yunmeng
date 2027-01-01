@@ -25,9 +25,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -171,6 +168,7 @@ import com.Yunmeng.love.core.editor.ParagraphFormatPreferences
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphRange
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.statusBarKeepHeight
 import com.Yunmeng.love.feature.naming.NameGenDialog
 import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import com.Yunmeng.love.ui.ExpressiveAlertDialog
@@ -521,6 +519,9 @@ fun EditorScreen(
     }
     val titleCanUndo by viewModel.titleCanUndo.collectAsStateWithLifecycle()
     val titleCanRedo by viewModel.titleCanRedo.collectAsStateWithLifecycle()
+    // 状态栏那一条的高度是固定的：隐藏开关只把时间、电量这些信息隐掉，高度留着，
+    // 顶栏、抽屉书名行都从这里让位，开关状态变化时两者的位置都不会跳。
+    val statusBarTop = statusBarKeepHeight()
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -566,20 +567,12 @@ fun EditorScreen(
                         scope.launch { drawerState.close() }
                         onOpenGraph()
                     },
-                    // 面板底铺到屏幕顶，内容只避开状态栏：书名行和章节编辑器顶栏同一基线
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                    // 面板底铺到屏幕顶，内容只避开状态栏那一条：书名行和章节编辑器顶栏同一基线。
+                    // 用固定高度而不是 windowInsetsPadding，隐藏状态栏图标后 insets 归零时书名行不会顶到屏幕边。
+                    modifier = Modifier.padding(top = statusBarTop),
                 )
             }
-            // 书名行那层 8dp 阴影会往上溢到状态栏那一条，用面板同色块盖掉，抽屉顶边不出横线
-            val drawerStatusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            if (drawerStatusBarTop > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(drawerStatusBarTop)
-                        .background(MaterialTheme.colorScheme.surface),
-                )
-            }
+
             }
         },
     ) {
@@ -588,15 +581,19 @@ fun EditorScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = modifier,
     ) { innerPadding ->
-        // 页面顶边不再由根 Scaffold 让位，正文这层自己避开状态栏；顶栏内部读到的状态栏高度
-        // 也恢复成真实值，它自己那条同色块就能把阴影溢出到状态栏的一截盖掉
-        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+        // 页面顶边不再由根 Scaffold 让位，正文这层自己避开状态栏那一条；高度用固定值，
+        // 隐藏状态栏图标后 insets 归零时正文不会整体上移，顶栏也不会贴到屏幕最上沿
+        Column(modifier = Modifier.fillMaxSize().padding(top = statusBarTop)) {
             KakuyomuCompactTopBar(
                 title = stringResource(R.string.editor_word_count, wordCount),
                 subtitle = null,
                 onBack = leaveEditor,
                 // 写稿时不看翻译额度，标题行只放字数与撤销重做这类编辑动作
                 showQuotaChip = false,
+                // 行高定死成和目录侧滑栏书名行同一个常量：抽屉拉开时两层的顶边、底边都齐平
+                titleRowHeight = EDITOR_TOP_BAR_ROW_HEIGHT,
+                // 状态栏那一条的同色盖块用固定高度：隐藏图标后 insets 归零，顶栏阴影不会露到屏幕顶
+                statusBarCover = statusBarTop,
                 actions = {
                     EditorIconButton(
                         icon = Icons.AutoMirrored.Filled.Undo,

@@ -27,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import androidx.compose.ui.res.stringResource
 import com.Yunmeng.love.R
@@ -40,6 +42,10 @@ import com.Yunmeng.love.R
  * @param subtitle 可选的第二行小字说明
  * @param showQuotaChip 是否在标题行右侧显示翻译额度牌：书架、章节编辑器与阅读模式这些
  * 沉浸窗口里不看额度，用它们自己的动作按钮占满这一行。
+ * @param titleRowHeight 标题行的固定高度。给值时两行文字的行高会一起收紧（18sp / 12sp）
+ * 以放进这个高度；章节编辑器顶栏与目录侧滑栏书名行都传同一个常量，抽屉拉开时两者等高对齐。
+ * @param statusBarCover 状态栏同色盖块的高度。默认按当前 insets 取，隐藏状态栏的页面传固定值，
+ * 这样那一条高度留着、同色也在，顶栏阴影不会露到屏幕顶上。
  */
 @Composable
 internal fun KakuyomuCompactTopBar(
@@ -51,12 +57,17 @@ internal fun KakuyomuCompactTopBar(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     actions: @Composable () -> Unit = {},
     showQuotaChip: Boolean = true,
+    titleRowHeight: Dp? = null,
+    statusBarCover: Dp? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     // 状态栏区域与顶栏同色：顶栏自身绘制完成后，再用同色块向上覆盖状态栏那一段。
     // 同色块必须渲染在顶栏之后，否则顶栏 8dp 阴影向上溢出的一截会露在状态栏里，形成一道阴影线。
     // 同色块只做绘制位移（offset），不参与布局测量，页面位置不发生任何变化。
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 盖块高度：默认按当前 insets。隐藏状态栏图标后 insets 会归零，此时调用方（章节编辑器顶栏、
+    // 目录侧滑栏书名行）传进来一个固定的状态栏高度，条子照旧同色，阴影也不会露到屏幕顶。
+    val statusBarTop = statusBarCover
+        ?: WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = modifier.fillMaxWidth(),
@@ -66,9 +77,18 @@ internal fun KakuyomuCompactTopBar(
             shadowElevation = 8.dp,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                // 行高给定时固定下来，按钮与标题在同一个高度里垂直居中；
+                // 章节编辑器顶栏与目录侧滑栏书名行传的是同一个常量，抽屉拉开时两者底边齐平。
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (titleRowHeight != null) {
+                                Modifier.height(titleRowHeight)
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -83,7 +103,12 @@ internal fun KakuyomuCompactTopBar(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleMedium,
+                            // 固定行高时把两行字收紧，才能在 34dp 的按钮高度里和顶栏站同一条基线
+                            style = if (titleRowHeight != null) {
+                                MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp)
+                            } else {
+                                MaterialTheme.typography.titleMedium
+                            },
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -91,7 +116,11 @@ internal fun KakuyomuCompactTopBar(
                         if (subtitle != null) {
                             Text(
                                 text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = if (titleRowHeight != null) {
+                                    MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp)
+                                } else {
+                                    MaterialTheme.typography.labelSmall
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

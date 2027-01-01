@@ -42,23 +42,16 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.database.entity.ChapterEntity
+import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
+import com.Yunmeng.love.ui.statusBarKeepHeight
 
 /** 目录里一行章节的高度：拖动让位的步长直接取自实测行高，所以这里只定排版。 */
 private val ChapterRowHeight = 52.dp
-
-/**
- * 书名行高度：与章节编辑器顶部工具栏的行高完全一致（34dp 按钮 + 上下各 2dp）。
- * 行高定死，书名行底部的 8dp 阴影才会落在和顶栏底边同一条水平线上，
- * 抽屉拉开时两块面板的底边对得齐。
- */
-private val DrawerTitleRowHeight = 38.dp
 
 /**
  * 编辑器右侧滑出的章节目录栏。
@@ -86,6 +79,9 @@ fun EditorChapterDrawer(
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
+    // 状态栏那一条的高度：隐藏开关只把时间、电量这些信息隐掉，高度留着，
+    // 书名行照旧从状态栏下面开始，和章节编辑器顶栏保持同一条基线
+    val statusBarTop = statusBarKeepHeight()
 
     // 拖动期间只改这三个状态：被拖行下标、指针当前位置、目标插槽下标。全程不落库。
     var draggingIndex by remember { mutableIntStateOf(-1) }
@@ -120,43 +116,20 @@ fun EditorChapterDrawer(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 标题行照顶部工具栏：同样的 surface 底、8dp 阴影、直角，右侧只放一个图标动作。
-        // 底铺到屏幕最顶，内容只避开状态栏，和章节编辑器顶栏一样与状态栏连成一体。
-        // 下面的章节列表每一项都是不透明底色，同层按顺序绘制会把标题行底部的 8dp 阴影整个盖掉，
-        // 所以这里把标题行提到列表之上绘制，底部阴影才和章节编辑器顶栏底部完全一致。
-        Surface(
+        // 标题行直接复用章节编辑器那根顶栏组件：行高、内边距、按钮尺寸、文字排版全同源，
+        // 抽屉拉开时书名行和编辑器顶栏必然等高对齐，底边那 8dp 阴影也落在同一条水平线上。
+        // 下面的章节列表每一项都是不透明底色，同层按顺序绘制会把阴影整个盖掉，
+        // 所以把标题行提到列表之上绘制。
+        KakuyomuCompactTopBar(
+            title = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
+            subtitle = stringResource(R.string.novel_meta, chapterCount, totalWords),
+            // 目录里不看翻译额度，右侧只留一个新建章节
+            showQuotaChip = false,
+            titleRowHeight = EDITOR_TOP_BAR_ROW_HEIGHT,
+            // 书名行上方那一截状态栏同色块也用固定高度，和编辑器顶栏完全一样
+            statusBarCover = statusBarTop,
             modifier = Modifier.fillMaxWidth().zIndex(2f),
-            shape = RectangleShape,
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DrawerTitleRowHeight)
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = novelTitle.ifBlank { stringResource(R.string.novel_untitled) },
-                        // 两行字要在 34dp 里一起站住，行高收到 18sp / 12sp，
-                        // 总高才能和顶栏一样是 38dp
-                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.novel_meta, chapterCount, totalWords),
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            actions = {
                 EditorIconButton(
                     icon = Icons.Filled.Add,
                     label = stringResource(R.string.writer_new_chapter),
@@ -164,8 +137,8 @@ fun EditorChapterDrawer(
                     buttonSize = 34.dp,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-            }
-        }
+            },
+        )
 
         if (chapters.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

@@ -191,6 +191,15 @@ import androidx.compose.runtime.MutableState
 /** 底部工具栏行高，与顶部紧凑固定头保持一致。 */
 private val BOTTOM_TOOL_BAR_HEIGHT = 38.dp
 
+/**
+ * 顶部工具栏的标题行高度：34dp 按钮 + 上下各 2dp。
+ *
+ * 章节编辑器的顶栏与目录侧滑栏的书名行共用这一个常量，两处都由
+ * [com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar] 渲染并传 [EDITOR_TOP_BAR_ROW_HEIGHT]，
+ * 行高、内边距、按钮尺寸、文字排版全部同源，抽屉拉开时书名行和顶栏必然等高对齐。
+ */
+internal val EDITOR_TOP_BAR_ROW_HEIGHT = 38.dp
+
 /** 快捷功能栏占屏宽的比例：与符号栏各占一半。 */
 private const val QUICK_BAR_WIDTH_FRACTION = 1f / 2f
 

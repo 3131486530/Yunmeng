@@ -11,17 +11,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -162,6 +165,32 @@ fun YunmengApp() {
         if (backStack.isEmpty()) backStack.add(Route.Bookshelf)
     }
 
+    // 状态栏那一条的高度：隐藏开关只把时间、电量这些信息隐掉，高度得留着。
+    // 系统把状态栏藏起来之后 WindowInsets.statusBars 会归零，页面要是跟着让位就会整体上移，
+    // 顶栏贴到屏幕最上沿、根层那块同色块也一起消失，顶栏的阴影就露在屏幕顶上。
+    // 这里按「实测 insets → 系统资源 status_bar_height」的顺序定一个固定高度，
+    // 开关前后布局一模一样；顶边避让统一读这个值，页面里通过 LocalStatusBarHeight 取。
+    val density = LocalDensity.current
+    val appResources = context.resources
+    val insetsStatusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 状态栏藏起来之后普通 insets 会变 0，ignoringVisibility 那个还留着条子的真实高度，
+    // 再退一步还有系统资源里的 status_bar_height，三个取最大，高度不会缩水
+    val ignoringVisibilityStatusBarTop =
+        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val residentStatusBarTop = remember(appResources, density) {
+        val resId = appResources.getIdentifier("status_bar_height", "dimen", "android")
+        val px = if (resId > 0) appResources.getDimensionPixelSize(resId) else 0
+        with(density) { px.toDp() }
+    }
+    // 三个都量不到（个别 ROM 没这个资源）时兜一个常见的 24dp，
+    // 免得隐藏状态栏后整页上移 0dp、顶栏直接贴到屏幕最上沿
+    val statusBarHeight = maxOf(
+        insetsStatusBarTop,
+        ignoringVisibilityStatusBarTop,
+        residentStatusBarTop,
+    ).takeIf { it > 0.dp } ?: 24.dp
+
+    CompositionLocalProvider(LocalStatusBarHeight provides statusBarHeight) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
@@ -482,9 +511,11 @@ fun YunmengApp() {
                 backStack = displayBackStack,
                 // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住。
                 // 编辑器页的顶边让位交给它自己：页面从屏幕最顶开始，目录抽屉才能连状态栏一起盖住。
+                // 顶边用算出来的固定状态栏高度：隐藏状态栏图标后系统 insets 归零，
+                // 直接读 innerPadding 会让整页上移、顶栏贴到屏幕最上沿。
                 modifier = Modifier.padding(
                     start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = if (atEditorPage) 0.dp else innerPadding.calculateTopPadding(),
+                    top = if (atEditorPage) 0.dp else statusBarHeight,
                     end = innerPadding.calculateEndPadding(layoutDirection),
                     bottom = innerPadding.calculateBottomPadding(),
                 ),
@@ -505,10 +536,13 @@ fun YunmengApp() {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    // 高度用固定的状态栏高度而不是当前 insets：隐藏状态栏图标后 insets 归零，
+                    // 这块同色会一起消失，顶栏阴影向上溢出的一截就露在屏幕顶上。
+                    .height(statusBarHeight)
                     .background(MaterialTheme.colorScheme.surface),
             )
         }
+    }
     }
 }
 
