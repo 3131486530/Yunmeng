@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.Yunmeng.love.R
@@ -112,6 +115,11 @@ fun YunmengApp() {
             Toast.makeText(context, R.string.press_again_to_exit, Toast.LENGTH_SHORT).show()
         }
     }
+
+    // 当前是不是章节编辑器页：这一页要让目录抽屉连状态栏一起盖住，顶边得自己避让，
+    // 而根层统一涂状态栏色的那块不能压在抽屉上面，两处都要用到这个判断
+    val atEditorPage = backStack.lastOrNull() is Route.Editor
+    val layoutDirection = LocalLayoutDirection.current
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -429,14 +437,16 @@ fun YunmengApp() {
                 }
                                 }
             }
-            // 编辑器页的目录抽屉要连状态栏一起盖住，页面顶边就不能再让位：顶边交给编辑器自己避让。
-            // 其它页面照旧由根 Scaffold 统一避让状态栏与底栏。
-            val atEditorPage = backStack.lastOrNull() is Route.Editor
-            val navPadding = if (atEditorPage) innerPadding.copy(top = 0.dp) else innerPadding
             NavDisplay(
                 backStack = backStack,
-                // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住
-                modifier = Modifier.padding(navPadding),
+                // 内容要避让底栏与状态栏，丢了这块就会出现顶栏被底栏盖住。
+                // 编辑器页的顶边让位交给它自己：页面从屏幕最顶开始，目录抽屉才能连状态栏一起盖住。
+                modifier = Modifier.padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = if (atEditorPage) 0.dp else innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = innerPadding.calculateBottomPadding(),
+                ),
                 onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
                 entryProvider = routeEntryProvider,
             )
