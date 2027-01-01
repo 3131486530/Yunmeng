@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hub
@@ -65,7 +64,6 @@ fun WriterScreen(
     novelId: Long,
     onBack: () -> Unit,
     onOpenChapter: (Long) -> Unit,
-    onOpenOutline: () -> Unit,
     onOpenGraph: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -120,12 +118,6 @@ fun WriterScreen(
                         Icon(
                             imageVector = Icons.Filled.Hub,
                             contentDescription = stringResource(R.string.graph_entry),
-                        )
-                    }
-                    IconButton(onClick = onOpenOutline) {
-                        Icon(
-                            imageVector = Icons.Filled.AccountTree,
-                            contentDescription = stringResource(R.string.outline_entry),
                         )
                     }
                 },
@@ -263,7 +255,8 @@ private fun ChapterCard(
                 Text(
                     text = chapter.title.takeIf { it.isNotBlank() } ?: untitledLabel,
                     style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
+                    // 章节名可以有好几行：长标题折行显示，最多三行再省略
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))

@@ -7,10 +7,10 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.NovelDao
-import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.kakuyomu.KakuyomuLocalStore
+import com.Yunmeng.love.core.editor.EditorLastChapterStore
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.reader.ReaderPreferences
 import com.Yunmeng.love.core.sync.SyncEngine
@@ -47,9 +47,6 @@ class AppContainer(context: Context) {
 
     val writingStatDao: WritingStatDao by lazy { database.writingStatDao() }
 
-    /** 作品大纲树。 */
-    val outlineNodeDao: OutlineNodeDao by lazy { database.outlineNodeDao() }
-
     /** 白板/图谱的节点与连线。 */
     val graphDao: GraphDao by lazy { database.graphDao() }
 
@@ -57,6 +54,9 @@ class AppContainer(context: Context) {
 
     /** 写作台排版偏好：设置页的全局字体也会写进这里，两处正文保持一致。 */
     val editorPreferences: EditorPreferences by lazy { EditorPreferences(appContext) }
+
+    /** 每部作品最后编辑的那一章，书架点开作品时据此直接续写。 */
+    val editorLastChapter: EditorLastChapterStore by lazy { EditorLastChapterStore(appContext) }
 
     /** 取名面板的偏好，与编辑器偏好分开存。 */
     val namePreferences: NamePreferences by lazy { NamePreferences(appContext) }
@@ -79,7 +79,6 @@ class AppContainer(context: Context) {
             novelDao = novelDao,
             chapterDao = chapterDao,
             readProgressDao = readProgressDao,
-            outlineNodeDao = outlineNodeDao,
             graphDao = graphDao,
             generatedNameDao = generatedNameDao,
             writingStatDao = writingStatDao,

@@ -331,7 +331,6 @@ private fun EditorSymbolKey(symbol: EditorSymbol, onSymbol: (EditorSymbol) -> Un
 internal fun EditorQuickAction.icon(): ImageVector = when (this) {
     EditorQuickAction.NameGen -> Icons.Filled.AutoFixHigh
     EditorQuickAction.Reader -> Icons.Filled.MenuBook
-    EditorQuickAction.Outline -> Icons.AutoMirrored.Filled.List
     EditorQuickAction.Graph -> Icons.Filled.Hub
     EditorQuickAction.NewChapter -> Icons.Filled.Add
     EditorQuickAction.CopyAll -> Icons.Filled.ContentCopy
@@ -351,7 +350,6 @@ internal fun EditorQuickAction.icon(): ImageVector = when (this) {
 internal fun EditorQuickAction.labelRes(): Int = when (this) {
     EditorQuickAction.NameGen -> R.string.editor_more_name_gen
     EditorQuickAction.Reader -> R.string.editor_quick_reader
-    EditorQuickAction.Outline -> R.string.editor_quick_outline
     EditorQuickAction.Graph -> R.string.editor_quick_graph
     EditorQuickAction.NewChapter -> R.string.editor_quick_new_chapter
     EditorQuickAction.CopyAll -> R.string.editor_quick_copy_all

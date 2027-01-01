@@ -5,7 +5,6 @@ import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
-import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import kotlinx.serialization.Serializable
@@ -37,7 +36,6 @@ data class SyncNovel(
     val touchedAt: Long,
     val chapters: List<SyncChapterRow> = emptyList(),
     val progress: SyncProgressRow? = null,
-    val outlineNodes: List<SyncOutlineRow> = emptyList(),
     val graphNodes: List<SyncGraphNodeRow> = emptyList(),
     val graphEdges: List<SyncGraphEdgeRow> = emptyList(),
 ) {
@@ -77,19 +75,6 @@ data class SyncChapterRow(
 data class SyncProgressRow(
     val chapterId: Long,
     val paragraphIndex: Int,
-    val updatedAt: Long,
-)
-
-@Serializable
-data class SyncOutlineRow(
-    val id: Long,
-    val parentId: Long? = null,
-    val title: String,
-    val summary: String = "",
-    val rank: String,
-    val chapterId: Long? = null,
-    val collapsed: Boolean = false,
-    val createdAt: Long,
     val updatedAt: Long,
 )
 
@@ -195,36 +180,6 @@ internal fun SyncProgressRow.toEntity(novelId: Long, chapterId: Long) = ReadProg
     novelId = novelId,
     chapterId = chapterId,
     paragraphIndex = paragraphIndex,
-    updatedAt = updatedAt,
-)
-
-internal fun OutlineNodeEntity.toRow() = SyncOutlineRow(
-    id = id,
-    parentId = parentId,
-    title = title,
-    summary = summary,
-    rank = rank,
-    chapterId = chapterId,
-    collapsed = collapsed,
-    createdAt = createdAt,
-    updatedAt = updatedAt,
-)
-
-internal fun SyncOutlineRow.toEntity(
-    novelId: Long,
-    id: Long = this.id,
-    parentId: Long? = this.parentId,
-    chapterId: Long? = this.chapterId,
-) = OutlineNodeEntity(
-    id = id,
-    novelId = novelId,
-    parentId = parentId,
-    title = title,
-    summary = summary,
-    rank = rank,
-    chapterId = chapterId,
-    collapsed = collapsed,
-    createdAt = createdAt,
     updatedAt = updatedAt,
 )
 

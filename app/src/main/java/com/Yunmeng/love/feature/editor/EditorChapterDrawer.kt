@@ -9,11 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,7 +27,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,7 +49,12 @@ import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuCompactTopBar
 import com.Yunmeng.love.ui.statusBarKeepHeight
 
-/** 目录里一行章节的高度：拖动让位的步长直接取自实测行高，所以这里只定排版。 */
+/**
+ * 目录里一行章节的最小行高。
+ *
+ * 章节名允许折行，实际行高由文字行数撑开，这里只兜住一行的情况；
+ * 拖动让位的步长取实测行高（`hit.size`），所以不再需要给每行定死高度。
+ */
 private val ChapterRowHeight = 52.dp
 
 /**
@@ -70,12 +75,12 @@ fun EditorChapterDrawer(
     onDeleteChapter: (ChapterEntity) -> Unit,
     onMoveChapter: (fromIndex: Int, toIndex: Int) -> Unit,
     onNewChapter: () -> Unit,
-    onOpenOutline: () -> Unit,
-    onOpenGraph: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
+    // 最后一行章节下面留出系统导航条的高度，末尾那道光带不压在导航条上
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 状态栏那一条的高度：隐藏开关只把时间、电量这些信息隐掉，高度留着，
     // 书名行照旧从状态栏下面开始，和章节编辑器顶栏保持同一条基线
     val statusBarTop = statusBarKeepHeight()
@@ -90,9 +95,13 @@ fun EditorChapterDrawer(
     fun indexAtPointer(y: Float): Int {
         val items = listState.layoutInfo.visibleItemsInfo
         if (items.isEmpty()) return -1
-        items.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let { return it.index }
+        // 列表末尾那道光带也是一个 item，落位要夹回真实的章节下标
+        items.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let {
+            return it.index.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+        }
         // 指针越过首行/末行时贴边落位，避免拖出列表就丢掉目标
-        return if (y < items.first().offset) items.first().index else items.last().index
+        val edge = if (y < items.first().offset) items.first().index else items.last().index
+        return edge.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
     }
 
     fun resetDrag() {
@@ -189,13 +198,15 @@ fun EditorChapterDrawer(
                             onDragCancel = { resetDrag() },
                         )
                     },
-                contentPadding = PaddingValues(bottom = 8.dp),
+                contentPadding = PaddingValues(bottom = navBarBottom),
             ) {
                 itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     ChapterDirectoryRow(
                         chapter = chapter,
                         isCurrent = chapter.id == currentChapterId,
                         isDragging = index == draggingIndex,
+                        // 最底一章下沿要有一道和书名行同款的 8dp 分界阴影，只有末行带投影
+                        isLast = index == chapters.lastIndex,
                         // 位移与让位都在绘制阶段算，拖动过程中不触发重组
                         dragTranslationProvider = {
                             when {
@@ -210,40 +221,7 @@ fun EditorChapterDrawer(
                         onDelete = { onDeleteChapter(chapter) },
                     )
                 }
-            }
-        }
 
-        // 目录列表最底一章下面也要有那道分界阴影，做法和书名行完全同源：把底部操作区做成一块
-        // 不透明的 surface 同色条带，带同样的 8dp shadowElevation，并压在列表之上（列表仍是
-        // zIndex(-1f)，所以永远先画）。向上溢出的投影落在最后一个章节行的下沿，观感就和书名行
-        // 往下投到列表首行一致；向下溢出的那截被面板边界裁掉，抽屉底边不会多出横线。
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .zIndex(1f),
-            shape = RectangleShape,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    TextButton(onClick = onOpenOutline, modifier = Modifier.weight(1f)) {
-                        Text(text = stringResource(R.string.outline_entry), style = MaterialTheme.typography.labelLarge)
-                    }
-                    TextButton(onClick = onOpenGraph, modifier = Modifier.weight(1f)) {
-                        Text(text = stringResource(R.string.graph_entry), style = MaterialTheme.typography.labelLarge)
-                    }
-                }
             }
         }
     }
@@ -259,6 +237,7 @@ private fun ChapterDirectoryRow(
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
+    isLast: Boolean,
     dragTranslationProvider: () -> Float,
     onClick: () -> Unit,
     onDelete: () -> Unit,
@@ -266,7 +245,8 @@ private fun ChapterDirectoryRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(ChapterRowHeight)
+            // 只定下限：章节名折行时行高跟着文字涨，分割线不会压到第二行上
+            .heightIn(min = ChapterRowHeight)
             .zIndex(if (isDragging) 1f else 0f)
             .graphicsLayer {
                 translationY = dragTranslationProvider()
@@ -279,13 +259,18 @@ private fun ChapterDirectoryRow(
         } else {
             MaterialTheme.colorScheme.surface
         },
+        // 末行底部那道 8dp 阴影：与书名行底部、编辑器顶栏底部用的是同一个参数，
+        // 阴影从这一行下沿往下投到列表的空白处，章节不满一屏时也照样贴在这一行下面。
+        // 空目录没有行，自然也就不会在空态提示上多出一道孤立阴影。
         tonalElevation = 0.dp,
+        shadowElevation = if (isLast) 8.dp else 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    // 与分割线合起来正好是一行的高度；文字折行时这行自己往下长
+                    .heightIn(min = ChapterRowHeight - 1.dp)
                     .clickable(onClick = onClick)
                     .padding(start = 16.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -298,9 +283,13 @@ private fun ChapterDirectoryRow(
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
-                    maxLines = 1,
+                    // 长章节名折行显示，不再一行就砍断；行高由文字行数撑开
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 9.dp)
+                        .padding(end = 4.dp),
                 )
                 Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = onDelete) {

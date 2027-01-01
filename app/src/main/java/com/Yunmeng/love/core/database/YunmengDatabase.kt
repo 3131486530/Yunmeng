@@ -10,7 +10,6 @@ import com.Yunmeng.love.core.database.dao.ChapterDao
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.NovelDao
-import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
@@ -19,7 +18,6 @@ import com.Yunmeng.love.core.database.entity.GeneratedNameEntity
 import com.Yunmeng.love.core.database.entity.GraphEdgeEntity
 import com.Yunmeng.love.core.database.entity.GraphNodeEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
-import com.Yunmeng.love.core.database.entity.OutlineNodeEntity
 import com.Yunmeng.love.core.database.entity.ReadProgressEntity
 import com.Yunmeng.love.core.database.entity.WritingStatEntity
 import com.Yunmeng.love.core.database.entity.TranslationCacheEntity
@@ -34,12 +32,11 @@ import androidx.sqlite.execSQL
         ReadProgressEntity::class,
         GeneratedNameEntity::class,
         WritingStatEntity::class,
-        OutlineNodeEntity::class,
         GraphNodeEntity::class,
         GraphEdgeEntity::class,
         TranslationCacheEntity::class,
 ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class YunmengDatabase : RoomDatabase() {
@@ -56,7 +53,6 @@ abstract class YunmengDatabase : RoomDatabase() {
 
     abstract fun writingStatDao(): WritingStatDao
 
-    abstract fun outlineNodeDao(): OutlineNodeDao
     abstract fun graphDao(): GraphDao
 
     companion object {
@@ -244,6 +240,18 @@ abstract class YunmengDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 -> v10：删掉大纲表。
+         *
+         * 大纲功能整体下线，节点数据留在库里也是死数据，直接随库升级丢掉；
+         * 白板/图谱表继续保留。旧库升级与全新安装走的是两条路，这里用 IF EXISTS 兜住。
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("DROP TABLE IF EXISTS `outline_nodes`")
+            }
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -269,6 +277,7 @@ abstract class YunmengDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
                 .build()
     }

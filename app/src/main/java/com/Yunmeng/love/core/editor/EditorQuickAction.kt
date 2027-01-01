@@ -9,7 +9,6 @@ package com.Yunmeng.love.core.editor
 enum class EditorQuickAction(val key: String) {
     NameGen("name_gen"),
     Reader("reader"),
-    Outline("outline"),
     Graph("graph"),
     NewChapter("new_chapter"),
     CopyAll("copy_all"),
@@ -26,9 +25,9 @@ enum class EditorQuickAction(val key: String) {
     ;
 
     companion object {
-        /** 未配置时的默认组合：覆盖取名、阅读、大纲、白板、新建章节、复制全文。 */
+        /** 未配置时的默认组合：覆盖取名、阅读、白板、新建章节、复制全文。 */
         val DEFAULT_ORDER: List<EditorQuickAction> =
-            listOf(NameGen, Reader, Outline, Graph, NewChapter, CopyAll)
+            listOf(NameGen, Reader, Graph, NewChapter, CopyAll)
 
         fun fromKey(key: String): EditorQuickAction? = EditorQuickAction.entries.firstOrNull { it.key == key }
 

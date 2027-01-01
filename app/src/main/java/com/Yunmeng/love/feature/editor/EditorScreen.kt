@@ -150,6 +150,7 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.editor.EditorCursorStore
+import com.Yunmeng.love.core.editor.EditorLastChapterStore
 import com.Yunmeng.love.core.editor.EditorDialogueColor
 import com.Yunmeng.love.core.editor.EditorDisplayTransformation
 import com.Yunmeng.love.core.editor.EditorFontCatalog
@@ -248,7 +249,6 @@ fun EditorScreen(
     chapterId: Long,
     onBack: () -> Unit,
     onReadChapter: () -> Unit,
-    onOpenOutline: () -> Unit = {},
     onOpenGraph: () -> Unit = {},
     onOpenChapter: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -294,6 +294,7 @@ fun EditorScreen(
     val editorPreferences = remember(application) { EditorPreferences(application) }
     val paragraphPreferences = remember(application) { ParagraphFormatPreferences(application) }
     val cursorStore = remember(application) { EditorCursorStore(application) }
+    val lastChapterStore = remember(application) { EditorLastChapterStore(application) }
     val editorStyle by editorPreferences.style.collectAsStateWithLifecycle(initialValue = EditorStyle())
     val paragraphSettings by paragraphPreferences.settings
         .collectAsStateWithLifecycle(initialValue = ParagraphFormatSettings())
@@ -408,6 +409,13 @@ fun EditorScreen(
     val settledWordCount = remember(chapter?.id, chapter?.wordCount) { chapter?.wordCount }
     val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
 
+    // 记住这部作品最后编辑的章节：从书架点开作品时直接落回这一章，而不是每次都回到第一章。
+    // 等章节实体真正读出来再记，避免路由里带了个已删的 id 也把记录写脏。
+    LaunchedEffect(chapter?.id) {
+        val current = chapter ?: return@LaunchedEffect
+        lastChapterStore.save(current.novelId, current.id)
+    }
+
     // 上次退出的光标位置决定进页后落到哪里，读一次就够。
     // 用路由里的 chapterId 直接读，不等章节实体落地。
     val savedPosition by produceState<EditorReadingPosition?>(null, chapterId) {
@@ -517,7 +525,6 @@ fun EditorScreen(
         when (action) {
             EditorQuickAction.NameGen -> showNameGen = true
             EditorQuickAction.Reader -> onReadChapter()
-            EditorQuickAction.Outline -> onOpenOutline()
             EditorQuickAction.Graph -> onOpenGraph()
             EditorQuickAction.NewChapter -> viewModel.createChapter(onCreated = onOpenChapter)
             EditorQuickAction.CopyAll -> {
@@ -604,14 +611,6 @@ fun EditorScreen(
                     onNewChapter = {
                         scope.launch { drawerState.close() }
                         viewModel.createChapter(onCreated = onOpenChapter)
-                    },
-                    onOpenOutline = {
-                        scope.launch { drawerState.close() }
-                        onOpenOutline()
-                    },
-                    onOpenGraph = {
-                        scope.launch { drawerState.close() }
-                        onOpenGraph()
                     },
                     // 面板底铺到屏幕顶，内容只避开状态栏那一条：书名行和章节编辑器顶栏同一基线。
                     // 用固定高度而不是 windowInsetsPadding，隐藏状态栏图标后 insets 归零时书名行不会顶到屏幕边。
@@ -1028,7 +1027,8 @@ fun EditorScreen(
                         .onFocusChanged { focus -> if (!focus.isFocused) viewModel.commitTitle() },
                     textStyle = titleTextStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    lineLimits = TextFieldLineLimits.SingleLine,
+                    // 章节名不再限制单行：长标题自己折行显示，最多铺到五行，正文区照常往下顺延
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
                 )
             }
             // 正文编辑区整块下沉成独立组件：正文输入法、自绘光标、行间线条、底栏与滚动条

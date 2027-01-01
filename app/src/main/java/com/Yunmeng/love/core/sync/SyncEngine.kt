@@ -5,7 +5,6 @@ import com.Yunmeng.love.core.database.dao.readChapterContent
 import com.Yunmeng.love.core.database.dao.GeneratedNameDao
 import com.Yunmeng.love.core.database.dao.GraphDao
 import com.Yunmeng.love.core.database.dao.NovelDao
-import com.Yunmeng.love.core.database.dao.OutlineNodeDao
 import com.Yunmeng.love.core.database.dao.ReadProgressDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import kotlinx.coroutines.flow.first
@@ -22,7 +21,6 @@ class SyncEngine(
     private val novelDao: NovelDao,
     private val chapterDao: ChapterDao,
     private val readProgressDao: ReadProgressDao,
-    private val outlineNodeDao: OutlineNodeDao,
     private val graphDao: GraphDao,
     private val generatedNameDao: GeneratedNameDao,
     private val writingStatDao: WritingStatDao,
@@ -52,14 +50,12 @@ class SyncEngine(
             val chapters = chapterDao.listByNovel(novel.id).map { meta ->
                 meta.copy(content = chapterDao.readChapterContent(meta.id))
             }
-            val outline = outlineNodeDao.listByNovel(novel.id)
             val nodes = graphDao.listNodes(novel.id)
             val edges = graphDao.observeEdges(novel.id).first()
             val progress = readProgressDao.find(novel.id)
             val touchedAt = maxOf(
                 novel.updatedAt,
                 chapters.maxOfOrNull { it.updatedAt } ?: 0L,
-                outline.maxOfOrNull { it.updatedAt } ?: 0L,
                 nodes.maxOfOrNull { it.updatedAt } ?: 0L,
                 progress?.updatedAt ?: 0L,
             )
@@ -68,7 +64,6 @@ class SyncEngine(
                 touchedAt = touchedAt,
                 chapters = chapters.map { it.toRow() },
                 progress = progress?.toRow(),
-                outlineNodes = outline.map { it.toRow() },
                 graphNodes = nodes.map { it.toRow() },
                 graphEdges = edges.map { it.toRow() },
             )
@@ -211,7 +206,6 @@ class SyncEngine(
             sameNovel -> {
                 val target = existing!!.id
                 chapterDao.deleteByNovel(target)
-                outlineNodeDao.deleteByNovel(target)
                 graphDao.deleteNodesByNovel(target)
                 graphDao.deleteEdgesByNovel(target)
                 readProgressDao.delete(target)
@@ -235,24 +229,6 @@ class SyncEngine(
             if (id != 0L && occupied != null) chapterDao.deleteBlocks(id)
             val inserted = chapterDao.upsert(chapter.toEntity(novelId = novelId, id = id))
             chapterIdMap[chapter.id] = inserted
-        }
-
-        val outlineIdMap = HashMap<Long, Long>()
-        source.outlineNodes.forEach { node ->
-            val chapterId = node.chapterId?.let { chapterIdMap[it] ?: it }
-            val occupied = outlineNodeDao.findById(node.id)
-            val id = if (keepIds && (occupied == null || occupied.novelId == novelId)) node.id else 0L
-            val inserted = outlineNodeDao.insertReturningId(
-                node.toEntity(novelId = novelId, id = id, parentId = null, chapterId = chapterId),
-            )
-            outlineIdMap[node.id] = inserted
-        }
-        // 父指针等全部节点落库后再连，避免父节点排在子节点之后时丢层级。
-        source.outlineNodes.forEach { node ->
-            val parentId = node.parentId?.let { outlineIdMap[it] } ?: return@forEach
-            val targetId = outlineIdMap[node.id] ?: return@forEach
-            val current = outlineNodeDao.findById(targetId) ?: return@forEach
-            outlineNodeDao.update(current.copy(parentId = parentId))
         }
 
         val nodeIdMap = HashMap<Long, Long>()

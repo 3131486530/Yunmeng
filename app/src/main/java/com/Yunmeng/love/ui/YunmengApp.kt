@@ -62,7 +62,6 @@ import com.Yunmeng.love.feature.kakuyomu.KakuyomuTagWorksScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventDetailScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuUserEventsScreen
 import com.Yunmeng.love.feature.kakuyomu.KakuyomuWorkScreen
-import com.Yunmeng.love.feature.outline.OutlineScreen
 import com.Yunmeng.love.feature.reader.ReaderScreen
 import com.Yunmeng.love.feature.reader.ReadingScreen
 import com.Yunmeng.love.feature.recycle.RecycleBinScreen
@@ -480,18 +479,7 @@ fun YunmengApp() {
                         onOpenChapter = { chapterId ->
                             backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
                         },
-                        onOpenOutline = { backStack.add(Route.Outline(novelId = novelId)) },
                         onOpenGraph = { backStack.add(Route.Graph(novelId = novelId)) },
-                    )
-                }
-                entry<Route.Outline>(clazzContentKey = { it.toString() }) { key ->
-                    val novelId = key.novelId ?: 0L
-                    OutlineScreen(
-                        novelId = novelId,
-                        onBack = { backStack.popRoute() },
-                        onOpenChapter = { chapterId ->
-                            backStack.add(Route.Editor(novelId = novelId, chapterId = chapterId))
-                        },
                     )
                 }
                 entry<Route.Graph>(clazzContentKey = { it.toString() }) { key ->
@@ -513,10 +501,6 @@ fun YunmengApp() {
                             val readingNovelId = key.novelId ?: 0L
                             val readingChapterId = key.chapterId ?: 0L
                             backStack.add(Route.Reader(readingNovelId, readingChapterId))
-                        },
-                        onOpenOutline = {
-                            val outlineNovelId = key.novelId ?: 0L
-                            backStack.add(Route.Outline(outlineNovelId))
                         },
                         onOpenGraph = {
                             val graphNovelId = key.novelId
@@ -605,7 +589,6 @@ private fun NavKey.pageLabel(): String = when (this) {
     is Route.KakuyomuPublication -> "书籍详情"
     is Route.Reader, is Route.ReaderHome -> "阅读器正文"
     is Route.Writer, is Route.Workspace, is Route.NovelEntry -> "写作台"
-    is Route.Outline -> "大纲"
     is Route.Graph -> "图谱"
     is Route.Editor -> "编辑器"
     is Route.Search -> "搜索"
