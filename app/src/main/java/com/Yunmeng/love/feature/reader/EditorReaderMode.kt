@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -295,6 +296,13 @@ fun EditorReaderPagedBody(
      * 正文区留空等后台结果上屏，页脚照旧出。
      */
     deferStyled: Boolean = false,
+    /**
+     * 首屏快分页：这一章还没排过版时，先在前台只排前面几页让正文立刻出字，整章随后在后台补上。
+     *
+     * 只在「落点确定是第 0 页」时打开：续读页码、跨章回翻末页、老进度的段落定位都依赖完整页数，
+     * 仍然等整章排完再上屏，不会先闪第一页再跳到记住的那一页。
+     */
+    allowHeadPages: Boolean = false,
     footer: @Composable (pageIndex: Int, pageCount: Int) -> Unit,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
@@ -358,12 +366,29 @@ fun EditorReaderPagedBody(
         val measuredContentHash = remember { intArrayOf(Int.MIN_VALUE) }
         val applicationContext = LocalContext.current.applicationContext
         val cacheHit = remember(paginationKey) { ReaderPageCache.get(paginationKey) }
-        // 整章测量搬到后台线程：只有「换到一章没排过的长章」才走后台，
+        // 首屏先出前几页：没缓存过这一章时，前台只量文本前缀就把第一屏排出来，
+        // 整章交给后台补。页边界是真实断行算的，跟整章排版的前几页一致，
+        // 整章补上来时当前页不用重新定位，读者也看不出页数变多了。
+        val headPages = remember(paginationKey) {
+            if (cacheHit != null || !allowHeadPages) {
+                null
+            } else {
+                ReaderPaginator.paginateHead(
+                    text = styledChapter,
+                    measurer = measurer,
+                    style = bodyStyle,
+                    widthPx = textWidthPx,
+                    heightPx = textHeightPx,
+                    layoutDirection = layoutDirection,
+                )
+            }
+        }
+        // 整章测量搬到后台线程：换到一章没排过的长章、或者首屏已经先出了页，都不占这一帧。
         // 同一章因为页高、字号、边距变化而重排仍然当场排——行表缓存基本都命中，
         // 重切页是微秒级，改成后台反而会让正文区先空几帧。
         val measureOffMain = cacheHit == null &&
-            styledChapter.length > READER_DEFERRED_PAGINATION_CHARS &&
-            measuredContentHash[0] != contentHash
+            measuredContentHash[0] != contentHash &&
+            (headPages != null || styledChapter.length > READER_DEFERRED_PAGINATION_CHARS)
         val immediatePages = remember(paginationKey) {
             cacheHit ?: if (measureOffMain) {
                 null
@@ -385,7 +410,8 @@ fun EditorReaderPagedBody(
         var backgroundPages by remember(paginationKey) {
             mutableStateOf<List<ReaderPage>?>(null)
         }
-        val paginated: List<ReaderPage>? = immediatePages ?: backgroundPages
+        // 首屏页先顶上去，整章在后台补：完整结果一到就整份换掉，首屏那几页的边界与它一致。
+        val paginated: List<ReaderPage>? = immediatePages ?: backgroundPages ?: headPages
         LaunchedEffect(paginationKey) {
             if (immediatePages != null) return@LaunchedEffect
             // 长章整章测量在后台线程完成，主线程这一帧不被逐字断行占住，返回后只按页高切页上屏。
@@ -431,7 +457,17 @@ fun EditorReaderPagedBody(
             }
         }
         // 手势回调只取最新这一份：手势本身不必随翻页重建，省掉每次翻页重装一次 pointerInput。
-        val currentOnRequestPage by rememberUpdatedState(onRequestPage)
+        // 首屏只排了前几页时，向后越界不代表这一章真到头（整章还在后台排）：这一小段时间里
+        // 先不往下一章翻，免得「这一章还有几十页」被当成末页直接跳走。
+        val headOnly = headPages != null && paginated === headPages
+        val guardedPageRequest: (Int) -> Unit = { delta ->
+            if (headOnly && delta > 0 && currentPageIndex >= pageList.lastIndex) {
+                Unit
+            } else {
+                onRequestPage(delta)
+            }
+        }
+        val currentPageRequest by rememberUpdatedState(guardedPageRequest)
         val currentOnTapBody by rememberUpdatedState(onTapBody)
 
         Column(
@@ -451,8 +487,8 @@ fun EditorReaderPagedBody(
                             val width = size.width.toFloat()
                             if (width <= 0f) return@detectTapGestures
                             when {
-                                offset.x < width / 3f -> currentOnRequestPage(-1)
-                                offset.x > width * 2f / 3f -> currentOnRequestPage(1)
+                                offset.x < width / 3f -> currentPageRequest(-1)
+                                offset.x > width * 2f / 3f -> currentPageRequest(1)
                                 else -> currentOnTapBody()
                             }
                         }
@@ -479,7 +515,11 @@ fun EditorReaderPagedBody(
                     )
                 }
             }
-            footer(currentPageIndex, pageList.size)
+            // 页脚高度恒定占住：首屏还在后台补整章时页数不可信，页码先不画，
+            // 免得「1/3」下一秒跳成「1/87」；正文可用高度也保持不变，不触发重新分页。
+            Box(modifier = Modifier.fillMaxWidth().height(footerHeight)) {
+                if (!headOnly) footer(currentPageIndex, pageList.size)
+            }
         }
         overlay?.invoke(this)
     }

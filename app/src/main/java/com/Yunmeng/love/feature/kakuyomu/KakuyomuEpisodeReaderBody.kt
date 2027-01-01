@@ -80,6 +80,11 @@ internal fun EpisodeReaderBody(
         // 页码由正文组件自己读：翻页只重组正文，这一层不跟着重跑。
         pageIndexProvider = { session.pageIndex },
         emptyText = stringResource(R.string.reader_chapter_empty),
+        // 首屏快分页只在落点确定是第一页时打开：跨话回翻上一话要停末页、续读要落回记住的页码，
+        // 这两种都依赖完整页数，仍旧等整话排完再上屏。
+        allowHeadPages = !session.isReady(episodeId) &&
+            session.entryIntent != ReadingEntry.LastPage &&
+            (session.entryIntent == ReadingEntry.FirstPage || session.restoredPage == null),
         onPaginated = { paginated ->
             session.onPaginated(episodeId, paginated)
             if (session.pages.isNotEmpty()) {

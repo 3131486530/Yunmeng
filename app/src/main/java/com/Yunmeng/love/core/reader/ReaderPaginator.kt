@@ -207,6 +207,65 @@ object ReaderPaginator {
         return cutPages(raw, metrics, heightPx)
     }
 
+    /** 首屏先排的页数：够第一眼看到正文、再顺手翻一两下，剩下的交给后台补。 */
+    private const val READER_HEAD_PAGES = 3
+
+    /** 首屏前缀测量的起始预算：一两页正文通常就在这个量级。 */
+    private const val READER_HEAD_START_CHARS = 2_400
+
+    /** 前缀测量最多加到这么多字：再往上主线程等得就不划算了，剩下的交给后台。 */
+    private const val READER_HEAD_MAX_CHARS = 16_000
+
+    /**
+     * 只排前面几页：没缓存过的章第一次上屏时，先在前台把第一屏排出来，整章留给后台补。
+     *
+     * 整章测量是进页那一帧的主要成本——两万字量级压在主线程上要十几毫秒，而用户第一眼只看得到
+     * 第一页。这里只量文本前缀，页边界仍是真实断行算出来的：贪心断行只依赖「当前行起始位置之后
+     * 的内容」，前缀截断只影响最后一行，所以前几页的边界跟整章排版完全一致，整章补上来时
+     * 当前页不需要重新定位，也不会先闪一页再跳到记住的那一页。
+     *
+     * 只返回「后面还有正文」的页：前缀被截断时最后一页的结束位置不可信，不能拿去上屏。
+     * 一页都确认不出来（整章本来就一页）就返回 null，调用方回退到整章排版，行为与以前一样。
+     *
+     * 前缀行表不写 [ReaderLineCache]：它是「前 2400 字」的行表，不是整章的行表，
+     * 写进去只会把真正有用的整章行表挤掉。
+     */
+    fun paginateHead(
+        text: AnnotatedString,
+        measurer: TextMeasurer,
+        style: TextStyle,
+        widthPx: Int,
+        heightPx: Int,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        maxPages: Int = READER_HEAD_PAGES,
+    ): List<ReaderPage>? {
+        val raw = text.text
+        if (raw.isEmpty() || widthPx <= 0 || heightPx <= 0 || maxPages <= 0) return null
+        val limit = minOf(raw.length, READER_HEAD_MAX_CHARS)
+        var budget = minOf(limit, READER_HEAD_START_CHARS)
+        while (true) {
+            val prefix = text.subSequence(0, budget)
+            val layout = measurer.measure(
+                text = prefix,
+                style = style,
+                constraints = Constraints(maxWidth = widthPx),
+                layoutDirection = layoutDirection,
+                skipCache = true,
+            )
+            val metrics = ReaderLineMetrics.from(layout, paragraphStartsOf(prefix.text))
+            val confirmed = if (metrics.lineCount <= 0) {
+                emptyList()
+            } else {
+                // 结束位置正好是前缀末尾的那一页可能是被截断的，丢掉。
+                cutPages(prefix.text, metrics, heightPx).filter { it.endOffset < budget }
+            }
+            if (confirmed.size >= maxPages || budget >= limit) {
+                return confirmed.take(maxPages).ifEmpty { null }
+            }
+            budget = minOf(limit, budget * 2)
+        }
+    }
+
     /**
      * 后台整章排版：把「一次完整测量」挪出主线程，主线程只拿行表按页高切页。
      *

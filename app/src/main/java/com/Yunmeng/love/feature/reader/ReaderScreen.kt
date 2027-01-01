@@ -577,6 +577,14 @@ fun ReadingScreen(
         session.settle(targetIndex)
     }
 
+    // 首屏快分页只在「落点确定是这一章第 0 页」时打开：续读页码、跨章回翻末页、老进度的
+    // 段落定位都依赖完整页数，仍旧等整章排完再上屏；这一章已经分过页（改字号、边距导致的重排）
+    // 也走完整排版，不会先闪第 1 页再跳回原来那一页。
+    val restoreStartsAtFirst = session.restoredPage == null && restoreIndex <= 0
+    val allowHeadPages = !session.isReady(paginationChapterId) &&
+        (session.entryIntent == ReadingEntry.FirstPage ||
+            (session.entryIntent == ReadingEntry.Restore && restoreStartsAtFirst))
+
     val headerNovelTitle = novel?.title.orEmpty()
     val headerChapterTitle = currentChapter?.title.orEmpty()
     val headerUntitled = stringResource(R.string.novel_untitled)
@@ -610,6 +618,8 @@ fun ReadingScreen(
                     onPaginated = { paginated -> session.onPaginated(paginationChapterId, paginated) },
                     paginationContentKey = paginationChapterId,
                     onMeasureSpec = { spec -> measureSpec = spec },
+                    // 首屏先出前几页：整章随后在后台补，进页那一帧不再等整章测量。
+                    allowHeadPages = allowHeadPages,
                     onRequestPage = { delta -> goPage(delta) },
                     onTapBody = { chromeVisible = !chromeVisible },
                     horizontalPadding = style.horizontalPaddingDp.dp,
