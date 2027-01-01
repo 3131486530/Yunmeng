@@ -17,6 +17,17 @@ import com.Yunmeng.love.core.editor.EditorDisplayTransformation
  */
 object ReaderDisplayText {
 
+    /**
+     * 整章显示层结果：[displayText] 是插好缩进与空行的展示文本，[styled] 是在展示坐标上套好
+     * 句首放大与对话高亮的带样式文本，[paragraphStarts] 是展示文本里每段的起始字符偏移。
+     * 三者必须来自同一次扫描，否则按段落定位与实际排版会错位。
+     */
+    class StyledChapter(
+        val displayText: String,
+        val styled: AnnotatedString,
+        val paragraphStarts: IntArray,
+    )
+
     /** 生成阅读页展示文本：段首缩进与自动空一行。 */
     fun displayTextOf(
         source: String,
@@ -88,5 +99,78 @@ object ReaderDisplayText {
             }
         }
         return builder.toAnnotatedString()
+    }
+
+    /**
+     * 一次扫描同时产出展示文本、带样式文本与段落起点。
+     *
+     * 阅读页进页只需要这三样东西，而它们本来就出自同一次全文扫描：
+     * 以前先 [displayTextOf] 扫一遍拿展示文本、再 [styleOf] 扫一遍套样式、最后再单独数一遍段落起点，
+     * 长章节等于把整章多走了两遍。这里把三件事合成一次 [EditorDisplayTransformation.scanLayoutAndStyles]，
+     * 段落起点随展示文本顺路收集，返回结果与分别调用逐项一致。
+     */
+    fun buildStyledChapter(
+        source: String,
+        indentChars: Int,
+        sentenceLeadStyle: SpanStyle?,
+        dialogueColor: Color,
+        autoBlankLine: Boolean = false,
+    ): StyledChapter {
+        if (source.isEmpty()) {
+            return StyledChapter(
+                displayText = "",
+                styled = AnnotatedString(""),
+                paragraphStarts = intArrayOf(0),
+            )
+        }
+        val collectDialogue = dialogueColor != Color.Unspecified
+        val scan = EditorDisplayTransformation.scanLayoutAndStyles(
+            source = source,
+            indentChars = indentChars,
+            autoBlankLine = autoBlankLine,
+            collectLeads = sentenceLeadStyle != null,
+            collectDialogue = collectDialogue,
+            includeTrailingParagraph = false,
+        )
+        val layout = scan.layout
+        // 插入点为空时直接复用原字符串，不做任何复制。
+        val displayText = if (layout.insertCount == 0) source else layout.render(source)
+        val builder = AnnotatedString.Builder(displayText)
+        fun displayOffset(sourcePosition: Int): Int = layout.map(sourcePosition)
+        if (sentenceLeadStyle != null) {
+            val leads = scan.sentenceLeads
+            var applied = 0
+            for (leadPosition in leads) {
+                if (applied >= EditorDisplayTransformation.MAX_SENTENCE_LEADS) break
+                val leadStart = displayOffset(leadPosition)
+                val leadEnd = displayOffset(leadPosition + 1)
+                if (leadEnd > leadStart && leadEnd <= displayText.length) {
+                    builder.addStyle(sentenceLeadStyle, leadStart, leadEnd)
+                    applied++
+                }
+            }
+        }
+        if (collectDialogue) {
+            val pairs = scan.dialogueRanges
+            // 对话色只有一种，样式建一次复用
+            val dialogueStyle = SpanStyle(color = dialogueColor)
+            var applied = 0
+            var pairIndex = 0
+            while (pairIndex + 1 < pairs.size &&
+                applied < EditorDisplayTransformation.MAX_DIALOGUE_RANGES) {
+                val start = displayOffset(pairs[pairIndex])
+                val endExclusive = displayOffset(pairs[pairIndex + 1] + 1)
+                if (endExclusive > start && endExclusive <= displayText.length) {
+                    builder.addStyle(dialogueStyle, start, endExclusive)
+                    applied++
+                }
+                pairIndex += 2
+            }
+        }
+        return StyledChapter(
+            displayText = displayText,
+            styled = builder.toAnnotatedString(),
+            paragraphStarts = ReaderPaginator.paragraphStartsOf(displayText),
+        )
     }
 }

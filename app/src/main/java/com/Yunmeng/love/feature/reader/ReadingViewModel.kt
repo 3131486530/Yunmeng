@@ -70,6 +70,52 @@ class ReadingViewModel(
         )
 
     /**
+     * 相邻章正文预取。
+     *
+     * 换章时界面真正要等的只有两件事：把这一章正文从数据库读出来、按整章建排版。
+     * 后者省不掉，前者可以提前做——当前章读完后就在后台按顺序读下一章，翻页时正文已经在手里。
+     * 只留最近几章、超长章节不缓存，避免整本书的正文常驻内存。
+     */
+    private val prefetchedText = object : LinkedHashMap<Long, String>(4, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Long, String>,
+        ): Boolean = size > PREFETCHED_CHAPTER_LIMIT
+    }
+
+    private val prefetching = HashSet<Long>()
+
+    private fun prefetchedTextOf(chapterId: Long): String? = synchronized(prefetchedText) {
+        prefetchedText[chapterId]
+    }
+
+    private fun rememberPrefetchedText(chapterId: Long, text: String) {
+        if (text.length > MAX_PREFETCHED_CHARS) return
+        synchronized(prefetchedText) { prefetchedText[chapterId] = text }
+    }
+
+    private fun prefetchNextOf(chapterId: Long) {
+        val list = chapters.value
+        if (list.isEmpty()) return
+        val index = list.indexOfFirst { it.id == chapterId }
+        if (index < 0) return
+        // 阅读是顺着往下走的，只预取下一章；回翻上一章命中缓存的概率本来就不高。
+        prefetchChapterText(list.getOrNull(index + 1)?.id)
+    }
+
+    private fun prefetchChapterText(chapterId: Long?) {
+        if (chapterId == null || prefetchedTextOf(chapterId) != null) return
+        val started = synchronized(prefetching) { prefetching.add(chapterId) }
+        if (!started) return
+        viewModelScope.launch {
+            try {
+                rememberPrefetchedText(chapterId, chapterDao.readChapterContent(chapterId))
+            } finally {
+                synchronized(prefetching) { prefetching.remove(chapterId) }
+            }
+        }
+    }
+
+    /**
      * 当前章节正文，与章节 id 绑定返回。
      *
      * 带上 id 是为了让界面判断「这段正文属于哪一章」：换章时正文还没读回来之前，
@@ -81,7 +127,14 @@ class ReadingViewModel(
                 if (chapter == null) {
                     null to ""
                 } else {
-                    chapter.id to chapterDao.readChapterContent(chapter.id)
+                    // 预取命中就不必再读库：连续阅读翻到下一章时，读库这一段等待已经没有了。
+                    val cached = prefetchedTextOf(chapter.id)
+                    val text = cached ?: chapterDao.readChapterContent(chapter.id).also { loaded ->
+                        rememberPrefetchedText(chapter.id, loaded)
+                    }
+                    // 当前章正文就绪后顺手把下一章读到内存里，供下一次翻页直接用。
+                    prefetchNextOf(chapter.id)
+                    chapter.id to text
                 }
             }
             .stateIn(
@@ -179,5 +232,13 @@ class ReadingViewModel(
                 updatedAt = System.currentTimeMillis(),
             ),
         )
+    }
+
+    private companion object {
+        /** 预取正文只留最近几章。 */
+        const val PREFETCHED_CHAPTER_LIMIT = 3
+
+        /** 单章超过这个字符数就不预取：超长章节本身就需要时间，占着内存没有意义。 */
+        const val MAX_PREFETCHED_CHARS = 200_000
     }
 }

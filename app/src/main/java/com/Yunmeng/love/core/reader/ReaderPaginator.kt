@@ -165,6 +165,11 @@ object ReaderPaginator {
         widthPx: Int,
         heightPx: Int,
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        /**
+         * 调用方已经算过的内容指纹。AnnotatedString.hashCode 是 O(文本长度) 的深比较，
+         * 界面侧本来就按内容 remember 了一份，传进来就不再对整章重算一次。
+         */
+        contentHash: Int? = null,
     ): List<ReaderPage> {
         val raw = text.text
         if (raw.isEmpty() || widthPx <= 0 || heightPx <= 0) return emptyList()
@@ -175,6 +180,7 @@ object ReaderPaginator {
             style = style,
             widthPx = widthPx,
             layoutDirection = layoutDirection,
+            contentHash = contentHash ?: text.hashCode(),
         )
         if (metrics.lineCount <= 0) return emptyList()
         return cutPages(raw, metrics, heightPx)
@@ -186,9 +192,10 @@ object ReaderPaginator {
         style: TextStyle,
         widthPx: Int,
         layoutDirection: LayoutDirection,
+        contentHash: Int,
     ): ReaderLineMetrics {
         val key = ReaderLineCache.keyOf(
-            contentHash = text.hashCode(),
+            contentHash = contentHash,
             textLength = text.length,
             style = style,
             widthPx = widthPx,
