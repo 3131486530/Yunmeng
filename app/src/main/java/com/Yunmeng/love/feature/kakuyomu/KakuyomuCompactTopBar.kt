@@ -5,15 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -33,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import androidx.compose.ui.res.stringResource
 import com.Yunmeng.love.R
+import com.Yunmeng.love.ui.statusBarKeepHeight
 
 /**
  * 全站统一的紧凑自绘固定头：与底部 CompactBottomBar 使用同一套阴影与层次，
@@ -44,8 +42,9 @@ import com.Yunmeng.love.R
  * 沉浸窗口里不看额度，用它们自己的动作按钮占满这一行。
  * @param titleRowHeight 标题行的固定高度。给值时两行文字的行高会一起收紧（18sp / 12sp）
  * 以放进这个高度；章节编辑器顶栏与目录侧滑栏书名行都传同一个常量，抽屉拉开时两者等高对齐。
- * @param statusBarCover 状态栏同色盖块的高度。默认按当前 insets 取，隐藏状态栏的页面传固定值，
- * 这样那一条高度留着、同色也在，顶栏阴影不会露到屏幕顶上。
+ * @param statusBarCover 状态栏同色盖块的高度。默认取全站统一的状态栏让位高度
+ * （[statusBarKeepHeight]，隐藏状态栏图标时也保留真实高度），所以任何页面、任何路由下
+ * 那一条的高度和同色都是恒定的；显式传值时以自己的为准。
  * @param shadowElevation 顶栏自身的投影。默认与全站头部一致取 8dp；面板内部再嵌一层顶栏时
  * （例如目录侧滑栏的书名行）传 0dp，那一层不要再压出一道横线，和面板背景连成一片。
  */
@@ -67,10 +66,10 @@ internal fun KakuyomuCompactTopBar(
     // 状态栏区域与顶栏同色：顶栏自身绘制完成后，再用同色块向上覆盖状态栏那一段。
     // 同色块必须渲染在顶栏之后，否则顶栏 8dp 阴影向上溢出的一截会露在状态栏里，形成一道阴影线。
     // 同色块只做绘制位移（offset），不参与布局测量，页面位置不发生任何变化。
-    // 盖块高度：默认按当前 insets。隐藏状态栏图标后 insets 会归零，此时调用方（章节编辑器顶栏、
-    // 目录侧滑栏书名行）传进来一个固定的状态栏高度，条子照旧同色，阴影也不会露到屏幕顶。
-    val statusBarTop = statusBarCover
-        ?: WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 盖块高度默认取全站统一定义的状态栏让位高度：隐藏状态栏图标后普通 insets 会归零，
+    // 若这里直接读 insets，书架上那一条同色会一起消失、顶栏阴影露到屏幕顶；
+    // 更要紧的是路由之间不能出现两种取值，否则转场里状态栏那一条会一有一无。
+    val statusBarTop = statusBarCover ?: statusBarKeepHeight()
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = modifier.fillMaxWidth(),

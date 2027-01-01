@@ -22,6 +22,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 /**
+ * 底栏自身的高度（不含系统导航条那一截）。
+ *
+ * 根页面自己按这个常量给底部让位，导航容器不去读「底栏在不在」，
+ * 这样底栏随路由出现或消失时，页面的底边不会跟着抽一下。
+ */
+internal val CompactBottomBarHeight = 60.dp
+
+/**
  * 紧凑底部导航栏。
  *
  * 复刻旧版 _CompactBottomBar 的形态：
@@ -42,7 +50,7 @@ fun CompactBottomBar(
         tonalElevation = 0.dp,
         shadowElevation = 8.dp,
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(60.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(CompactBottomBarHeight)) {
             TopLevelDestination.entries.forEach { destination ->
                 val selected = currentBaseRoute == destination.route
                 val color = if (selected) {

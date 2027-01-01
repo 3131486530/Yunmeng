@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -188,7 +187,6 @@ fun EditorChapterDrawer(
             ) {
                 itemsIndexed(items = chapters, key = { _, chapter -> chapter.id }) { index, chapter ->
                     ChapterDirectoryRow(
-                        index = index,
                         chapter = chapter,
                         isCurrent = chapter.id == currentChapterId,
                         isDragging = index == draggingIndex,
@@ -229,10 +227,13 @@ fun EditorChapterDrawer(
     }
 }
 
-/** 目录里的一行：序号、标题、删除入口；直角无圆角，行间用分割线隔开，长按后由外层列表接管拖动。 */
+/**
+ * 目录里的一行：标题、删除入口；直角无圆角，行间用分割线隔开，长按后由外层列表接管拖动。
+ *
+ * 行首不再显示序号：章节标题本身已经带「第 N 章」，左边再挂一个数字既重复又挤掉标题宽度。
+ */
 @Composable
 private fun ChapterDirectoryRow(
-    index: Int,
     chapter: ChapterEntity,
     isCurrent: Boolean,
     isDragging: Boolean,
@@ -267,12 +268,6 @@ private fun ChapterDirectoryRow(
                     .padding(start = 16.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = (index + 1).toString(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(24.dp),
-                )
                 Text(
                     text = chapter.title.ifBlank { stringResource(R.string.novel_untitled) },
                     style = MaterialTheme.typography.bodyMedium,

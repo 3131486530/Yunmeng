@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -14,8 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
@@ -30,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -73,11 +73,16 @@ import com.Yunmeng.love.feature.workspace.NovelEntryScreen
 import com.Yunmeng.love.feature.workspace.WorkspaceScreen
 import com.Yunmeng.love.feature.workspace.WriterScreen
 import com.Yunmeng.love.ui.navigation.CompactBottomBar
+import com.Yunmeng.love.ui.navigation.CompactBottomBarHeight
 import com.Yunmeng.love.ui.navigation.Route
 import com.Yunmeng.love.ui.navigation.Routes
 import com.Yunmeng.love.ui.navigation.TopLevelDestination
 import androidx.navigation3.runtime.NavKey
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
@@ -153,9 +158,6 @@ fun YunmengApp() {
         }
     }
 
-    // 当前是不是章节编辑器页：这一页要让目录抽屉连状态栏一起盖住，顶边得自己避让，
-    // 而根层统一涂状态栏色的那块不能压在抽屉上面，两处都要用到这个判断
-    val atEditorPage = backStack.lastOrNull() is Route.Editor
     val layoutDirection = LocalLayoutDirection.current
 
     // NavDisplay 不接受空栈，读到空栈直接抛 IllegalArgumentException 把整个界面炸掉。
@@ -191,11 +193,29 @@ fun YunmengApp() {
         residentStatusBarTop,
     ).takeIf { it > 0.dp } ?: 24.dp
 
+    // 底边让位同样不能随路由变。以前直接把 innerPadding.bottom 交给 NavDisplay，而底栏只在根页面出现：
+    // 进出编辑器的那一帧底栏一有一无，让位量立刻从「底栏 60dp」跳到「只剩导航条那一截」，
+    // 转场里还挂在屏上的两页都被上下抽一下，进也抖、退也抖。
+    // 这里拆成两段固定值：导航条那截对所有页面恒定，底栏那 60dp 由根页面自己按常量让出来。
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val rootPageBottomInset = (CompactBottomBarHeight - navBarBottom).coerceAtLeast(0.dp)
+
+    // 状态栏那一条的底色与像素高度：与顶栏同色，高度用固定值而不是当前 insets，
+    // 免得隐藏状态栏图标后那一条跟着 insets 归零、顶栏阴影露到屏幕顶上。
+    val statusBarStripColor = MaterialTheme.colorScheme.surface
+    val statusBarStripPx = with(LocalDensity.current) { statusBarHeight.toPx() }
+
     CompositionLocalProvider(LocalStatusBarHeight provides statusBarHeight) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
-                if (isRootPage) {
+                // 底栏只做淡入淡出，不再动页面让位：根页面底边让位是常量（见 rootPageBottomInset），
+                // 转场里底栏淡走，页面的底边不会跟着抽一下。
+                AnimatedVisibility(
+                    visible = isRootPage,
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(120)),
+                ) {
                     CompactBottomBar(
                         currentBaseRoute = currentBaseRoute,
                         onSelect = { destination -> backStack.replaceRoot(destination) },
@@ -212,10 +232,15 @@ fun YunmengApp() {
                         onOpenStats = { backStack.add(Route.Stats) },
                         onOpenRecycle = { backStack.add(Route.Recycle) },
                         onOpenSettings = { backStack.add(Route.Settings) },
+                        // 书架是根页面，底栏一直在：这 60dp 由页面自己让出来，
+                        // 不跟当前路由走，进出编辑器时书架的底边一点不动
+                        modifier = Modifier.padding(bottom = rootPageBottomInset),
                     )
                 }
                 entry<Route.Kakuyomu> {
                     KakuyomuScreen(
+                        // 轻小说首页同样是根页面，底栏那 60dp 按常量自己让出来，不随路由变
+                        modifier = Modifier.padding(bottom = rootPageBottomInset),
                         onOpenWork = { work ->
                             backStack.add(Route.KakuyomuWork(workId = work.id, rank = work.rank))
                         },
@@ -521,12 +546,28 @@ fun YunmengApp() {
                 // 编辑器页自己要盖住状态栏那一条，交给它的画布向上多铺一格去处理（见 EditorScreen）。
                 // 高度用算出来的固定值：隐藏状态栏图标后系统 insets 归零，
                 // 直接读 innerPadding 会让整页上移、顶栏贴到屏幕最上沿。
-                modifier = Modifier.padding(
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = statusBarHeight,
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                    bottom = innerPadding.calculateBottomPadding(),
-                ),
+                modifier = Modifier
+                    // 状态栏那一条统一涂成顶栏同色，并且恒定画在页面之下当稳定底色。
+                    // 以前这块是画在页面之上的兄弟节点、还挂在「当前是不是编辑器页」上：
+                    // 路由一变（尤其是从编辑器返回书架那一下）它就在转场第一帧出现或消失，
+                    // 那一条跟着闪。现在它既不看路由、也不压在页面上：
+                    // 各页顶栏自己的固定高度同色盖块照旧盖住阴影溢出，编辑器页里目录抽屉
+                    // 打开时由抽屉面板直接铺到屏幕顶，不会被这层挡住。
+                    // drawBehind 挂在 padding 之外，铺的是整块节点含顶边留白的那一段。
+                    .drawBehind {
+                        drawRect(
+                            color = statusBarStripColor,
+                            size = Size(width = size.width, height = statusBarStripPx),
+                        )
+                    }
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        top = statusBarHeight,
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        // 底边不让位给底栏：底栏的 60dp 由根页面自己按常量补，
+                        // 这里只留导航条那一截，任何页面进来出去都是同一个数
+                        bottom = navBarBottom,
+                    ),
                 // 章节编辑器页要让目录抽屉一直铺到屏幕最顶，它自己会把画布向上多铺一条状态栏的高度。
                 // 那种向上溢出属于「画在容器外面」，尺寸变换一旦裁剪就会被切掉，
                 // 抽屉顶部那一条会缺口，所以明确关掉裁剪：页面还是页面大小，只是允许往上报的框外面画。
@@ -537,24 +578,6 @@ fun YunmengApp() {
         }
 
 
-        // 状态栏区域统一涂成顶栏同色。
-        // 各页面顶栏都位于根 Scaffold 的 content 内，而页面级 Scaffold 会消费 window insets，
-        // 顶栏组件内部读到的状态栏高度会退化为 0，导致只有不在 Scaffold 内的书架页生效。
-        // 这里在根层（根 Scaffold 之外、未消费 insets）读取真实状态栏高度并绘制同色块，
-        // 绘制顺序在页面内容之上，可同时盖掉顶栏阴影向上溢出到状态栏的一道横线。
-        // 编辑器页的状态栏那一条由页面自己处理：它把画布向上多铺了一条状态栏的高度，
-        // 顶栏自带同色块，目录抽屉打开时由抽屉面板直接盖住。
-        // 这里再涂一层就会压在抽屉上面，所以只给其它页面涂。
-        if (!atEditorPage) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 高度用固定的状态栏高度而不是当前 insets：隐藏状态栏图标后 insets 归零，
-                    // 这块同色会一起消失，顶栏阴影向上溢出的一截就露在屏幕顶上。
-                    .height(statusBarHeight)
-                    .background(MaterialTheme.colorScheme.surface),
-            )
-        }
     }
     }
 }
