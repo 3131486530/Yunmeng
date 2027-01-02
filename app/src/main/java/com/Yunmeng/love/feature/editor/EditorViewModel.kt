@@ -317,6 +317,9 @@ class EditorViewModel(
     /** 上一条撤销记录的落栈时间，用来判断两次连续改动能不能并成一步。 */
     private var lastUndoAt = 0L
 
+    /** 上一次把小说行（章节数、全书字数）与书架对齐的时间，用于节流这类全表统计。 */
+    private var novelStatsAt = 0L
+
     private val _canUndo = MutableStateFlow(false)
     private val _canRedo = MutableStateFlow(false)
 
@@ -1197,7 +1200,8 @@ class EditorViewModel(
     fun saveNow() {
         saveJob?.cancel()
         syncActive()
-        viewModelScope.launch { persist() }
+        // 一次性动作（退出编辑器、手动保存）：统计不等节流，当场与书架对齐
+        viewModelScope.launch { persist(forceStats = true) }
     }
 
     /**
@@ -1780,7 +1784,8 @@ class EditorViewModel(
                 }
                 // 正在编辑的这一章若被改了序号，编辑器里的标题要跟着走，否则下次提交标题会把旧序号写回去
                 renamedCurrentTitle?.let { applyRenamedTitle(it, now) }
-                refreshNovelStats(now)
+                // 章节顺序/序号变了：结构性变动，统计不等节流，当场对齐
+                refreshNovelStats(now, force = true)
             } finally {
                 // 等到数据库里真的排成目标顺序再放开覆盖：直接放开有可能读到写入途中的旧快照。
                 // 顺序对不上（并发删章等）时最多等 1.5 秒，超时也放开，不能让目录卡在覆盖态。
@@ -1820,7 +1825,8 @@ class EditorViewModel(
             }
             val now = System.currentTimeMillis()
             chapterDao.markDeleted(targetId, chapterDao.minPosition(novelId) - 1, now)
-            refreshNovelStats(now)
+            // 删章直接改变章节数与全书字数：不等节流，当场对齐
+            refreshNovelStats(now, force = true)
             onDeleted()
         }
     }
@@ -1932,10 +1938,10 @@ class EditorViewModel(
         }
     }
 
-    private suspend fun persist() {
+    private suspend fun persist(forceStats: Boolean = false) {
         // 保存一旦开始就不许被下一次自动保存取消：脏块已经取走，中途取消会把这批改动丢掉
         withContext(NonCancellable) {
-            persistLocked()
+            persistLocked(forceStats)
         }
     }
 
@@ -1945,7 +1951,7 @@ class EditorViewModel(
      * 一次输入通常只脏一到两块，写库成本与章节总字数无关；块模型就是正文的唯一真相，
      * 这里不再有「整章文本 vs 模型」的核对，也就不会因为核对失败把改动整章重写一遍。
      */
-    private suspend fun persistLocked() {
+    private suspend fun persistLocked(forceStats: Boolean = false) {
         writeMutex.withLock {
             val current = _chapter.value ?: return
             if (!document.loaded || !document.hasDirty) {
@@ -1956,25 +1962,43 @@ class EditorViewModel(
             val now = System.currentTimeMillis()
             val newWordCount = document.totalWords
             val batch = document.takeBatch()
-            withContext(Dispatchers.IO) { blocks.persist(chapterId, batch) }
+            // 落盘这件事整段放后台：以前只有「写脏块」那一笔在 IO 线程上，
+            // 章节行的字数回写、写作日程累加、小说行对齐都留在主线程上同步跑。
+            // 自动保存每 700ms 触发一次，打字正连着的那几帧就正好和按键抢同一条线程——
+            // 一次是几次 SQL：查小说行、数一遍该书的章节数、再求一遍全书字数，
+            // 章节攒到几十上百本时单是这几步就要几毫秒，实机上就是「连着打突然一顿」。
+            // 现在主线程只剩块模型收发一批与界面状态两步，与数据库无关
+            withContext(Dispatchers.IO) {
+                blocks.persist(chapterId, batch)
+                // 正文已经按块写好，章节行只补字数与时间，不再回写整章 content
+                chapterDao.updateWordCount(chapterId, newWordCount, now)
+                // 统计只累加净增字数：删改不扣减，撤销回退也不产生负数。
+                val added = newWordCount - current.wordCount
+                if (added > 0) {
+                    runCatching { writingStatDao.addWords(WritingDay.keyOf(now), added, now) }
+                }
+                refreshNovelStats(now, forceStats)
+            }
             // 写库期间又被改过的块重新标脏，下一轮自动保存接着写
             val pending = document.applyBatch(batch)
             _wordCount.value = newWordCount
-            // 正文已经按块写好，章节行只补字数与时间，不再回写整章 content
-            chapterDao.updateWordCount(chapterId, newWordCount, now)
             _chapter.value = current.copy(wordCount = newWordCount, updatedAt = now)
-            // 统计只累加净增字数：删改不扣减，撤销回退也不产生负数。
-            val added = newWordCount - current.wordCount
-            if (added > 0) {
-                runCatching { writingStatDao.addWords(WritingDay.keyOf(now), added, now) }
-            }
-            refreshNovelStats(now)
             _saveState.value = SaveState.Saved
             if (pending) scheduleAutoSave()
         }
     }
 
-    private suspend fun refreshNovelStats(now: Long) {
+    /**
+     * 小说行（章节数、全书字数）与书架对齐。
+     *
+     * 这三笔查询原来是每次自动保存都走一遍，可它们对齐的两个数在打字期间基本不动：
+     * 章节数只在新章、删章、合并时变，全书字数每次只差刚敲的那几个字。
+     * 现在按时间节流，自动保存时最多几秒对齐一次；退出编辑器、手动保存这类
+     * 一次性动作仍强制对齐，书架上的数字不会留在旧值
+     */
+    private suspend fun refreshNovelStats(now: Long, force: Boolean) {
+        if (!force && now - novelStatsAt < NOVEL_STATS_MIN_INTERVAL_MS) return
+        novelStatsAt = now
         val novel = novelDao.findById(novelId) ?: return
         val chapterCount = chapterDao.countOf(novelId)
         val wordCount = chapterDao.totalWordCount(novelId)
@@ -2006,6 +2030,15 @@ class EditorViewModel(
 
         /** 两次改动间隔在这以内才并成一步撤销：续写手速内算同一句话。 */
         const val UNDO_MERGE_MS = 600L
+
+        /**
+         * 小说行统计（章节数、全书字数）的最短对齐间隔。
+         *
+         * 这两笔是「数一遍该书的所有章节」和「把全书字数求和」，成本随本书章节数增长，
+         * 而打字期间它们几乎不动。自动保存每 700ms 跑一次，按这个间隔最多几秒对齐一次，
+         * 退出编辑器或手动保存时仍强制对齐
+         */
+        const val NOVEL_STATS_MIN_INTERVAL_MS = 3_000L
 
         /**
          * 一条撤销记录最多攒这么多字。
