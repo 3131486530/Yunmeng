@@ -113,6 +113,16 @@ class TranslateSettingsViewModel(
         resetStatus()
     }
 
+    /**
+     * 顶栏额度牌开关：点一下即时落盘，不用等「保存并测试」。
+     *
+     * 草稿里也同步翻转，回到设置页看到的仍是同一个状态。
+     */
+    fun setShowQuotaChip(shown: Boolean) {
+        _draft.value = _draft.value.copy(showQuotaChip = shown)
+        viewModelScope.launch { preferences.saveShowQuotaChip(shown) }
+    }
+
     /** 上下文窗口（token）：编辑框里允许中途是半截数字，落盘与发请求前才夹区间。 */
     fun setContextWindowTokens(value: String) {
         val parsed = value.filter { it.isDigit() }.take(7).toIntOrNull() ?: 0

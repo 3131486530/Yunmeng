@@ -1,6 +1,7 @@
 package com.Yunmeng.love.core.translate
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -41,6 +42,13 @@ data class TranslateSettings(
      * 另由客户端固定拼装，用户改不到这段也改不坏批量翻译的解析口径。
      */
     val stylePrompt: String = DEFAULT_STYLE_PROMPT,
+    /**
+     * 是否在顶部工具栏右下角显示翻译额度牌，默认开启。
+     *
+     * 牌子上写的是这一分钟还剩几次、多久回满。它只管显示，不参与限速：
+     * 关掉只是顶栏不再画这块牌子，排队、闸门与整窗恢复的节奏一点不变。
+     */
+    val showQuotaChip: Boolean = DEFAULT_SHOW_QUOTA_CHIP,
 ) {
     /** 三项都填了才算可用。 */
     val configured: Boolean
@@ -76,6 +84,9 @@ data class TranslateSettings(
         /** 免费额度常见上限是每分钟 10 次，默认 9 次留一次余量。 */
         const val DEFAULT_REQUESTS_PER_MINUTE = 9
         const val MAX_REQUESTS_PER_MINUTE = 600
+
+        /** 顶栏额度牌默认显示：不限速或翻译没配好时，即使开着也不会画。 */
+        const val DEFAULT_SHOW_QUOTA_CHIP = true
 
         /** 模型口径：上下文 512K。设置页默认值就是这个，改它就等于改一次能送多少字。 */
         const val DEFAULT_CONTEXT_WINDOW_TOKENS = 524_288
@@ -135,6 +146,8 @@ class TranslatePreferences(private val context: Context) {
             targetLanguage = preferences[KEY_TARGET_LANGUAGE] ?: TranslateSettings.DEFAULT_TARGET_LANGUAGE,
             requestsPerMinute = preferences[KEY_REQUESTS_PER_MINUTE]
                 ?: TranslateSettings.DEFAULT_REQUESTS_PER_MINUTE,
+            showQuotaChip = preferences[KEY_SHOW_QUOTA_CHIP]
+                ?: TranslateSettings.DEFAULT_SHOW_QUOTA_CHIP,
             contextWindowTokens = (preferences[KEY_CONTEXT_WINDOW_TOKENS]
                 ?: TranslateSettings.DEFAULT_CONTEXT_WINDOW_TOKENS).coerceIn(
                 TranslateSettings.MIN_CONTEXT_WINDOW_TOKENS,
@@ -161,11 +174,24 @@ class TranslatePreferences(private val context: Context) {
                 .ifBlank { TranslateSettings.DEFAULT_TARGET_LANGUAGE }
             preferences[KEY_REQUESTS_PER_MINUTE] = settings.requestsPerMinute
                 .coerceIn(0, TranslateSettings.MAX_REQUESTS_PER_MINUTE)
+            preferences[KEY_SHOW_QUOTA_CHIP] = settings.showQuotaChip
             val normalized = settings.normalized()
             preferences[KEY_CONTEXT_WINDOW_TOKENS] = normalized.contextWindowTokens
             preferences[KEY_MAX_OUTPUT_TOKENS] = normalized.maxOutputTokens
             preferences[KEY_STYLE_PROMPT] = settings.stylePrompt.trim()
                 .ifBlank { TranslateSettings.DEFAULT_STYLE_PROMPT }
+        }
+    }
+
+    /**
+     * 只翻转额度牌开关。
+     *
+     * 开关是点一下就该立刻见效的小设置，不该陪着「保存并测试」把别处的草稿一起落盘，
+     * 所以单独写这一个键。
+     */
+    suspend fun saveShowQuotaChip(shown: Boolean) {
+        store.edit { preferences ->
+            preferences[KEY_SHOW_QUOTA_CHIP] = shown
         }
     }
 
@@ -181,6 +207,7 @@ class TranslatePreferences(private val context: Context) {
         val KEY_MODEL = stringPreferencesKey("model")
         val KEY_TARGET_LANGUAGE = stringPreferencesKey("target_language")
         val KEY_REQUESTS_PER_MINUTE = intPreferencesKey("requests_per_minute")
+        val KEY_SHOW_QUOTA_CHIP = booleanPreferencesKey("show_quota_chip")
         val KEY_CONTEXT_WINDOW_TOKENS = intPreferencesKey("context_window_tokens")
         val KEY_MAX_OUTPUT_TOKENS = intPreferencesKey("max_output_tokens")
         val KEY_STYLE_PROMPT = stringPreferencesKey("style_prompt")

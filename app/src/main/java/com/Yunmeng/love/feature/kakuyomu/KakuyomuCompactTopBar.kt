@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -37,7 +36,7 @@ import com.Yunmeng.love.ui.statusBarKeepHeight
 /**
  * 普通页面顶栏标题行的统一高度。
  *
- * 各页 actions 里的图标按钮一律按这个高度给尺寸，图标一律 20dp：
+ * 各页 actions 里的图标按钮一律按这个高度给尺寸，图标一律 24dp：
  * 以前顶栏行高在不同页面之间是三种取值——只用 EditorIconButton(34dp) 的页面是 38dp，
  * 直接写裸 IconButton 的页面被 Material3 的最小交互尺寸撑到 52dp，还有传了 titleRowHeight
  * 的编辑器顶栏是 38dp。同一套顶栏在不同页面里高度、按钮大小、按下手感都不一样。
@@ -96,18 +95,24 @@ internal fun KakuyomuCompactTopBar(
     // 若这里直接读 insets，书架上那一条同色会一起消失、顶栏阴影露到屏幕顶；
     // 更要紧的是路由之间不能出现两种取值，否则转场里状态栏那一条会一有一无。
     val statusBarTop = statusBarCover ?: statusBarKeepHeight()
-    // 额度牌改成顶栏内部右上角的角标，不再坐在标题行里跟标题、按钮抢宽度。
-    // 它在不在，决定标题行顶上要不要让出一条窄带：不留这一条，角标就只能压在最右侧按钮头上，
-    // 既挡图标又吃掉那一块的点击。牌子的高度由 TranslateQuotaChip 自己控在 14dp 左右，
-    // 这里给 16dp（含 1dp 上边距与 1dp 余量）刚好把它整块放进去。
+    // 额度牌不再占顶栏的高度：它悬浮在顶部工具栏右下角，只在绘制层叠上去、不参与任何测量。
+    // 早先是在标题行顶上让出一条 16dp 窄带给它，代价是整个顶栏厚一截；现在牌子挂在右下角，
+    // 顶栏厚度回到只有标题行（外加各页自己的 content），标题与按钮的位置都不受它影响。
     val quotaShown = showQuotaChip && rememberTranslateQuotaShown()
-    val quotaBandHeight = 16.dp
     // 标题行高度与行内按钮尺寸只有这一份口径：页面只管给标题和 actions，不再各自传 34.dp。
     // 普通页面不留垂直内边距，按钮吃满 40dp 行高；传了 titleRowHeight 的编辑器顶栏仍留 2dp、
     // 按钮 34dp，与目录侧滑栏书名行保持原来的等高关系。
     val rowHeight = titleRowHeight ?: COMPACT_TOP_BAR_ROW_HEIGHT
     val rowVerticalPadding = if (titleRowHeight != null) 2.dp else 0.dp
     val actionSize = rowHeight - rowVerticalPadding * 2
+    // 普通页面只给最小高度：行内按钮吃满 40dp，页面在 actions 里放多行芯片时整行可以跟着长高，
+    // 不会被写死的高度裁掉一截（出版信息页的题材/种类芯片、赛事页的年份筛选都属于这一类）。
+    // 传了 titleRowHeight 的编辑器顶栏与目录侧滑栏书名行必须严格等高，仍然写死高度。
+    val rowHeightModifier = if (titleRowHeight != null) {
+        Modifier.height(titleRowHeight)
+    } else {
+        Modifier.heightIn(min = rowHeight)
+    }
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = modifier.fillMaxWidth(),
@@ -118,19 +123,12 @@ internal fun KakuyomuCompactTopBar(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // 额度角标落脚的那条窄带。角标画在右上角，这条带就是它的位置来源。
-                    // 之所以在 Row 外面让一条空白、而不是把标题行的内边距加大：Row 的高度是写死的
-                    // （普通页面 40dp、编辑器顶栏 38dp），动内边距会把里面的按钮压扁；
-                    // 在行外让一条带，行内高度、按钮尺寸、标题基线和标题可用宽度全都不变。
-                    if (quotaShown) {
-                        Spacer(modifier = Modifier.height(quotaBandHeight))
-                    }
                     // 行高给定时固定下来，按钮与标题在同一个高度里垂直居中；
                     // 章节编辑器顶栏与目录侧滑栏书名行传的是同一个常量，抽屉拉开时两者底边齐平。
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(rowHeight)
+                            .then(rowHeightModifier)
                             .padding(
                                 start = 4.dp,
                                 end = 4.dp,
@@ -187,14 +185,15 @@ internal fun KakuyomuCompactTopBar(
                     }
                     content()
                 }
-                // 额度角标：顶栏内部右上角，只叠在上面画，不参与标题行的宽度分配。
-                // 标题行的顶上已经让出 quotaBandHeight 那条带，角标正好落在那条带里，
-                // 所以它既不压标题也不压右侧按钮，出现和消失都不让任何东西挪位置。
+                // 额度牌：悬浮在顶部工具栏右下角。半悬在顶栏下沿之外（向下 8dp），
+                // 既不压标题、也不压右侧的动作按钮，出现和消失都不让任何东西挪位置，
+                // 顶栏也不会因为它再厚一寸。
                 if (quotaShown) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 1.dp, end = 6.dp),
+                            .align(Alignment.BottomEnd)
+                            .offset(y = 8.dp)
+                            .padding(end = 8.dp),
                     ) {
                         TranslateQuotaChip()
                     }

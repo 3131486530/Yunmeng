@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -749,6 +750,28 @@ internal fun TranslateSection(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(modifier = Modifier.height(4.dp))
+            // 顶栏额度牌开关：默认开启；关掉后顶栏右下角不再画牌子，限速与排队照旧
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_translate_quota_chip),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_translate_quota_chip_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = translateDraft.showQuotaChip,
+                    onCheckedChange = translateViewModel::setShowQuotaChip,
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             // 上下文窗口：默认 512K，调小就把整屏一刀的字数一起压下去
             OutlinedTextField(

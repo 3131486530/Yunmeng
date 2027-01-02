@@ -26,20 +26,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Yunmeng.love.R
+import com.Yunmeng.love.core.translate.TranslatePreferences
 import com.Yunmeng.love.core.translate.TranslateQuotaMonitor
+import com.Yunmeng.love.core.translate.TranslateSettings
 import com.Yunmeng.love.core.translate.TranslateUsageLog
 import kotlinx.coroutines.delay
 
 /**
  * 这块牌子此刻会不会显示。
  *
- * 顶栏要在右上角给它留一条窄带，必须先知道它到底在不在：设置里填 0（不限速）或者翻译没配好时
- * 牌子根本不画，那条窄带也不该白占着，否则顶栏会白白厚一截。
+ * 三个条件同时成立才画：翻译设置里的「顶栏显示翻译额度」开关开着（默认就开着）、
+ * 额度限速生效（每分钟次数填 0 表示不限速）、翻译本身已经配好。
+ * 任何一条不成立顶栏就不画牌子，右下角那块地方留给页面自己用。
  */
 @Composable
 internal fun rememberTranslateQuotaShown(): Boolean {
     val quota by TranslateQuotaMonitor.state.collectAsState()
-    return quota.enabled && quota.limit > 0
+    val context = LocalContext.current
+    val preferences = remember(context) { TranslatePreferences(context.applicationContext) }
+    // DataStore 还没发出第一个值时按默认值处理：开关默认开着，避免顶栏先闪一下再出现
+    val settings by preferences.settings.collectAsState(initial = null)
+    val userEnabled = settings?.showQuotaChip ?: TranslateSettings.DEFAULT_SHOW_QUOTA_CHIP
+    return userEnabled && quota.enabled && quota.limit > 0
 }
 
 /**

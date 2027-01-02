@@ -224,8 +224,8 @@ internal fun EditorTooltip(text: String, content: @Composable () -> Unit) {
 /**
  * 带长按提示的图标按钮：全站图标统一走这里，短按执行、长按显示图标名。
  *
- * 按下反馈也统一在这里：手指压上去图标先收一下（0.86 倍、90ms），松开弹回原大小。
- * 顶栏里按钮挨得紧、图标又只有 20dp，只靠水波纹很难判断到底压中了哪一个，
+ * 按下反馈也统一在这里：手指压上去图标先收一下（0.92 倍、90ms），松开弹回原大小。
+ * 顶栏里按钮挨得紧、图标又小，只靠水波纹很难判断到底压中了哪一个，
  * 图标自身收一下是最直接的「我压到了」提示，且不改变任何布局尺寸。
  */
 @Composable
@@ -234,14 +234,14 @@ internal fun EditorIconButton(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    iconSize: Dp = 20.dp,
+    iconSize: Dp = 24.dp,
     buttonSize: Dp? = null,
     tint: Color = LocalContentColor.current,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = tween(durationMillis = 90),
         label = "editorIconPressScale",
     )
