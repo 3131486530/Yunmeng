@@ -12,6 +12,7 @@ import com.Yunmeng.love.core.database.dao.NovelDao
 import com.Yunmeng.love.core.database.dao.WritingStatDao
 import com.Yunmeng.love.core.database.entity.ChapterEntity
 import com.Yunmeng.love.core.database.entity.NovelEntity
+import com.Yunmeng.love.core.editor.EditorEditTicket
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
 import com.Yunmeng.love.core.editor.FindMatch
@@ -98,12 +99,68 @@ data class BlockCursor(val block: Int, val offset: Int) {
  * 撤销栈因此不再依赖「当前输入框里那份文本的历史」。
  */
 private class UndoEntry(
-    val start: Int,
-    val removed: String,
-    val inserted: String,
-    val caretBefore: Int,
-    val caretAfter: Int,
-)
+    var start: Int,
+    var caretBefore: Int,
+    var caretAfter: Int,
+) {
+    /**
+     * 这一条撤销单元删掉的原文。
+     *
+     * 连续退格会被并进同一条记录，每按一次都要在最左侧加一段：这里按段记下来，
+     * 撤销时才倒序拼一次。原来是每键都「新删的一段 + 已经攒下的整段」重拼一遍，
+     * 连着删三百字就是三百次越来越长的拷贝，全落在按键那一帧上。
+     */
+    private var removedTail: String = ""
+    private var removedSegments: ArrayList<String>? = null
+
+    /** 这一条撤销单元插入的正文，连续打字时同样只往后追加。 */
+    private var insertedHead: String = ""
+    private var insertedBuilder: StringBuilder? = null
+
+    /** 两个长度单独记着：合并判定每键都要读，不必为它拼字符串。 */
+    var removedLength: Int = 0
+        private set
+
+    var insertedLength: Int = 0
+        private set
+
+    fun setText(removedText: String, insertedText: String) {
+        removedTail = removedText
+        insertedHead = insertedText
+        removedLength = removedText.length
+        insertedLength = insertedText.length
+    }
+
+    /** 连续打字：新字接在已有内容右边。 */
+    fun appendInserted(text: String) {
+        val builder = insertedBuilder
+            ?: StringBuilder(insertedHead.length + text.length + 16).also {
+                it.append(insertedHead)
+                insertedBuilder = it
+            }
+        builder.append(text)
+        insertedLength = builder.length
+    }
+
+    /** 连续退格：新删的一段在已有内容左边，先按段收着，撤销时倒序拼回。 */
+    fun prependRemoved(text: String) {
+        val segments = removedSegments ?: ArrayList<String>(4).also { removedSegments = it }
+        segments.add(text)
+        removedLength += text.length
+    }
+
+    val removed: String
+        get() {
+            val segments = removedSegments ?: return removedTail
+            val builder = StringBuilder(removedLength)
+            for (index in segments.lastIndex downTo 0) builder.append(segments[index])
+            builder.append(removedTail)
+            return builder.toString()
+        }
+
+    val inserted: String
+        get() = insertedBuilder?.toString() ?: insertedHead
+}
 
 /**
  * 一次缓冲提交的结果。
@@ -247,6 +304,15 @@ class EditorViewModel(
 
     private val undoStack = ArrayList<UndoEntry>()
     private val redoStack = ArrayList<UndoEntry>()
+
+    /**
+     * 输入内核交给块模型的交接票据：这次按键改了哪一段，由输入层直接告诉这边。
+     *
+     * 逐键路径上块模型原本要把整块正文再比一遍才能定位改动点，块长 128 就是每键
+     * 上百次字符比较；票据命中时只剩几个字符的核对，与块长无关。
+     * 核对不过即当作没有票据，提交仍走原来的整块比对。
+     */
+    val editTickets: EditorEditTicket = EditorEditTicket()
 
     /** 上一条撤销记录的落栈时间，用来判断两次连续改动能不能并成一步。 */
     private var lastUndoAt = 0L
@@ -492,54 +558,84 @@ class EditorViewModel(
             old.isNotEmpty() && old[old.length - 1] == '\n'
         val oldLength = if (tailTrimmed) old.length - 1 else old.length
         val newLength = buffer.length
-        // 最长公共前后缀：一次按键通常只差一个字符，改动区间就是一个点
-        val max = minOf(oldLength, newLength)
-        var prefix = 0
-        while (prefix < max && old[prefix] == buffer[prefix]) prefix++
-        var suffix = 0
-        while (suffix < max - prefix &&
-            old[oldLength - 1 - suffix] == buffer[newLength - 1 - suffix]
-        ) {
-            suffix++
-        }
-        val removedLength = oldLength - prefix - suffix
-        val bodyEnd = newLength - suffix
-        if (removedLength == 0 && bodyEnd == prefix) return BufferCommit.NoChange
-        // 改动窗口里的换行净增量：章末滚底靠它判断「是不是真的多了一行」，只数改动段。
-        // 删除侧与插入侧并成一次走：两边都从 prefix 起，短的那段先走完再补剩下的一段。
-        // 逐键时窗口通常只有一两个字，少一次循环进出，也少一次下标重算
+        // 改动窗口的三端：起点、原文删到的位置、新正文补到的位置
+        var prefix: Int
+        var removedLength: Int
+        var bodyEnd: Int
+        // 插入的那一小段：票据命中时直接复用输入层已经截好的那一份
+        var inserted: String
         var newlineDelta = 0
-        val removedEnd = prefix + removedLength
-        val sharedEnd = minOf(removedEnd, bodyEnd)
-        var position = prefix
-        while (position < sharedEnd) {
-            if (old[position] == '\n') newlineDelta -= 1
-            if (buffer[position] == '\n') newlineDelta += 1
-            position++
-        }
-        while (position < removedEnd) {
-            if (old[position] == '\n') newlineDelta -= 1
-            position++
-        }
-        while (position < bodyEnd) {
-            if (buffer[position] == '\n') newlineDelta += 1
-            position++
-        }
-        // 只有改动窗口这一段取成字符串：块模型与撤销记账都用它。
-        // 逐键路径上这段代码每键都跑，先量好长度一次拷进定长数组，
-        // 不走 buildString 那层可变缓冲——打字时窗口常常只有一个字符，
-        // 那层缓冲的分配与扩容比这次拷贝本身还贵
-        val insertedLength = bodyEnd - prefix
-        val inserted = if (insertedLength <= 0) {
-            ""
-        } else {
-            val chars = CharArray(insertedLength)
-            var copied = 0
-            while (copied < insertedLength) {
-                chars[copied] = buffer[prefix + copied]
-                copied++
+        // 输入内核这次按键已经算出了改动区间（它本来就记着框架的变更列表），
+        // 这里先核对再直接用：块模型不必再把整块正文扫一遍去找同一个位置。
+        // 核对不过就退回下面的整块前后缀比对，正确性不依赖票据命中
+        val ticketed = editTickets.consumeIfMatches(old, oldLength, buffer, newLength)
+        if (ticketed) {
+            prefix = editTickets.start
+            removedLength = editTickets.removedLength
+            bodyEnd = prefix + editTickets.insertedLength
+            inserted = editTickets.insertedText
+            if (removedLength == 0 && bodyEnd == prefix) return BufferCommit.NoChange
+            // 换行净增量只看这一小段（票据最多几个字符），与块长无关
+            var scan = 0
+            while (scan < removedLength) {
+                if (old[prefix + scan] == '\n') newlineDelta -= 1
+                scan++
             }
-            String(chars)
+            scan = 0
+            while (scan < editTickets.insertedLength) {
+                if (inserted[scan] == '\n') newlineDelta += 1
+                scan++
+            }
+        } else {
+            // 最长公共前后缀：一次按键通常只差一个字符，改动区间就是一个点
+            val max = minOf(oldLength, newLength)
+            var front = 0
+            while (front < max && old[front] == buffer[front]) front++
+            var suffix = 0
+            while (suffix < max - front &&
+                old[oldLength - 1 - suffix] == buffer[newLength - 1 - suffix]
+            ) {
+                suffix++
+            }
+            prefix = front
+            removedLength = oldLength - front - suffix
+            bodyEnd = newLength - suffix
+            if (removedLength == 0 && bodyEnd == prefix) return BufferCommit.NoChange
+            // 改动窗口里的换行净增量：章末滚底靠它判断「是不是真的多了一行」，只数改动段。
+            // 删除侧与插入侧并成一次走：两边都从 prefix 起，短的那段先走完再补剩下的一段。
+            // 逐键时窗口通常只有一两个字，少一次循环进出，也少一次下标重算
+            val removedEnd = prefix + removedLength
+            val sharedEnd = minOf(removedEnd, bodyEnd)
+            var position = prefix
+            while (position < sharedEnd) {
+                if (old[position] == '\n') newlineDelta -= 1
+                if (buffer[position] == '\n') newlineDelta += 1
+                position++
+            }
+            while (position < removedEnd) {
+                if (old[position] == '\n') newlineDelta -= 1
+                position++
+            }
+            while (position < bodyEnd) {
+                if (buffer[position] == '\n') newlineDelta += 1
+                position++
+            }
+            // 只有改动窗口这一段取成字符串：块模型与撤销记账都用它。
+            // 逐键路径上这段代码每键都跑，先量好长度一次拷进定长数组，
+            // 不走 buildString 那层可变缓冲——打字时窗口常常只有一个字符，
+            // 那层缓冲的分配与扩容比这次拷贝本身还贵
+            val insertedLength = bodyEnd - prefix
+            inserted = if (insertedLength <= 0) {
+                ""
+            } else {
+                val chars = CharArray(insertedLength)
+                var copied = 0
+                while (copied < insertedLength) {
+                    chars[copied] = buffer[prefix + copied]
+                    copied++
+                }
+                String(chars)
+            }
         }
         val blockStart = document.startOf(index)
         val start = blockStart + prefix
@@ -553,7 +649,9 @@ class EditorViewModel(
         }
         committing = true
         try {
-            if (!document.replace(start, removedLength, inserted, normalize = false)) {
+            // 块号与块内区间都已知：直接改这一块，不再按整章坐标在树状数组上反查块号
+            val applied = document.replaceInBlock(index, prefix, removedLength, inserted)
+            if (!applied && !document.replace(start, removedLength, inserted, normalize = false)) {
                 // 坐标对不上（整块被外部替换过）：按整块原位替换一次
                 val whole = StringBuilder(oldLength + inserted.length)
                     .append(old, 0, prefix)
@@ -565,20 +663,28 @@ class EditorViewModel(
         } finally {
             committing = false
         }
-        // 撤销记账：插入与删除都记成一次区间替换，撤销即反向替换
+        // 撤销记账：插入与删除都记成一次区间替换，撤销即反向替换。
+        // 插入时被替换的字符数为零直接复用空串，省掉一次长度为 0 的 substring 分配；
+        // 票据命中时那段被删原文它已经截好了，同样不必再切一次
+        val removedText = when {
+            removedLength <= 0 -> ""
+            ticketed -> editTickets.removedText
+            else -> old.substring(prefix, prefix + removedLength)
+        }
         pushUndo(
             UndoEntry(
                 start = start,
-                // 插入时被替换的字符数为零：直接复用空串，省掉一次长度为 0 的 substring 分配
-                removed = if (removedLength <= 0) "" else old.substring(prefix, prefix + removedLength),
-                inserted = inserted,
                 // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
                 caretBefore = start + removedLength,
                 caretAfter = start + inserted.length,
-            ),
+            ).apply { setText(removedText, inserted) },
         )
-        _wordCount.value = document.totalWords
-        _totalChars.value = document.totalChars
+        // 字数只在真的变了才写：逐键路径上这两条 StateFlow 每键都会走一遍，
+        // 同值时跳过赋值的锁与通知，正文没变长度的按键（等长替换、删字后补字）尤其多
+        val words = document.totalWords
+        if (_wordCount.value != words) _wordCount.value = words
+        val chars = document.totalChars
+        if (_totalChars.value != chars) _totalChars.value = chars
         scheduleAutoSave()
         // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
         if (findPanelVisible) scheduleMatchRefresh()
@@ -808,20 +914,12 @@ class EditorViewModel(
         val now = System.currentTimeMillis()
         val last = undoStack.lastOrNull()
         // 连着敲字并成一步撤销：撤销不会一个字一个字往回蹦。
-        // 但这一条会一路往后长，每敲一个字都要把已经攒下的整段正文重新拼一遍，
-        // 连着写一段三百字就是三百次越来越长的拷贝——都发生在按键这一帧上。
         // 攒到上限就另起一条，撤销粒度也正好落在一句话到一段话的量级
-        val merged = if (last != null &&
+        val merged = last != null &&
             now - lastUndoAt <= UNDO_MERGE_MS &&
-            last.inserted.length + last.removed.length < UNDO_MERGE_MAX_CHARS
-        ) {
-            mergeUndo(last, entry)
-        } else {
-            null
-        }
-        if (merged != null) {
-            undoStack[undoStack.lastIndex] = merged
-        } else {
+            last.insertedLength + last.removedLength < UNDO_MERGE_MAX_CHARS &&
+            mergeInto(last, entry)
+        if (!merged) {
             undoStack.add(entry)
             if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
         }
@@ -831,38 +929,34 @@ class EditorViewModel(
     }
 
     /**
-     * 把两次相邻的改动并成一条撤销记录，合并不成立返回 null。
+     * 把这一次改动并进上一次的撤销记录，就地扩展栈顶那一条。
      *
      * 只并纯插入与纯删除两类，且改动点必须紧挨着上一次：打一句话是一步撤销，
      * 连着按几次退格也是一步撤销。整块粘贴、替换这种大改动各自独立成步。
+     *
+     * 合并就地做、只往后追加（退格是最左侧加一段），不再每键新建一条记录，
+     * 也不必把已经攒下的那一段重拼一遍——原来是 O(累计长度) 的拷贝落在每个按键上。
      */
-    private fun mergeUndo(last: UndoEntry, entry: UndoEntry): UndoEntry? {
+    private fun mergeInto(last: UndoEntry, entry: UndoEntry): Boolean {
         // 纯插入：接着上一次的末尾继续往后长
-        if (last.removed.isEmpty() && entry.removed.isEmpty() &&
-            entry.start == last.start + last.inserted.length
+        if (last.removedLength == 0 && entry.removedLength == 0 &&
+            entry.start == last.start + last.insertedLength
         ) {
-            return UndoEntry(
-                start = last.start,
-                removed = "",
-                inserted = last.inserted + entry.inserted,
-                caretBefore = last.caretBefore,
-                caretAfter = entry.caretAfter,
-            )
+            last.appendInserted(entry.inserted)
+            last.caretAfter = entry.caretAfter
+            return true
         }
         // 连续退格：删除点一路往回退
-        if (last.inserted.isEmpty() && entry.inserted.isEmpty() &&
-            entry.start + entry.removed.length == last.start
+        if (last.insertedLength == 0 && entry.insertedLength == 0 &&
+            entry.start + entry.removedLength == last.start
         ) {
-            return UndoEntry(
-                start = entry.start,
-                removed = entry.removed + last.removed,
-                inserted = "",
-                // 一整串删掉的字撤销后一起回来，光标停在它们右侧
-                caretBefore = entry.start + entry.removed.length + last.removed.length,
-                caretAfter = entry.caretAfter,
-            )
+            last.prependRemoved(entry.removed)
+            last.start = entry.start
+            last.caretBefore = entry.start + last.removedLength
+            last.caretAfter = entry.caretAfter
+            return true
         }
-        return null
+        return false
     }
 
     private fun syncUndoFlags() {
@@ -892,8 +986,11 @@ class EditorViewModel(
 
     /** 按撤销单元反向替换正文，并把单活输入框挪到改动处。 */
     private fun applyUndoEntry(entry: UndoEntry, reverse: Boolean) {
-        val removed = if (reverse) entry.inserted else entry.removed
-        val inserted = if (reverse) entry.removed else entry.inserted
+        // 合并过的记录要现拼一次字符串，这里只取一次，避免 reverse 两边各拼一遍
+        val entryRemoved = entry.removed
+        val entryInserted = entry.inserted
+        val removed = if (reverse) entryInserted else entryRemoved
+        val inserted = if (reverse) entryRemoved else entryInserted
         val caret = if (reverse) entry.caretBefore else entry.caretAfter
         if (!document.replace(entry.start, removed.length, inserted)) {
             // 块模型彻底跟不上：按当前可见文本整章重建，避免撤销把正文写丢

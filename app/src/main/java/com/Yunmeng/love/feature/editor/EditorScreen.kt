@@ -513,7 +513,11 @@ fun EditorScreen(
             }
         }
     }
-    val inputTransformation = remember(inputSettings) { EditorInputTransformation(inputSettings) }
+    // 输入内核与块模型共用一张交接票据：这轮按键改了哪一段，输入层算过一次就够，
+    // 提交侧不必再把整块正文比一遍。票据核对不过时提交侧自己回退，正确性不依赖它
+    val inputTransformation = remember(inputSettings, viewModel) {
+        EditorInputTransformation(inputSettings, viewModel.editTickets)
+    }
     val copyDoneMessage = stringResource(R.string.editor_copy_all_done)
     val copyEmptyMessage = stringResource(R.string.editor_copy_all_empty)
     // 快捷功能栏每一项都直接复用编辑器与作品层级已有的能力，不新开页面、不复制逻辑

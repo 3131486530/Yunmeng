@@ -435,6 +435,47 @@ class BlockDocument {
     }
 
     /**
+     * 只改一个块内部的一小段：块号已知时直接落地，不再按整章坐标反查块号。
+     *
+     * 逐键提交明确知道自己改的是活动块（`index`），走 [replace] 还要在树状数组上做一次
+     * 「整章偏移 → 块号」的二分查找；单章一千万字时块数上万，这一下纯属白付。
+     * 改动落账与 [replace] 的单块分支完全一致：字数按改动窗口增量修正，
+     * 长度变化只做一次树状数组点更新，绝不触发整章前缀和重算。
+     *
+     * 返回 false 表示块号或块内区间越界，调用方退回 [replace]。
+     */
+    fun replaceInBlock(index: Int, localStart: Int, removed: Int, inserted: CharSequence): Boolean {
+        if (!loaded) return false
+        if (index < 0 || index >= blocks.size) return false
+        val block = blocks[index]
+        val text = block.text
+        if (localStart < 0 || removed < 0 || localStart + removed > text.length) return false
+        val builder = StringBuilder(text.length + inserted.length - removed)
+        builder.append(text, 0, localStart)
+        builder.append(inserted)
+        builder.append(text, localStart + removed, text.length)
+        val merged = builder.toString()
+        val previous = blocks.getOrNull(index - 1)
+        val next = blocks.getOrNull(index + 1)
+        val beforeStitch = stitchOf(previous, block) + stitchOf(block, next)
+        val oldLength = text.length
+        val oldWords = block.wordCount
+        block.text = merged
+        block.wordCount = oldWords + TextMetrics.wordDelta(text, localStart, removed, inserted)
+        dirty.add(block)
+        val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
+        stitchCount += afterStitch - beforeStitch
+        totalWords += block.wordCount - oldWords - (afterStitch - beforeStitch)
+        val delta = merged.length - oldLength
+        if (delta != 0) {
+            totalChars += delta
+            addLength(index, delta)
+        }
+        lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
+        return true
+    }
+
+    /**
      * 拿整章文本与块模型比对，把改动落成局部替换。
      *
      * 只比光标前后各一个窗口：左侧按同一偏移比对、右侧按长度差平移比对，

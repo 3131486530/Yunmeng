@@ -12,6 +12,8 @@ private data class EditorInputDelta(
     val removedLength: Int,
     /** 新插入的文本。 */
     val inserted: String,
+    /** 被替换掉的原文，逐键路径上通常是空串或一两个字，用来记交接票据。 */
+    val removedText: String,
 )
 
 /**
@@ -23,6 +25,13 @@ private data class EditorInputDelta(
  */
 class EditorInputTransformation(
     private val settings: EditorInputSettings = EditorInputSettings(),
+    /**
+     * 本次编辑的交接票据：块模型提交时按它直接定位改动区间。
+     *
+     * 这里本来就把框架记录的变更区间读出来了，块模型那一侧没必要再把整块正文
+     * 做一遍最长公共前后缀去重新找同一个位置。
+     */
+    private val tickets: EditorEditTicket = EditorEditTicket(),
 ) : InputTransformation {
 
     override fun TextFieldBuffer.transformInput() {
@@ -32,22 +41,53 @@ class EditorInputTransformation(
         val current = if (smallEdit) asCharSequence() else originalText
         // 先读框架记录的变更区间，拿不到单段结果（组合区替换、一次换入多段）才退回整块前后缀比对
         val delta = if (smallEdit) singleChangeDelta() ?: deltaOf(originalText, current) else null
-        // 输入法自动补全成对符号时，光标收回两符号中间
+        // 票据先作废、算出来就补记：下面几条分支里有的是「只挪光标」（票据仍然有效），
+        // 有的是「同一次输入里又改了一遍缓冲」（票据必须作废），逐条走下来才不会交错
+        tickets.invalidate()
+        noteTicket(delta)
+        // 输入法自动补全成对符号时，光标收回两符号中间（这里只动选区，正文没变，票据照旧可用）
         if (delta != null && delta.removedLength == 0 && centerCaretInPair(delta)) return
         // 本次编辑以换行结尾（含输入法替换组合区后提交的换行，inserted 可能不止一个字符）
         val newlineIndex = delta?.newlineInsertStart() ?: -1
         if (newlineIndex >= 0) {
             val caret = newlineIndex + 1
-            if (settings.bracketEnterExitEnabled && exitBracketOnEnter(current, newlineIndex, caret)) return
+            if (settings.bracketEnterExitEnabled) {
+                // 括号跳出会在缓冲里再改一次（撤掉刚插入的换行），真跳出了这次编辑就不止一段
+                tickets.invalidate()
+                if (exitBracketOnEnter(current, newlineIndex, caret)) return
+                noteTicket(delta)
+            }
             // 段落缩进完全由显示层渲染，正文里不写任何空白字符，
             // 回车后自然就是缩进后的段落，缩进也删不掉、不计入字数
             return
         }
         // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
-        if (settings.bracketEnterExitEnabled && retryBracketExit()) return
+        if (settings.bracketEnterExitEnabled) {
+            tickets.invalidate()
+            if (retryBracketExit()) return
+            noteTicket(delta)
+        }
         // 段首退格：把这一段并回上一段末尾，光标落到上一段正文末尾。
         // 只认「正文净少一个字符且原文被删位是换行」这一种形态，即框架真的删到了正文换行。
-        if (delta != null && mergeIntoPreviousParagraph(delta, lengthDelta)) return
+        if (delta != null) {
+            tickets.invalidate()
+            if (mergeIntoPreviousParagraph(delta, lengthDelta)) return
+            noteTicket(delta)
+        }
+    }
+
+    /** 把这次编辑的区间记成票据；改动量大到不进按键路径时只作废，不留文本。 */
+    private fun TextFieldBuffer.noteTicket(delta: EditorInputDelta?) {
+        if (delta == null) {
+            tickets.invalidate()
+            return
+        }
+        tickets.record(
+            start = delta.start,
+            removedText = delta.removedText,
+            insertedText = delta.inserted,
+            bufferLength = length,
+        )
     }
 
     /**
@@ -236,7 +276,20 @@ class EditorInputTransformation(
             start = replaced.start,
             removedLength = removedLength,
             inserted = inserted,
+            // 删字与选字替换才需要这段原文；纯插入时留空串，逐键主路径不为它分配
+            removedText = if (removedLength <= 0) "" else textOf(originalText, replaced.start, removedLength),
         )
+    }
+
+    /** 取出原文里的一小段（票据只覆盖几个字符），定长数组一次拷完。 */
+    private fun textOf(source: CharSequence, offset: Int, length: Int): String {
+        val chars = CharArray(length)
+        var copied = 0
+        while (copied < length) {
+            chars[copied] = source[offset + copied]
+            copied++
+        }
+        return String(chars)
     }
 
     /** 用公共前后缀定位本次编辑区间，只在长度相差一时调用。 */
@@ -258,6 +311,8 @@ class EditorInputTransformation(
             start = prefix,
             removedLength = removed,
             inserted = current.substring(prefix, prefix + insertedLength),
+            // 兜底路径本来就少走，这段原文直接截取，票据那边超长会自己作废
+            removedText = if (removed <= 0) "" else textOf(original, prefix, removed),
         )
     }
 
