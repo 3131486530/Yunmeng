@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,7 +97,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
@@ -131,7 +129,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -194,8 +191,6 @@ import com.Yunmeng.love.ui.ExpressiveMenuItemShape
 import com.Yunmeng.love.ui.ExpressiveStepperRow
 import com.Yunmeng.love.ui.ExpressiveSwitchRow
 import com.Yunmeng.love.ui.ExpressiveMenuSwitchItem
-import android.content.ClipData
-import android.content.ClipboardManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
@@ -339,11 +334,8 @@ internal fun ColumnScope.EditorBodyArea(
     val activeSeed by viewModel.activeSeed
     val pendingCaret by viewModel.pendingCaret
     val scrollNonce by viewModel.scrollNonce
-    // 跨块选区与粘贴导入进度：两个都是低频状态，只在建立选区、导入时才触发重组
-    val selection by viewModel.selection
+    // 粘贴导入进度：低频状态，只在粘贴导入时才触发重组
     val importProgress by viewModel.importProgress
-    val selectedBlockCount = remember(selection) { viewModel.selectedBlockCount() }
-    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     // 活动块自己的滚动状态：块比一屏高时，块内由它来滚，外层列表只负责把这块摆进视野。
     // 光标与行线的自绘位置都按这个值做偏移，所以光标跟随不再依赖任何坐标换算
     val blockScrollState = remember { ScrollState(0) }
@@ -472,8 +464,6 @@ internal fun ColumnScope.EditorBodyArea(
                         blockRevision = blockRevision,
                         renderCache = renderCache,
                         isActive = isActive,
-                        // 跨块选区按块加底色：只有可见的十几块会跟着选区变化重组一次
-                        selected = viewModel.isBlockSelected(index),
                         activeSeed = activeSeed,
                         pendingCaret = pendingCaret,
                         trimTail = isActive && !visuals.autoBlankLine &&
@@ -534,51 +524,6 @@ internal fun ColumnScope.EditorBodyArea(
                     .padding(top = BODY_OVERLAY_PADDING_DP.dp),
             )
         }
-        // 跨块选区操作条：选区只对齐块边界，复制、剪切、删除都只碰这一条区间
-        val blockSelection = selection
-        if (blockSelection != null && importing == null) {
-            val noticeCopied = stringResource(R.string.editor_selection_copied)
-            val noticeCut = stringResource(R.string.editor_selection_cut_done)
-            val noticeDeleted = stringResource(R.string.editor_selection_deleted)
-            val noticeTooLong = stringResource(R.string.editor_selection_too_long)
-            EditorSelectionBar(
-                summary = stringResource(
-                    R.string.editor_selection_summary,
-                    selectedBlockCount,
-                    blockSelection.length.toString(),
-                ),
-                onCopy = {
-                    // 复制前才把区间拼成整串，日常不持有整章副本；超上限就提示缩小范围
-                    val text = viewModel.selectionText()
-                    if (text == null) {
-                        onNotice(noticeTooLong)
-                    } else {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Yunmeng", text))
-                        onNotice(noticeCopied)
-                    }
-                },
-                onCut = {
-                    val text = viewModel.selectionText()
-                    if (text == null) {
-                        onNotice(noticeTooLong)
-                    } else {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Yunmeng", text))
-                        viewModel.deleteSelection()
-                        onNotice(noticeCut)
-                    }
-                },
-                onDelete = {
-                    viewModel.deleteSelection()
-                    onNotice(noticeDeleted)
-                },
-                onSelectAll = { viewModel.selectWholeChapter() },
-                onClear = { viewModel.clearSelection() },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(innerPadding)
-                    .padding(top = BODY_OVERLAY_PADDING_DP.dp),
-            )
-        }
         // 打字把光标顶出可视区时把内容滚上来。块内那段由活动块自己的滚动容器负责
         // （它在任何偏移下都能把光标露出来），这里只处理外层：章末推到底、活动块整块摆进视野
         CaretAutoScroll(
@@ -614,7 +559,6 @@ private fun EditorBlock(
     /** 只读块渲染成果缓存：滚回来、切块回看都不必重算。 */
     renderCache: EditorRenderCache,
     isActive: Boolean,
-    selected: Boolean,
     activeSeed: Long,
     pendingCaret: Int,
     trimTail: Boolean,
@@ -692,13 +636,7 @@ private fun EditorBlock(
         if (visuals.focusDimmed && !isActive) bodyStyle.copy(color = visuals.dimColor) else bodyStyle
     }
 
-    // 选区底色按块铺：跨块选区只对齐块边界，一块要么整块在选区内、要么完全在外
-    val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = SELECTION_FILL_ALPHA)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (selected) selectionFill else Color.Transparent),
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
         if (isActive) {
             ActiveBlock(
                 index = index,
@@ -853,8 +791,6 @@ private fun InactiveBlock(
             .fillMaxWidth()
             .pointerInput(blockUid, text) {
                 detectTapGestures(
-                    // 长按选块：跨块选区以块为单位，连续长按几块就是选中一大段
-                    onLongPress = { viewModel.selectBlock(blockPos) },
                     onTap = { position ->
                         val layout = layoutState.value
                         val displayOffset = layout?.getOffsetForPosition(position) ?: 0
@@ -1329,48 +1265,6 @@ private const val BODY_OVERLAY_PADDING_DP = 6
  * 既不影响「翻看前文时不动列表」的既有语义，也把按键路径上的布局读取彻底去掉。
  */
 private const val CARET_REVEAL_DEBOUNCE_MS = 140L
-
-/**
- * 跨块选区操作条。
- *
- * 千万字正文里拖选整章不现实，选区按块边界成立：长按选中一块，继续长按相邻块就是并集。
- * 操作条只说清选了多少，按钮都作用在这一条区间上，不复制正文本身。
- */
-@Composable
-private fun EditorSelectionBar(
-    summary: String,
-    onCopy: () -> Unit,
-    onCut: () -> Unit,
-    onDelete: () -> Unit,
-    onSelectAll: () -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onCopy) { Text(stringResource(R.string.editor_selection_copy)) }
-                TextButton(onClick = onCut) { Text(stringResource(R.string.editor_selection_cut)) }
-                TextButton(onClick = onDelete) { Text(stringResource(R.string.editor_selection_delete)) }
-                Spacer(modifier = Modifier.weight(1f))
-                TextButton(onClick = onSelectAll) { Text(stringResource(R.string.editor_selection_all)) }
-                TextButton(onClick = onClear) { Text(stringResource(R.string.editor_selection_clear)) }
-            }
-        }
-    }
-}
 
 /** 粘贴导入进度：百分比按已挂载字数算，导入期间正文下方照常可以滚。 */
 @Composable
