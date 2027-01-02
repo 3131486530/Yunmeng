@@ -21,6 +21,7 @@ import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
+import com.Yunmeng.love.core.editor.block.ACTIVE_BLOCK_MAX_CHARS
 import com.Yunmeng.love.core.editor.block.BLOCK_MAX_CHARS
 import com.Yunmeng.love.core.editor.block.BLOCK_MIN_CHARS
 import com.Yunmeng.love.core.editor.block.BLOCK_TARGET_CHARS
@@ -747,6 +748,9 @@ class EditorViewModel(
      * 这里把上限补回来：切点永远挑在光标的一侧，切完只把缓冲裁掉切出去的那一截，
      * 另一半当场成为新块。正文一个字都没改，因此撤销栈不用动；输入框不重建、
      * 焦点不挪，输入法的组合态也不会被这种切分打断（组合期间本来就不提交）。
+     *
+     * 阈值用的是活动块自己那一档 [ACTIVE_BLOCK_MAX_CHARS]，比普通块上限更小：
+     * 历史块排版一次就停在缓存里，活动块却要每键排一次，这两者不该共用一个上限。
      */
     private fun splitOverlongActiveBlock(index: Int) {
         // 只切当前活动块：别的块没有输入框缓冲，也就没有「裁掉切出去那一截」这回事
@@ -755,8 +759,8 @@ class EditorViewModel(
         if (index < 0 || index >= document.blockCount) return
         val text = document.textAt(index)
         val length = text.length
-        // 上限就是块长上限：切完活动块回落到目标块长附近，每键成本重新有上界
-        if (length <= BLOCK_MAX_CHARS) return
+        // 上限按活动块单独的一档算：切完回落到目标块长附近，每键的整块排版就重新有上界
+        if (length <= ACTIVE_BLOCK_MAX_CHARS) return
         val bufferLength = state.text.length
         if (bufferLength <= BLOCK_MIN_CHARS) return
         val caret = state.selection.end.coerceIn(0, bufferLength)
