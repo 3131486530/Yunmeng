@@ -252,11 +252,11 @@ internal fun EditorCaret(
     // 光标闪烁原来是一条 60fps 的无限动画：正文旁边这一层每秒重绘六十次，
     // 打字时它和输入法、文本排版一起抢同一份帧预算，长章里就是字跟手慢、光标发涩。
     // 5.13.149 改成「打字期间常亮、停手两个节拍之后才闪」，每秒只刷两次；
-    // 5.13.167 再换观感：不再是硬亮硬灭地闪，而是停手满 3 秒后进入呼吸——
-    // 透明度按正弦缓入缓出，由实到虚再回实，最暗也留一点底，
-    // 不会出现光标整个消失后再跳出来的闪断感。
+    // 5.13.167 再换观感：不再是硬亮硬灭地闪，而是停手满 3 秒后进入呼吸。
+    // 5.13.168 把呼吸本身调柔：相位起点必须落在最实那一端，跟常亮无缝接上；
+    // 幅度按渐入长开；周期放慢到一次 3.6 秒；最虚留三成底，不掉到看不见。
     // 呼吸只改这一层的图层透明度（graphicsLayer），Canvas 的绘制块不重跑，
-    // 也不重新换算插入点，一个两秒的呼吸周期只花二十几次图层属性更新。
+    // 也不重新换算插入点。
     var caretAlpha by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(Unit) {
         // 打字信号直接从这一层已有的两个取数口读：正文长度变了说明落了字，
@@ -264,36 +264,40 @@ internal fun EditorCaret(
         var lastCaret = caretOffset()
         var lastLength = sourceText().length
         var idleMs = 0L
-        var phaseMs = 0f
         var breathing = false
+        // 呼吸相位按真实时间算，不按节拍数累加：delay 会被帧调度拉长几毫秒，
+        // 一拍一拍攒出来的相位会让呼吸忽快忽慢，节奏不均匀
+        var breathStartNs = 0L
         while (true) {
             // 常亮期用低频巡检，这一层一次都不重绘；进了呼吸才换成细节拍
             delay(if (breathing) CARET_BREATH_TICK_MS else CARET_IDLE_TICK_MS)
             val caret = caretOffset()
             val length = sourceText().length
             if (caret != lastCaret || length != lastLength) {
-                // 又动了一下：退回常亮，呼吸相位清零，下次停手重新数满 3 秒
+                // 又动了一下：退回常亮，呼吸时钟清零，下次停手重新数满 3 秒
                 lastCaret = caret
                 lastLength = length
                 idleMs = 0L
-                phaseMs = 0f
                 breathing = false
                 if (caretAlpha != 1f) caretAlpha = 1f
                 continue
             }
             if (!breathing) {
                 idleMs += CARET_IDLE_TICK_MS
-                if (idleMs >= CARET_BREATH_IDLE_MS) {
-                    breathing = true
-                    phaseMs = 0f
-                }
+                if (idleMs < CARET_BREATH_IDLE_MS) continue
+                breathing = true
+                breathStartNs = System.nanoTime()
                 continue
             }
-            // 呼吸：相位 0 处正弦取到最实，正好接上常亮的 1f，起手不会一顿
-            phaseMs += CARET_BREATH_TICK_MS
-            val turns = (phaseMs % CARET_BREATH_PERIOD_MS) / CARET_BREATH_PERIOD_MS
-            val wave = (1f - cos(turns * 2f * PI.toFloat())) / 2f
-            caretAlpha = CARET_BREATH_MIN_ALPHA + (1f - CARET_BREATH_MIN_ALPHA) * wave
+            val elapsedMs = (System.nanoTime() - breathStartNs) / 1_000_000f
+            // 半个余弦的起点取到最实（wave = 1），正好接上常亮，起手没有任何台阶；
+            // 反向写成 (1 - cos) / 2 会让第一个节拍直接从最实跳到最虚，开头就是一次硬闪
+            val turns = (elapsedMs % CARET_BREATH_PERIOD_MS) / CARET_BREATH_PERIOD_MS
+            val wave = (1f + cos(turns * 2f * PI.toFloat())) / 2f
+            // 幅度渐入：刚停手那一下不直接给满幅，先浅浅地起伏再慢慢张开，
+            // 观感上是「光标安静下来了」，而不是「光标开始闪了」
+            val ramp = (elapsedMs / CARET_BREATH_RAMP_MS).coerceIn(0f, 1f)
+            caretAlpha = 1f - (1f - wave) * ramp * (1f - CARET_BREATH_MIN_ALPHA)
         }
     }
     // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
@@ -346,11 +350,14 @@ private const val CARET_IDLE_TICK_MS = 280L
 /** 停手多久之后才开始呼吸：敲完想一会儿再回看时，光标还是老老实实常亮。 */
 private const val CARET_BREATH_IDLE_MS = 3_000L
 
-/** 呼吸期的更新节拍：80ms 一步，一个周期 25 步，肉眼看就是连续渐变。 */
-private const val CARET_BREATH_TICK_MS = 80L
+/** 呼吸期的更新节拍：33ms 一步，一个周期一百多步，明暗是连续渐变而不是一档一档跳。 */
+private const val CARET_BREATH_TICK_MS = 33L
 
-/** 一个完整呼吸周期的时长（由实到虚再回实）。 */
-private const val CARET_BREATH_PERIOD_MS = 2_000f
+/** 一个完整呼吸周期的时长：接近静息呼吸的一次起伏，不催也不拖。 */
+private const val CARET_BREATH_PERIOD_MS = 3_600f
 
-/** 呼吸到最虚那一端的透明度：不完全归零，避免光标整个消失的闪断。 */
-private const val CARET_BREATH_MIN_ALPHA = 0.18f
+/** 呼吸幅度从零长到满所用的时间：刚停手先浅浅起伏，慢慢张开。 */
+private const val CARET_BREATH_RAMP_MS = 1_800f
+
+/** 呼吸到最虚那一端的透明度：留三成底，光标不会掉到看不见。 */
+private const val CARET_BREATH_MIN_ALPHA = 0.30f
