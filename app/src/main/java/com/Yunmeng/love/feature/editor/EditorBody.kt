@@ -867,7 +867,16 @@ private fun ActiveBlock(
         // 真正要比对时直接读这层视图，只有改动那一两个字会被取成字符串
         snapshotFlow { state.text }
             .collect { buffer ->
-                val commit = viewModel.onBufferChanged(state, index, trimTail)
+                // 组合串（拼音、假名）还在输入法手里，这一帧的正文不是最终的字，
+                // 提交进块模型只是让逐键路径白跑一遍比对与记账，见 onBufferChanged 的说明。
+                // 只认「组合区里确实有字」这一种，collapsed 的空组合区（部分输入法收尾时会
+                // 留一个零长度组合）不算，那种情况下正文已经是要落下的字，必须照常提交
+                val commit = viewModel.onBufferChanged(
+                    state = state,
+                    index = index,
+                    trimTail = trimTail,
+                    composing = state.composition?.let { !it.collapsed } == true,
+                )
                 // 兜底修复的前提是「光标左边刚落了换行」，所以只有这次改动确实多出换行
                 // 才需要进去看一遍。删字、等长替换永远不成立，之前每键都调一次是白读正文
                 if (commit.newlineAdded) repairBracketExit(state)

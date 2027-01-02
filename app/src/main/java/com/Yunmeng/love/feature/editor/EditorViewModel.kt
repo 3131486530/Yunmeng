@@ -497,8 +497,16 @@ class EditorViewModel(
      * 直接拿缓冲区视图和块模型比对：原来每按一键要先把整块正文 toString() 一份做快照，
      * 再为块尾换行拼第二份，提交时又整块比一遍——块长 512 时每键白复制上千字符。
      * 现在只有改动窗口那一段（通常一两个字）会取成字符串。
+     *
+     * [composing] 为真表示输入法还在拼这串字（中文拼音、日文假名这类）：这一刻缓冲里
+     * 放的是「pinyin」这种组合串，不是要落到正文里的字。中间态一律不进块模型。
      */
-    fun onBufferChanged(state: TextFieldState, index: Int, trimTail: Boolean): BufferCommit {
+    fun onBufferChanged(
+        state: TextFieldState,
+        index: Int,
+        trimTail: Boolean,
+        composing: Boolean = false,
+    ): BufferCommit {
         if (state !== activeBuffer || index != _activeIndex.value) return BufferCommit.NoChange
         // 导入期间块文本与光标都由导入协程掌管：那一帧的缓冲只是槽位块快照，
         // 回写会把已经挂上的片冲掉，光标也会被快照的 0 位置拉回块首
@@ -511,6 +519,16 @@ class EditorViewModel(
         if (currentCaret.block != index || currentCaret.offset != caretOffset) {
             _caret.value = BlockCursor(index, caretOffset)
         }
+        // 组合串不落块：打一个汉字，输入法通常要把组合串改上三到八遍（每敲一个字母一遍），
+        // 每一次都会让正文流发射，原来每一次都完整走一趟「整块前后缀比对 → 拼新块字符串 →
+        // 字数增量 → 树状数组点更新 → 撤销记账 → 自动保存与查找世代号」，
+        // 而这些中间态一秒后就被输入法自己换掉，落进块模型再撤销记录里全是噪声。
+        // 跳过之后真正落字那一次（组合结束、缓冲里是汉字）照常提交；那时块模型与缓冲的
+        // 差异是「整串组合串变成落下的字」，票据必然核对不过，自动退回整块前后缀比对，
+        // 所以正确性不依赖这里跳过多少次。要按块模型坐标做事的入口（撤销、重做、替换、
+        // 插入符号、切换块、保存）都先走 [syncActive] 冲刷一次，冲刷不看组合标志，
+        // 组合中被按下的这些操作照样能把缓冲现状立刻落到块模型上
+        if (composing) return BufferCommit.NoChange
         return commitBuffer(index, buffer, trimTail)
     }
 
