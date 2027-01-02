@@ -437,10 +437,25 @@ internal fun ColumnScope.EditorBodyArea(
                     // 版本号本身改成派生：块模型里不再每块挂一个快照状态（千万字章省下
                     // 十几万个对象），推进集中在一个共用信号上，这里派生一层取回本块的值——
                     // 别的块推进时这一层只重算一次、读数没变就照样不通知，重组范围不变
-                    val blockRevision = remember(index, viewModel) {
+                    //
+                    // 活动块反过来必须断掉这条订阅：它正在打字，正文由自己的输入缓冲自持，
+                    // 块模型每键都会跟着变一次，再盯着版本号就等于每敲一个字把整块重跑一遍——
+                    // 输入框、光标图层、行间线全部重新组合、重新装配修改器链，而屏幕上的字
+                    // 本来就是输入框自己画出来的，这一遍什么都不用改。只有两件事需要立刻跟上：
+                    // 换一代缓冲（换块、撤销、跳转、程序化插入，都经 seed 推进），以及查找高亮
+                    // 要跟着刚敲进去的字实时挪位。前者靠 seed 重读种子正文，后者让活动块
+                    // 在查找面板开着时照旧订阅版本号，两条路各自够用，平时一格都不读
+                    val revisionState = remember(index, viewModel) {
                         derivedStateOf { viewModel.blockRevision(index) }
-                    }.value
-                    val blockText = remember(index, blockRevision, isActive) { viewModel.textOf(index) }
+                    }
+                    val findLive = findMatches.matches.isNotEmpty() || activeMatch != null
+                    val blockRevision = if (isActive && !findLive) 0 else revisionState.value
+                    // 种子正文只在这两条路上重读：活动块看 seed（打字本身不进这里），
+                    // 别的块看自己的版本号。别的块推进时 seedKey 恒为 0，不会跟着重取正文
+                    val seedKey = if (isActive) activeSeed else 0L
+                    val blockText = remember(index, isActive, blockRevision, seedKey) {
+                        viewModel.textOf(index)
+                    }
                     EditorBlock(
                         index = index,
                         text = blockText,
