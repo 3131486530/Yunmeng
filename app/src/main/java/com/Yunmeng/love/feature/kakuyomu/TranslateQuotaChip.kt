@@ -130,14 +130,13 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            // 数字按等宽字形排（写在 style 里，Text 本身没有这个参数）：倒计时从 23s 走到 9s
+            // 只少一位数字，牌子的宽度变化被压到最小，标题和右侧按钮不会跟着每秒左右挪。
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            // 数字按等宽字形排：倒计时从 23s 走到 9s 时只少一位数字，牌子的宽度变化被压到最小，
-            // 标题和右侧按钮不会跟着每秒左右挪。
-            fontFeatureSettings = "tnum",
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
