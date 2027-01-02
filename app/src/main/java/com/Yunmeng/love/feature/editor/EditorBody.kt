@@ -167,6 +167,7 @@ import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorReadingPosition
+import com.Yunmeng.love.core.editor.EditorRenderCache
 import com.Yunmeng.love.core.editor.EditorStyle
 import com.Yunmeng.love.core.editor.EditorSymbol
 import com.Yunmeng.love.core.editor.EditorSymbols
