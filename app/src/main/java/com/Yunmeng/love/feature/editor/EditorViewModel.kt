@@ -438,8 +438,32 @@ class EditorViewModel(
         // 回写会把已经挂上的片冲掉，光标也会被快照的 0 位置拉回块首
         if (importing) return BufferCommit.NoChange
         val buffer = state.text
-        _caret.value = BlockCursor(index, state.selection.end.coerceIn(0, buffer.length))
+        // 光标位置没变就不造新对象：逐键路径上这里每键都跑一次，
+        // 光标没动的按键（补全回插、输入法改组合串）不该产生一次快照失效
+        val caretOffset = state.selection.end.coerceIn(0, buffer.length)
+        val currentCaret = _caret.value
+        if (currentCaret.block != index || currentCaret.offset != caretOffset) {
+            _caret.value = BlockCursor(index, caretOffset)
+        }
         return commitBuffer(index, buffer, trimTail)
+    }
+
+    /**
+     * 选区自己动了、正文一个字没变：只把自绘光标挪过去。
+     *
+     * 以前选区变化也走 [onBufferChanged]，等于每移动一次光标都要把整块正文做一遍
+     * 最长公共前后缀比对、再确认一遍有没有多出换行、再推一次自动保存与查找刷新。
+     * 点一下正文、方向键挪动、输入法调整组合串都会白付这份开销，块越长越明显。
+     */
+    fun onCaretMoved(state: TextFieldState, index: Int) {
+        if (state !== activeBuffer || index != _activeIndex.value) return
+        // 导入期间光标由导入协程掌管，这里不能反着改回去
+        if (importing) return
+        val position = state.selection.end.coerceIn(0, state.text.length)
+        val current = _caret.value
+        // 位置没变就直接返回：每键少造一个光标对象，也少一次快照失效通知
+        if (current.block == index && current.offset == position) return
+        _caret.value = BlockCursor(index, position)
     }
 
     /** 把当前缓冲的最新内容同步进块模型；没有活动缓冲时什么都不做。 */
@@ -481,16 +505,42 @@ class EditorViewModel(
         val removedLength = oldLength - prefix - suffix
         val bodyEnd = newLength - suffix
         if (removedLength == 0 && bodyEnd == prefix) return BufferCommit.NoChange
-        // 改动窗口里的换行净增量：章末滚底靠它判断「是不是真的多了一行」，只数改动段
+        // 改动窗口里的换行净增量：章末滚底靠它判断「是不是真的多了一行」，只数改动段。
+        // 删除侧与插入侧并成一次走：两边都从 prefix 起，短的那段先走完再补剩下的一段。
+        // 逐键时窗口通常只有一两个字，少一次循环进出，也少一次下标重算
         var newlineDelta = 0
-        for (position in prefix until prefix + removedLength) {
+        val removedEnd = prefix + removedLength
+        val sharedEnd = minOf(removedEnd, bodyEnd)
+        var position = prefix
+        while (position < sharedEnd) {
             if (old[position] == '\n') newlineDelta -= 1
-        }
-        for (position in prefix until bodyEnd) {
             if (buffer[position] == '\n') newlineDelta += 1
+            position++
         }
-        // 只有改动窗口这一段取成字符串：块模型与撤销记账都用它
-        val inserted = buildString(bodyEnd - prefix) { append(buffer, prefix, bodyEnd) }
+        while (position < removedEnd) {
+            if (old[position] == '\n') newlineDelta -= 1
+            position++
+        }
+        while (position < bodyEnd) {
+            if (buffer[position] == '\n') newlineDelta += 1
+            position++
+        }
+        // 只有改动窗口这一段取成字符串：块模型与撤销记账都用它。
+        // 逐键路径上这段代码每键都跑，先量好长度一次拷进定长数组，
+        // 不走 buildString 那层可变缓冲——打字时窗口常常只有一个字符，
+        // 那层缓冲的分配与扩容比这次拷贝本身还贵
+        val insertedLength = bodyEnd - prefix
+        val inserted = if (insertedLength <= 0) {
+            ""
+        } else {
+            val chars = CharArray(insertedLength)
+            var copied = 0
+            while (copied < insertedLength) {
+                chars[copied] = buffer[prefix + copied]
+                copied++
+            }
+            String(chars)
+        }
         val blockStart = document.startOf(index)
         val start = blockStart + prefix
         // 正文一改，跨块选区就作废：选区的整章偏移是旧正文上的坐标，留着会删错地方

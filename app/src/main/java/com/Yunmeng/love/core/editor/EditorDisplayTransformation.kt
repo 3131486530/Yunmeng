@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 
 /** 自动空一行在显示层补的换行符：与正文换行一样只占一行，正文里不写这个字符。 */
@@ -190,6 +191,15 @@ class EditorDisplayLayout internal constructor(
         return count
     }
 }
+
+/**
+ * [EditorDisplayTransformation.styledDisplay] 的成果：一份可直接交给文本组件渲染的着色正文，
+ * 以及这份正文对应的插入点表（只读块点击定位要拿它把显示坐标反查回源坐标）。
+ */
+class StyledDisplay(
+    val text: AnnotatedString,
+    val layout: EditorDisplayLayout,
+)
 
 /**
  * 活动块最近一帧显示布局的缓存。
@@ -399,6 +409,99 @@ class EditorDisplayTransformation(
             }
             drawn++
         }
+    }
+
+    /**
+     * 只读块用：把「显示层要插入的空行与缩进 + 要着的颜色」一次算成可直接渲染的成果。
+     *
+     * [transformOutput] 走的是输入缓冲区那条路——在缓冲区上逐点 `replace` 插入、用 `addStyle` 上色，
+     * 只有 state 形态的输入框才吃这套变换。只读块改用普通文本组件渲染（省掉每块一整套输入框管线），
+     * 就必须自己把同一件事做出来：这里读的是同一次 [scanLayoutAndStyles] 扫描、同一套坐标换算
+     * [EditorDisplayLayout.map]、同一批上限常量与同一种插入文本，因此两条路排出来的行、缩进、
+     * 空行与颜色逐字一致，不会出现「只读块和正在写的那块排版不一样」。
+     *
+     * 顺手把这份插入点表带出去：只读块的点击定位要拿它反查源坐标，
+     * 同一段正文不必再为点击换算扫第二遍。
+     */
+    fun styledDisplay(source: CharSequence): StyledDisplay {
+        val indentChars = firstLineIndentChars
+        val leadStyle = sentenceLeadStyle
+        val needDialogue = dialogueHighlight && dialogueColor.isSpecified
+        val scan = scanLayoutAndStyles(
+            source = source,
+            indentChars = indentChars,
+            autoBlankLine = autoBlankLine,
+            collectLeads = leadStyle != null,
+            collectDialogue = needDialogue,
+        )
+        val layout = scan.layout
+        // 与 transformOutput 的空章节特例一致：一个字都没有时只渲染段首缩进，不补自动空行，
+        // 否则只读块会比活动块多出一整行。空块不可能有句首、对话或命中，
+        // 直接返回也就没有后续坐标越界的可能
+        if (source.isEmpty()) {
+            val prefix = if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
+            return StyledDisplay(AnnotatedString(prefix), layout)
+        }
+        // 显示文本必须和活动块那条路逐字等价，所以这里不交给 [EditorDisplayLayout.render]：
+        // 插入点数组在「\r\n 与空段落混排」时并非严格升序（空行要插在 \r 之前，
+        // 可以落在前一个插入点左侧），render 按数组正序推进游标，遇到回退的点会把
+        // 已输出的正文再吐一遍。活动块走的是倒序逐点插入，这里照抄同一套顺序。
+        val display = StringBuilder(source)
+        var insertIndex = layout.insertCount - 1
+        while (insertIndex >= 0) {
+            display.insert(layout.sourcePosition(insertIndex), layout.insertText(insertIndex))
+            insertIndex--
+        }
+        val builder = AnnotatedString.Builder(display.toString())
+        if (leadStyle != null) {
+            var leadApplied = 0
+            // 句首必然是单字，收集结果直接是源下标，省掉区间对象装箱
+            val leadPositions = scan.sentenceLeads
+            for (leadPosition in leadPositions) {
+                if (leadApplied >= MAX_SENTENCE_LEADS) break
+                val leadStart = layout.map(leadPosition)
+                val leadEnd = layout.map(leadPosition + 1)
+                if (leadEnd > leadStart) {
+                    builder.addStyle(leadStyle, leadStart, leadEnd)
+                    leadApplied++
+                }
+            }
+        }
+        if (needDialogue) {
+            val ranges = scan.dialogueRanges
+            var applied = 0
+            // 对话色只有一种，样式建一次复用
+            val dialogueStyle = SpanStyle(color = dialogueColor)
+            // 平坦数组按 [open, close] 成对存放，引号可嵌套，区间起点并非严格升序，
+            // 所以坐标换算只能走二分，不能按顺序推进
+            var pairIndex = 0
+            while (pairIndex + 1 < ranges.size && applied < MAX_DIALOGUE_RANGES) {
+                val start = layout.map(ranges[pairIndex])
+                val endExclusive = layout.map(ranges[pairIndex + 1] + 1)
+                if (endExclusive > start) {
+                    builder.addStyle(dialogueStyle, start, endExclusive)
+                    applied++
+                }
+                pairIndex += 2
+            }
+        }
+        if (matches.isNotEmpty()) {
+            val matchStyle = if (matchColor.isSpecified) SpanStyle(background = matchColor) else null
+            val activeMatchStyle =
+                if (activeMatchColor.isSpecified) SpanStyle(background = activeMatchColor) else null
+            var drawn = 0
+            for (match in matches) {
+                if (drawn >= MAX_HIGHLIGHTED_MATCHES) break
+                val isActive = activeMatch != null &&
+                    match.start == activeMatch.start && match.end == activeMatch.end
+                val spanStyle = if (isActive) activeMatchStyle else matchStyle
+                if (spanStyle != null) {
+                    builder.addStyle(spanStyle, layout.map(match.start), layout.map(match.end))
+                }
+                drawn++
+            }
+        }
+        return StyledDisplay(builder.toAnnotatedString(), layout)
     }
 
     companion object {

@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -325,7 +326,9 @@ internal fun ColumnScope.EditorBodyArea(
     }
 
     val blockCount by viewModel.blockCount
-    val blocksVersion by viewModel.blocksVersion
+    // 块版本不在这一层订阅：换块、导入、查找刷新、撤销重做都会推进它，
+    // 在这里读等于让整个正文层连同 LazyColumn 一起重组一遍。
+    // 真正需要跟着它变的是「每一块重读一次文本」，所以改到列表的每一项内部去读（见下）
     val activeIndex by viewModel.activeIndex
     val activeSeed by viewModel.activeSeed
     val pendingCaret by viewModel.pendingCaret
@@ -416,10 +419,13 @@ internal fun ColumnScope.EditorBodyArea(
                     bottom = 16.dp + bodyBottomPadding,
                 ),
             ) {
-                items(count = blockCount, key = { it }) { index ->
+                // 每块都是同一套排版，给一个统一的内容类型：滚动时复用离开视野的块节点，
+                // 不按内容类型分类重建。正文层不再订阅块版本，改由每一项自己读
+                items(count = blockCount, key = { it }, contentType = { "editor-block" }) { index ->
                     val isActive = index == activeIndex
                     // 只在块内容真的变了（或从活动态退出）时重读一次文本：
                     // 打字过程中活动块走自己的输入框缓冲，这里不读块模型，避免整列表跟着重组
+                    val blocksVersion = viewModel.blocksVersion.value
                     val blockText = remember(index, blocksVersion, isActive) { viewModel.textOf(index) }
                     EditorBlock(
                         index = index,
@@ -728,18 +734,16 @@ private fun InactiveBlock(
             dialogueColor = visuals.dialogueColor,
         )
     }
-    // 点击换算用：显示坐标到源坐标要反查一次插入点表，边打字边建太浪费，按块文本缓存
-    val displayLayout = remember(text, visuals.indentChars, visuals.autoBlankLine) {
-        EditorDisplayTransformation.displayLayoutOf(
-            source = text,
-            indentChars = visuals.indentChars,
-            autoBlankLine = visuals.autoBlankLine,
-        )
-    }
-    // 只读块也要有 TextFieldState：段首缩进、自动空一行、句首强调、对话高亮与命中高亮
-    // 全都挂在 OutputTransformation 上，只有 state 形态的 BasicTextField 才吃这套变换，
-    // 换成一串渲染好的纯文本就会和活动块排得不一样（字号放大、颜色全丢）
-    val inertState = remember(text) { TextFieldState(initialText = text) }
+    // 点击换算用：显示坐标到源坐标要反查一次插入点表
+    val styled = remember(text, transformation) { transformation.styledDisplay(text) }
+    // 插入点表随这份成果一起产出，点击反查直接用，不再为同一段正文扫第二遍
+    val displayLayout = styled.layout
+    // 只读块不再建输入框：一整套输入框（TextFieldState、缓冲区、撤销栈、输入会话、
+    // 焦点与选区节点、上下文菜单）只是为了让 OutputTransformation 生效，滚动时每滑进
+    // 一块就要新搭一遍。改成「把显示层要插入的空行与缩进、要着的颜色一次算成
+    // AnnotatedString，再交给普通文本组件」——插入与着色和活动块读的是同一次扫描、
+    // 同一套坐标换算（见 EditorDisplayTransformation.styledDisplay），
+    // 所以排版、缩进、空行与颜色和活动块逐字一致，只是不再有输入管线的开销
     // 块的稳定标识：点块落位交给 ViewModel 时用它当锚点。块下标会随分裂合并整体平移，
     // 拿下标当锚点，上一块刚写完被切开就会点到隔壁那一块。
     // 这里每次都实时读：整章重编号会在文本不变的情况下改掉所有块的 pos，缓存住就会点到错块
@@ -771,16 +775,15 @@ private fun InactiveBlock(
                 )
             },
     ) {
-        BasicTextField(
-            state = inertState,
+        BasicText(
+            text = styled.text,
             modifier = Modifier.fillMaxWidth(),
-            // 关掉交互：不接输入、不抢焦点、不抢点击，只负责排版
-            enabled = false,
-            textStyle = style,
-            cursorBrush = SolidColor(Color.Transparent),
-            lineLimits = TextFieldLineLimits.MultiLine(),
-            outputTransformation = transformation,
-            onTextLayout = { getResult -> layoutState.value = getResult() },
+            // 排版样式与活动块同一份：字号、行高、字距、颜色都从这里来
+            style = style,
+            // 换行与裁切都按整段排：块高由排版结果决定，行间线再按布局结果画
+            overflow = TextOverflow.Clip,
+            softWrap = true,
+            onTextLayout = { result -> layoutState.value = result },
         )
         if (lineRuleEnabled) {
             EditorLineRules(
@@ -853,13 +856,17 @@ private fun ActiveBlock(
     }
     // 每次改动都立刻提交：滚动把输入框移出组合、切后台、进程被杀都不会丢字。
     // 先做括号回车跳出的兜底（输入法直接落换行时显示变换来不及改），再提交进块模型。
-    LaunchedEffect(state) {
-        var lastAtEnd = false
-        // 快照里只放缓冲区视图与选区，不再为每键复制一份整块正文到快照值里。
+    //
+    // 正文与选区拆成两条：以前一条流同时盯两者，移动光标、输入法调整组合串这类
+    // 「正文没动」的变化也会走一遍 onBufferChanged——那里面要做整块最长公共前后缀比对、
+    // 确认有没有多出换行、再给撤销记账，全是为了正文变动准备的，光标挪一下并不需要。
+    // 现在正文流只管提交，选区流只管把自绘光标挪到新位置。
+    LaunchedEffect(state, "text") {
+        // 快照里只放缓冲区视图，不再为每键复制一份整块正文到快照值里。
         // 视图本身随正文改动换新，等长替换（选中一个字改成另一个字）也照样捕获得到；
-        // 真正要比对时直接读这层视图，只有改动那一两个字会被取成字符串。
-        snapshotFlow { state.text to state.selection }
-            .collect { (_, selection) ->
+        // 真正要比对时直接读这层视图，只有改动那一两个字会被取成字符串
+        snapshotFlow { state.text }
+            .collect { buffer ->
                 val commit = viewModel.onBufferChanged(state, index, trimTail)
                 // 兜底修复的前提是「光标左边刚落了换行」，所以只有这次改动确实多出换行
                 // 才需要进去看一遍。删字、等长替换永远不成立，之前每键都调一次是白读正文
@@ -867,12 +874,23 @@ private fun ActiveBlock(
                 // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
                 // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
                 // 不会像坐标上报那样一旦过期就整条链路失灵
+                onCaretAtEnd(state.selection.end >= buffer.length)
+                // 章末滚底只在「真的多了一行」时做一次。若每敲一个字都去推列表最底，
+                // 就会与输入框自己的 bringIntoView 动画反复抢同一段滚动，
+                // 实机表现是文末的字一上一下地抖
+                if (commit.newlineAdded) onTailEdit()
+            }
+    }
+    // 选区单独一条：只更新自绘光标的位置，不碰块模型。
+    // 「光标刚刚落到块尾」也在这里判——点一下正文、方向键挪到行末都会走到这条
+    LaunchedEffect(state, "selection") {
+        var lastAtEnd = false
+        snapshotFlow { state.selection }
+            .collect { selection ->
+                viewModel.onCaretMoved(state, index)
                 val atEnd = selection.end >= state.text.length
                 onCaretAtEnd(atEnd)
-                // 章末滚底只在「真的多了一行」或「光标刚刚落到块尾」时做一次。
-                // 若每敲一个字都去推列表最底，就会与输入框自己的 bringIntoView 动画
-                // 反复抢同一段滚动，实机表现是文末的字一上一下地抖
-                if (atEnd != lastAtEnd || commit.newlineAdded) {
+                if (atEnd != lastAtEnd) {
                     lastAtEnd = atEnd
                     onTailEdit()
                 }
