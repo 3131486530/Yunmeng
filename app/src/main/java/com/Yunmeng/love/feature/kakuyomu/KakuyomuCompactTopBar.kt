@@ -192,8 +192,8 @@ internal fun KakuyomuCompactTopBar(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(y = 8.dp)
-                            .padding(end = 8.dp),
+                            .offset(y = 16.dp)
+                            .padding(end = 8.dp).padding(bottom = 2.dp),
                     ) {
                         TranslateQuotaChip()
                     }
