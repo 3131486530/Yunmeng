@@ -933,48 +933,56 @@ private fun ActiveBlock(
     // 每次改动都立刻提交：滚动把输入框移出组合、切后台、进程被杀都不会丢字。
     // 先做括号回车跳出的兜底（输入法直接落换行时显示变换来不及改），再提交进块模型。
     //
-    // 正文与选区拆成两条：以前一条流同时盯两者，移动光标、输入法调整组合串这类
-    // 「正文没动」的变化也会走一遍 onBufferChanged——那里面要做整块最长公共前后缀比对、
-    // 确认有没有多出换行、再给撤销记账，全是为了正文变动准备的，光标挪一下并不需要。
-    // 现在正文流只管提交，选区流只管把自绘光标挪到新位置。
+    // 正文与选区合成一条流。一次按键同时改这两样，拆成两条流的话每键要注册两次快照观察、
+    // 发射两次、主线程协程恢复两次，而两边做的本来是同一件事的两半。
+    // 合成一条之后，正文视图没换新的那一帧（纯挪光标、方向键、输入法调整组合区）
+    // 连 onBufferChanged 都不进——那里面的整块前后缀比对、换行增量、撤销记账
+    // 全是为正文变动准备的，光标挪一下并不需要。
     LaunchedEffect(state, "text") {
         // 快照里只放缓冲区视图，不再为每键复制一份整块正文到快照值里。
         // 视图本身随正文改动换新，等长替换（选中一个字改成另一个字）也照样捕获得到；
         // 真正要比对时直接读这层视图，只有改动那一两个字会被取成字符串
-        snapshotFlow { state.text }
-            .collect { buffer ->
+        var lastText: CharSequence? = null
+        var lastSelection: TextRange? = null
+        var lastAtEnd = false
+        snapshotFlow { state.text to state.selection }
+            .collect { snapshot ->
+                val buffer = snapshot.first
+                val selection = snapshot.second
+                // 正文视图没换新：这一次只动了光标或组合区，块模型那边一步都不必走
+                val textChanged = buffer != lastText
+                lastText = buffer
                 // 组合串（拼音、假名）还在输入法手里，这一帧的正文不是最终的字，
                 // 提交进块模型只是让逐键路径白跑一遍比对与记账，见 onBufferChanged 的说明。
                 // 只认「组合区里确实有字」这一种，collapsed 的空组合区（部分输入法收尾时会
                 // 留一个零长度组合）不算，那种情况下正文已经是要落下的字，必须照常提交
-                val commit = viewModel.onBufferChanged(
-                    state = state,
-                    index = index,
-                    trimTail = trimTail,
-                    composing = state.composition?.let { !it.collapsed } == true,
-                )
-                // 兜底修复的前提是「光标左边刚落了换行」，所以只有这次改动确实多出换行
-                // 才需要进去看一遍。删字、等长替换永远不成立，之前每键都调一次是白读正文
-                if (commit.newlineAdded) repairBracketExit(state)
+                if (textChanged) {
+                    val commit = viewModel.onBufferChanged(
+                        state = state,
+                        index = index,
+                        trimTail = trimTail,
+                        composing = state.composition?.let { !it.collapsed } == true,
+                    )
+                    // 兜底修复的前提是「光标左边刚落了换行」，所以只有这次改动确实多出换行
+                    // 才需要进去看一遍。删字、等长替换永远不成立，之前每键都调一次是白读正文
+                    if (commit.newlineAdded) repairBracketExit(state)
+                    // 章末滚底只在「真的多了一行」时做一次。若每敲一个字都去推列表最底，
+                    // 就会与输入框自己的 bringIntoView 动画反复抢同一段滚动，
+                    // 实机表现是文末的字一上一下地抖
+                    if (commit.newlineAdded) onTailEdit()
+                }
+                // 选区真的换了才上报一次光标位置：onCaretMoved 内部本来就做同值短路，
+                // 这里先挡一道，连那一次调用与状态读取都省掉
+                if (selection != lastSelection) {
+                    lastSelection = selection
+                    viewModel.onCaretMoved(state, index)
+                }
                 // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
                 // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
                 // 不会像坐标上报那样一旦过期就整条链路失灵
-                onCaretAtEnd(state.selection.end >= buffer.length)
-                // 章末滚底只在「真的多了一行」时做一次。若每敲一个字都去推列表最底，
-                // 就会与输入框自己的 bringIntoView 动画反复抢同一段滚动，
-                // 实机表现是文末的字一上一下地抖
-                if (commit.newlineAdded) onTailEdit()
-            }
-    }
-    // 选区单独一条：只更新自绘光标的位置，不碰块模型。
-    // 「光标刚刚落到块尾」也在这里判——点一下正文、方向键挪到行末都会走到这条
-    LaunchedEffect(state, "selection") {
-        var lastAtEnd = false
-        snapshotFlow { state.selection }
-            .collect { selection ->
-                viewModel.onCaretMoved(state, index)
-                val atEnd = selection.end >= state.text.length
+                val atEnd = selection.end >= buffer.length
                 onCaretAtEnd(atEnd)
+                // 光标刚落到块尾也要推一次章末滚底：点一下正文、方向键挪到行末都会走到这里
                 if (atEnd != lastAtEnd) {
                     lastAtEnd = atEnd
                     onTailEdit()

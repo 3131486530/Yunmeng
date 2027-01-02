@@ -283,7 +283,13 @@ fun EditorScreen(
             }
         },
     )
-    val chapter by viewModel.chapter.collectAsStateWithLifecycle()
+    val chapterState by viewModel.chapter.collectAsStateWithLifecycle()
+    // 自动保存每 700ms 会把字数与更新时间写回章节对象，每回写一次就是一个新对象：
+    // 在这一层直接读它，等于每次落盘都把整页（正文区、底栏、目录抽屉、弹层）重组一遍。
+    // 这一页真正用到的章节字段只有身份与标题，把值折成这两个键——字数与更新时间的回写
+    // 从此不再牵动页面结构；顶栏的实时字数本来就有自己的订阅（见 EditorWordCountTitle），
+    // 装载完成前的占位字数取进入本章时的值，够用。
+    val chapter = remember(chapterState?.id, chapterState?.title) { chapterState }
     // 实时字数与保存状态都不在这一层订阅：字数每敲一个键都会变，
     // 在这一层读它等于让整页（正文区、底栏、抽屉、弹层）跟着每一次按键重组一遍。
     // 字数交给顶栏标题那个独立的小重组范围（见 EditorWordCountTitle），
