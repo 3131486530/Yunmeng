@@ -27,9 +27,11 @@ class EditorInputTransformation(
 
     override fun TextFieldBuffer.transformInput() {
         val lengthDelta = length - originalText.length
-        // 小幅编辑才做前后缀比对，长文本下避免每次按键都全量比较
-        val current = if (lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT) asCharSequence() else originalText
-        val delta = if (lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT) deltaOf(originalText, current) else null
+        // 小幅编辑才需要定位改动区间；整段粘贴这类大改动不做任何比对
+        val smallEdit = lengthDelta in -SMALL_EDIT_LIMIT..SMALL_EDIT_LIMIT
+        val current = if (smallEdit) asCharSequence() else originalText
+        // 先读框架记录的变更区间，拿不到单段结果（组合区替换、一次换入多段）才退回整块前后缀比对
+        val delta = if (smallEdit) singleChangeDelta() ?: deltaOf(originalText, current) else null
         // 输入法自动补全成对符号时，光标收回两符号中间
         if (delta != null && delta.removedLength == 0 && centerCaretInPair(delta)) return
         // 本次编辑以换行结尾（含输入法替换组合区后提交的换行，inserted 可能不止一个字符）
@@ -180,6 +182,61 @@ class EditorInputTransformation(
         replace(insertStart, caret, "")
         selection = TextRange(closeIndex)
         return true
+    }
+
+    /**
+     * 直接读框架记下的这一次变更区间，不再比对正文。
+     *
+     * 原来每按一个键都要把整块正文做一遍最长公共前后缀：块长 128 时一次按键就是上百次
+     * 字符比较，块越长越慢；而这一次编辑究竟改了哪一段，输入内核本来就记在
+     * [TextFieldBuffer.changes] 里。只有一段变更时直接取它的新旧区间，逐键就剩几次整数运算。
+     * 多段变更（输入法替换组合区、剪贴板一次换入多段）仍走 [deltaOf] 兜底，
+     * 那条路本来只在少数按键上出现。
+     *
+     * 起点用框架记录的真实编辑位置：等长替换、相邻重复字符处插入时，前后缀比对给出的
+     * 起点会偏向右边的等价位置，两者产出的正文完全一致，框架这个更贴近实际按键位置。
+     */
+    private fun TextFieldBuffer.singleChangeDelta(): EditorInputDelta? {
+        val changeList = changes
+        if (changeList.changeCount != 1) return null
+        val replaced = changeList.getOriginalRange(0)
+        val insertedRange = changeList.getRange(0)
+        val removedLength = replaced.end - replaced.start
+        val insertedLength = insertedRange.end - insertedRange.start
+        if (removedLength < 0 || insertedLength < 0) return null
+        if (removedLength == 0 && insertedLength == 0) return null
+        val source = asCharSequence()
+        val inserted = if (insertedLength <= 0) {
+            ""
+        } else {
+            // 逐键插入常常只有一个字：定长数组一次拷完，不走 buildString 那层可变缓冲
+            val chars = CharArray(insertedLength)
+            var copied = 0
+            while (copied < insertedLength) {
+                chars[copied] = source[insertedRange.start + copied]
+                copied++
+            }
+            String(chars)
+        }
+        // 换成同样的字（正文没变）不算一次编辑，与前后缀比对的结论保持一致
+        if (removedLength > 0 && removedLength == insertedLength) {
+            val before = originalText
+            var same = true
+            var index = 0
+            while (index < removedLength) {
+                if (before[replaced.start + index] != inserted[index]) {
+                    same = false
+                    break
+                }
+                index++
+            }
+            if (same) return null
+        }
+        return EditorInputDelta(
+            start = replaced.start,
+            removedLength = removedLength,
+            inserted = inserted,
+        )
     }
 
     /** 用公共前后缀定位本次编辑区间，只在长度相差一时调用。 */

@@ -580,8 +580,8 @@ class EditorDisplayTransformation(
             val indentLength = indentText.length
             val n = source.length
             val points = LayoutPoints()
-            val leads = IntList(64)
-            val ranges = IntList(32)
+            val leads = IntList(16)
+            val ranges = IntList(8)
             // 一对引号至少要「左 + 内容 + 右」三个字符，短于此不必找对话区间
             val dialogueEnabled = collectDialogue && n >= 3
             val opens = if (dialogueEnabled) IntArray(DIALOGUE_OPEN_CHARS.size) { -1 } else EMPTY_INTS
@@ -600,9 +600,9 @@ class EditorDisplayTransformation(
                 if (collectLeads && leads.size < MAX_SENTENCE_LEADS) {
                     if (char == '\n' || char == '\r') {
                         expectLead = true
-                    } else if (char in SENTENCE_TERMINATORS) {
+                    } else if (isSentenceTerminator(char)) {
                         expectLead = true
-                    } else if (!isLeadPadding(char) && char !in QUOTE_BRACKETS) {
+                    } else if (!isLeadPadding(char) && !isQuoteBracket(char)) {
                         // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上
                         if (expectLead) {
                             leads.add(index)
@@ -611,7 +611,7 @@ class EditorDisplayTransformation(
                     }
                 }
                 if (dialogueEnabled) {
-                    val slot = DIALOGUE_SLOT[char] ?: -1
+                    val slot = dialogueSlotOf(char)
                     if (slot >= 0) {
                         val openChar = DIALOGUE_OPEN_CHARS[slot]
                         val closeChar = DIALOGUE_CLOSE_CHARS[slot]
@@ -645,7 +645,7 @@ class EditorDisplayTransformation(
                     }
                     else -> {
                         if (atParagraphStart) {
-                            if (char !in EditorInputSettings.INDENT_CHARS) {
+                            if (!isIndentChar(char)) {
                                 appendPoint(points, source, index, autoBlankLine, indentLength)
                             }
                             atParagraphStart = false
@@ -721,7 +721,7 @@ class EditorDisplayTransformation(
                     continue
                 }
                 if (atParagraphStart) {
-                    if (char !in EditorInputSettings.INDENT_CHARS) {
+                    if (!isIndentChar(char)) {
                         appendPoint(points, source, index, autoBlankLine, indentLength)
                     }
                     atParagraphStart = false
@@ -865,6 +865,77 @@ class EditorDisplayTransformation(
         }
 
         /*
+         * 逐字符判定统一走下面这几个函数，不再用 Set<Char> / Map<Char, Int> 查询。
+         *
+         * Kotlin 的 Char 装箱没有任何缓存，`char in set` 等于每次分配一个 Integer 再算一遍哈希，
+         * `map[char]` 同理。显示变换在每次输入、每次测量、每块滚动进入时都要把正文逐字符扫一遍，
+         * 上面这几份集合正好都在扫描循环体里各被查一次——块长 128 时一次按键就是好几百次装箱
+         * 与哈希，而且全部落在输入响应这条路径上。改成 when 分派后编译成紧凑的查表跳转，
+         * 一次比较就出结果，扫描期间不再产生任何对象。
+         *
+         * 集合本身保留给阅读页与外部调用方做静态对照，语义必须与下面的函数逐项一致：
+         * companion object 构建时用 init 块对照一遍，改动任何一边都会立刻暴露。
+         */
+
+        /** 分句标点，与 [SENTENCE_TERMINATORS] 逐项一致。 */
+        fun isSentenceTerminator(char: Char): Boolean = when (char) {
+            '，', '。', '；', '：', '！', '？', '…', ',', ';', ':', '!', '?' -> true
+            else -> false
+        }
+
+        /** 引号与括号，与 [QUOTE_BRACKETS] 逐项一致。 */
+        fun isQuoteBracket(char: Char): Boolean = when (char) {
+            '「', '」', '『', '』', '“', '”', '‘', '’', '"',
+            '【', '】', '《', '》', '（', '）',
+            -> true
+            else -> false
+        }
+
+        /** 段首缩进要跳过的空白，与 [EditorInputSettings.INDENT_CHARS] 逐项一致。 */
+        fun isIndentChar(char: Char): Boolean =
+            char == ' ' || char == '\t' || char == '\u3000' || char == '\u00a0'
+
+        /** 引号所属槽位，与 [DIALOGUE_SLOT] 逐项一致；不是引号返回 -1。 */
+        fun dialogueSlotOf(char: Char): Int = when (char) {
+            '「', '」' -> 0
+            '『', '』' -> 1
+            '“', '”' -> 2
+            '‘', '’' -> 3
+            '"' -> 4
+            '【', '】' -> 5
+            '《', '》' -> 6
+            '（', '）' -> 7
+            else -> -1
+        }
+
+        init {
+            // 分派函数与集合表必须逐项一致：只检查两边的元素，不遍历整个字符空间，
+            // 免得类首次加载时白白跑一遍六万多个字符
+            check("，。；：！？…,;:!?".toSet() == SENTENCE_TERMINATORS) {
+                "分句标点分派与集合不一致"
+            }
+            for (char in SENTENCE_TERMINATORS) {
+                check(isSentenceTerminator(char)) { "分句标点分派漏项: $char" }
+            }
+            check("「」『』“”‘’\"【】《》（）".toSet() == QUOTE_BRACKETS) {
+                "引号括号分派与集合不一致"
+            }
+            for (char in QUOTE_BRACKETS) {
+                check(isQuoteBracket(char)) { "引号括号分派漏项: $char" }
+            }
+            check(setOf(' ', '\t', '\u3000', '\u00a0') == EditorInputSettings.INDENT_CHARS) {
+                "段首缩进空白分派与输入设置不一致"
+            }
+            for (char in EditorInputSettings.INDENT_CHARS) {
+                check(isIndentChar(char)) { "段首缩进空白分派漏项: $char" }
+            }
+            LEFT_TO_RIGHT.entries.forEachIndexed { slot, entry ->
+                check(dialogueSlotOf(entry.key) == slot) { "引号槽位分派不一致: ${entry.key}" }
+                check(dialogueSlotOf(entry.value) == slot) { "引号槽位分派不一致: ${entry.value}" }
+            }
+        }
+
+        /*
          * 以下判定与坐标换算同时供写作台章节编辑器与阅读页正文使用
          * （[scanDisplayStyles]、[dialoguePairs]、[sentenceLeadPositions]、[map]）。
          *
@@ -895,8 +966,8 @@ class EditorDisplayTransformation(
         ): DisplayStyleScan {
             val n = source.length
             if (n == 0) return DisplayStyleScan(EMPTY_INTS, EMPTY_INTS)
-            val leads = IntList(64)
-            val ranges = IntList(32)
+            val leads = IntList(16)
+            val ranges = IntList(8)
             // 一对引号至少要「左 + 内容 + 右」三个字符，短于此不必找对话区间
             val dialogueEnabled = collectDialogue && n >= 3
             val opens = if (dialogueEnabled) IntArray(DIALOGUE_OPEN_CHARS.size) { -1 } else EMPTY_INTS
@@ -907,9 +978,9 @@ class EditorDisplayTransformation(
                 if (collectLeads && leads.size < MAX_SENTENCE_LEADS) {
                     if (char == '\n' || char == '\r') {
                         expectLead = true
-                    } else if (char in SENTENCE_TERMINATORS) {
+                    } else if (isSentenceTerminator(char)) {
                         expectLead = true
-                    } else if (!isLeadPadding(char) && char !in QUOTE_BRACKETS) {
+                    } else if (!isLeadPadding(char) && !isQuoteBracket(char)) {
                         // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上
                         if (expectLead) {
                             leads.add(index)
@@ -921,7 +992,7 @@ class EditorDisplayTransformation(
                     break
                 }
                 if (dialogueEnabled) {
-                    val slot = DIALOGUE_SLOT[char] ?: -1
+                    val slot = dialogueSlotOf(char)
                     if (slot >= 0) {
                         val openChar = DIALOGUE_OPEN_CHARS[slot]
                         val closeChar = DIALOGUE_CLOSE_CHARS[slot]
@@ -968,14 +1039,14 @@ class EditorDisplayTransformation(
         fun dialoguePairs(source: CharSequence): IntArray {
             val n = source.length
             if (n < 3) return EMPTY_INTS
-            val result = IntList(32)
+            val result = IntList(8)
             // 每个引号对占一个槽位，记录当前未闭合左引号的源位置。
             // 原来每次按键都要新建一个 HashMap，这里换成定长数组，八对引号足够用。
             val opens = IntArray(DIALOGUE_OPEN_CHARS.size) { -1 }
             var index = 0
             while (index < n) {
                 val char = source[index]
-                val slot = DIALOGUE_SLOT[char] ?: -1
+                val slot = dialogueSlotOf(char)
                 if (slot >= 0) {
                     val openChar = DIALOGUE_OPEN_CHARS[slot]
                     val closeChar = DIALOGUE_CLOSE_CHARS[slot]
@@ -1015,7 +1086,7 @@ class EditorDisplayTransformation(
         fun sentenceLeadPositions(source: CharSequence): IntArray {
             val n = source.length
             if (n == 0) return EMPTY_INTS
-            val result = IntList(64)
+            val result = IntList(16)
             var expectLead = true
             var index = 0
             while (index < n && result.size < MAX_SENTENCE_LEADS) {
@@ -1025,7 +1096,7 @@ class EditorDisplayTransformation(
                     index++
                     continue
                 }
-                if (char in SENTENCE_TERMINATORS) {
+                if (isSentenceTerminator(char)) {
                     expectLead = true
                     index++
                     continue
@@ -1035,7 +1106,7 @@ class EditorDisplayTransformation(
                     continue
                 }
                 // 引号与括号本身不放大，也不消耗句首标记，让后面的第一个正文字顶上。
-                if (char in QUOTE_BRACKETS) {
+                if (isQuoteBracket(char)) {
                     index++
                     continue
                 }

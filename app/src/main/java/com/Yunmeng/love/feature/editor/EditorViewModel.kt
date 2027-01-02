@@ -569,7 +569,8 @@ class EditorViewModel(
         pushUndo(
             UndoEntry(
                 start = start,
-                removed = old.substring(prefix, prefix + removedLength),
+                // 插入时被替换的字符数为零：直接复用空串，省掉一次长度为 0 的 substring 分配
+                removed = if (removedLength <= 0) "" else old.substring(prefix, prefix + removedLength),
                 inserted = inserted,
                 // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
                 caretBefore = start + removedLength,
