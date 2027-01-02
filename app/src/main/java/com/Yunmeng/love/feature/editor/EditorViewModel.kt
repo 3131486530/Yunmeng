@@ -419,6 +419,14 @@ class EditorViewModel(
     fun textOf(index: Int): String = document.textAt(index)
 
     /**
+     * 块 [index] 的稳定标识：列表项身份与只读块渲染成果缓存都用它。
+     *
+     * 不暴露下标去当身份：切块会往列表中部插一块，插入点之后的下标整体后移，
+     * 拿它当身份等于每次切刀都把后半个列表当成新内容重建一遍。
+     */
+    fun blockUidAt(index: Int): Long = document.uidAt(index)
+
+    /**
      * 某一块正文自己的版本号。
      *
      * 只读块订阅这一份就够了：块内容一变它就变，别的块怎么改都不牵动这一块。

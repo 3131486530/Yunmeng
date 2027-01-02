@@ -31,6 +31,10 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 而排版量就是块长。装旧章时按 64 切，块数按比例多四分之一，代价只落在装载那一次。
  * 同时把「正在写的这一块」单独卡在更小的一档（见 [ACTIVE_BLOCK_MAX_CHARS]）：
  * 历史块只在滚动时排版一次，活动块却是每按一键排一次，两者本就不该用同一个上限。
+ *
+ * 5.13.169 给块补上内存内的稳定标识 [DocumentBlock.uid]：切块是往列表中部插一块，
+ * 下标身份会让插入点之后的所有块一起改换门庭（列表项重建、渲染成果错位重算），
+ * 而写作过程中每两三百字就要切一刀。身份改挂 uid 后，切刀只影响真正动到的那几块。
  */
 const val BLOCK_TARGET_CHARS = 64
 
@@ -98,6 +102,21 @@ class DocumentBlock(
     var wordCount: Int,
 ) {
     /**
+     * 本块在内存里的稳定标识：只在本章装载期间有效，落库主键与顺序键都不参与。
+     *
+     * 列表项身份与只读块渲染成果的缓存键都挂在它上面，不能再用块下标：
+     * 活动块写满 [ACTIVE_BLOCK_MAX_CHARS] 就要在光标那一侧切一刀，切出来的新块是插进
+     * 列表中部的，插入点之后每一块的下标都会整体后移一位。拿下标当身份就等于
+     * 「每切一刀，插入点之后的块全部换了个人」——列表项被当成新项重建，
+     * 渲染成果缓存也按错位的下标取到邻居那一份再逐字比对失败，一屏十几块一起重扫重排。
+     *
+     * 不跟 [id] 走：新块落库前 id 一直是 0，同一章里会有成百上千个 0；
+     * 也不跟 [pos] 走：顺序键空隙耗尽会整章重编号，文本一个字没动而所有 pos 都换了。
+     * 这里要的只是「这一块在内存里还是不是同一块」，自增发号就够了。
+     */
+    val uid: Long = nextUid()
+
+    /**
      * 本块正文自己的版本号。
      *
      * 刻意用普通 Int，而不是每块挂一个快照状态：千万字章按 80 字一块约十二三万块，
@@ -120,6 +139,20 @@ class DocumentBlock(
      * 一直不变，后块一次都不会被牵连。
      */
     internal var tailNewline: Boolean = text.isNotEmpty() && text[text.length - 1] == '\n'
+
+    companion object {
+
+        /**
+         * 块标识发号器：进程内单调自增，一块一号、永不复用。
+         *
+         * 用 Long 而不是 Int：千万字章按几十字一块是十几万块，来回切章、撤销重做、
+         * 反复装载会持续发号，Int 在长期使用后仍有回绕可能，而回绕一次就等于两块撞号，
+         * 列表项的 key 重复会直接抛异常。Long 到不了头。
+         */
+        private val uidSeed = java.util.concurrent.atomic.AtomicLong(0L)
+
+        private fun nextUid(): Long = uidSeed.incrementAndGet()
+    }
 }
 
 /**
@@ -290,6 +323,15 @@ class BlockDocument {
         if (index <= 0 || index >= blocks.size) return false
         return !endsWithNewline(index - 1)
     }
+
+    /**
+     * 第 [index] 块的稳定标识，越界返回 -1。
+     *
+     * 只读一次数组取一个 Long，给列表项当 key、给渲染成果缓存当键用。
+     * 越界不抛：列表项在块数刚缩小的那一帧仍可能按旧下标取一次，返回 -1 会让它
+     * 与任何真实块都不同号，最多让那一项多重组一次，不会撞到别的块的成果。
+     */
+    fun uidAt(index: Int): Long = blocks.getOrNull(index)?.uid ?: -1L
 
     /** 第 [index] 块在整章里的起始偏移，越界按最近的边界返回。 */
     fun startOf(index: Int): Int {

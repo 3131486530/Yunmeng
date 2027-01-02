@@ -265,7 +265,7 @@ class EditorDisplayLayoutCache {
  * 但块项离开视野后组合被销毁、remember 随之作废，滚回来又要从头算一遍，
  * 查找面板开关、切块后再回到前一块同样会整屏重算。块越多、越常上下翻，重复越明显。
  *
- * 这里按块下标留一份成果，键是「块版本 + 正文指纹 + 显示变换实例」：
+ * 这里按块的稳定标识 [BlockDocument.uid] 留一份成果，键是「块版本 + 正文指纹 + 显示变换实例」：
  * - 块版本变了说明正文改过，重新算；
  * - 正文 hash 与长度再核一遍，防止有改写路径没推进版本号时读到旧成果；
  * - 显示变换按设置 remember，设置一改就是另一个实例，引用不等即全部重算。
@@ -284,15 +284,24 @@ class EditorRenderCache(private val capacity: Int = 64) {
         var stamp = 0L
     }
 
-    /** 块下标 → 该块最近一次的渲染成果。块下标会被列表复用，同一块只留一份。 */
-    private val slots = HashMap<Int, Slot>(capacity * 2)
+    /**
+     * 块标识 → 该块最近一次的渲染成果，同一块只留一份。
+     *
+     * 键从块下标换成稳定标识：活动块写满上限会在光标一侧切一刀，新块插进列表中部，
+     * 插入点之后每一块的下标都整体后移一位。拿下标当键，切完这一刀缓存就整体错位——
+     * 第 i 项取到的是原来第 i 项的成果，版本号/正文指纹对不上必然落空，
+     * 于是切开之后那一帧，一屏十几块全部重扫样式、重拼着色正文，滚动位置也跟着跳。
+     * 每两三百字就切一刀，这一下顿挫是写作时最容易察觉到的那一类。
+     * 换成 uid 后，切刀只让新块与真正改过的那一块失效，其余块原样命中。
+     */
+    private val slots = HashMap<Long, Slot>(capacity * 2)
 
     /** 使用次序：只用来在缓存满时挑出最久没用过的那一份。 */
     private var stamp = 0L
 
     /** 取这一块的渲染成果：命中就直接复用，否则现算一份留下。只在不涉及查找高亮时调用。 */
     fun styledFor(
-        index: Int,
+        blockUid: Long,
         revision: Int,
         text: String,
         transformation: EditorDisplayTransformation,
@@ -300,7 +309,7 @@ class EditorRenderCache(private val capacity: Int = 64) {
         // String 的 hash 由字符串自己记住，重复取只是读一个字段，不重新扫正文
         val hash = text.hashCode()
         val length = text.length
-        val hit = slots[index]
+        val hit = slots[blockUid]
         if (hit != null && hit.transformation === transformation &&
             hit.revision == revision && hit.textHash == hash && hit.textLength == length
         ) {
@@ -308,7 +317,7 @@ class EditorRenderCache(private val capacity: Int = 64) {
             return hit.display!!
         }
         val display = transformation.styledDisplay(text)
-        val slot = hit ?: Slot().also { slots[index] = it }
+        val slot = hit ?: Slot().also { slots[blockUid] = it }
         slot.transformation = transformation
         slot.revision = revision
         slot.textHash = hash
@@ -321,7 +330,7 @@ class EditorRenderCache(private val capacity: Int = 64) {
 
     /** 满了丢一份最久没用的：一屏十几二十块，留 64 份足够来回翻看。 */
     private fun evictOldest() {
-        var oldestKey = 0
+        var oldestKey = 0L
         var oldestStamp = Long.MAX_VALUE
         for ((key, slot) in slots) {
             if (slot.stamp < oldestStamp) {

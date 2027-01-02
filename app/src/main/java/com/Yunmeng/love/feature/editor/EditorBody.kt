@@ -328,7 +328,7 @@ internal fun ColumnScope.EditorBodyArea(
 
     // 只读块的渲染成果缓存：块项离开视野后组合被销毁、remember 随之作废，
     // 滚回来又要整块重扫一遍、重新上色、重新拼一份着色正文。
-    // 这份成果只取决于「本块正文 + 显示设置」，这里按块下标留一份，来回翻看就不必重算
+    // 这份成果只取决于「本块正文 + 显示设置」，这里按块身份留一份，来回翻看就不必重算
     val renderCache = remember { EditorRenderCache() }
 
     val blockCount by viewModel.blockCount
@@ -427,7 +427,16 @@ internal fun ColumnScope.EditorBodyArea(
             ) {
                 // 每块都是同一套排版，给一个统一的内容类型：滚动时复用离开视野的块节点，
                 // 不按内容类型分类重建。正文层不再订阅块版本，改由每一项自己读
-                items(count = blockCount, key = { it }, contentType = { "editor-block" }) { index ->
+                // 列表项身份用块的稳定标识，不用下标：活动块写满上限会在光标一侧切一刀，
+                // 新块插进列表中部，下标身份等于让插入点之后的每一块都改换门庭——
+                // 它们的正文一个字没变，却被当成新项重建：remember 状态作废、派生值重建、
+                // 无搜索命中的着色成果按错位下标取空。块数变化仍会重组这一层，key 取的是当下值
+                items(
+                    count = blockCount,
+                    key = { viewModel.blockUidAt(it) },
+                    contentType = { "editor-block" },
+                ) { index ->
+                    val blockUid = viewModel.blockUidAt(index)
                     val isActive = index == activeIndex
                     // 只在块内容真的变了（或从活动态退出）时重读一次文本：
                     // 打字过程中活动块走自己的输入框缓冲，这里不读块模型，避免整列表跟着重组
@@ -458,6 +467,7 @@ internal fun ColumnScope.EditorBodyArea(
                     }
                     EditorBlock(
                         index = index,
+                        blockUid = blockUid,
                         text = blockText,
                         blockRevision = blockRevision,
                         renderCache = renderCache,
@@ -596,6 +606,8 @@ internal fun ColumnScope.EditorBodyArea(
 @Composable
 private fun EditorBlock(
     index: Int,
+    /** 本块的稳定标识：列表项身份与只读块渲染成果的缓存键都挂它，切块后不会换人。 */
+    blockUid: Long,
     text: String,
     /** 本块正文自己的版本号：只读块的渲染成果按它判是否还能复用。 */
     blockRevision: Int,
@@ -716,6 +728,7 @@ private fun EditorBlock(
         } else {
             InactiveBlock(
                 index = index,
+                blockUid = blockUid,
                 text = text,
                 blockRevision = blockRevision,
                 renderCache = renderCache,
@@ -746,6 +759,8 @@ private fun EditorBlock(
 @Composable
 private fun InactiveBlock(
     index: Int,
+    /** 本块的稳定标识：渲染成果按它留一份，切块插入别的块不会顶掉本块那一份。 */
+    blockUid: Long,
     text: String,
     /** 本块正文自己的版本号：缓存按它 + 正文指纹判断成果还能不能复用。 */
     blockRevision: Int,
@@ -806,10 +821,10 @@ private fun InactiveBlock(
     // 有查找命中时现算（命中区间随查询词与当前命中变，缓存只会不停失效）；
     // 没有命中时走整章共用的渲染成果缓存——块项离开视野后 remember 会作废，
     // 滚回来那一份成果其实和上次逐字相同，不必再把整块重扫一遍、重新上色
-    val styled = remember(text, transformation, blockRevision) {
+    val styled = remember(text, transformation, blockRevision, blockUid) {
         if (localMatches.isEmpty() && localActiveMatch == null) {
             renderCache.styledFor(
-                index = index,
+                blockUid = blockUid,
                 revision = blockRevision,
                 text = text,
                 transformation = transformation,
@@ -836,7 +851,7 @@ private fun InactiveBlock(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(index, text) {
+            .pointerInput(blockUid, text) {
                 detectTapGestures(
                     // 长按选块：跨块选区以块为单位，连续长按几块就是选中一大段
                     onLongPress = { viewModel.selectBlock(blockPos) },
