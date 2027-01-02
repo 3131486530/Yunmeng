@@ -723,7 +723,7 @@ class EditorViewModel(
         // 块模型对不上），于是连着写一段时块会一路变长，而每键的整块排版、显示变换扫描、
         // 字数比对、光标换算全都按块长走——手感就是越写越沉。这里把上限补回来：
         // 切点挑在光标一侧，缓冲只裁掉切出去的那一截，输入框不重建、焦点不挪
-        splitOverlongActiveBlock(index, state)
+        splitOverlongActiveBlock(index)
         // 字数只在真的变了才写：逐键路径上这两条 StateFlow 每键都会走一遍，
         // 同值时跳过赋值的锁与通知，正文没变长度的按键（等长替换、删字后补字）尤其多
         val words = document.totalWords
@@ -748,7 +748,10 @@ class EditorViewModel(
      * 另一半当场成为新块。正文一个字都没改，因此撤销栈不用动；输入框不重建、
      * 焦点不挪，输入法的组合态也不会被这种切分打断（组合期间本来就不提交）。
      */
-    private fun splitOverlongActiveBlock(index: Int, state: TextFieldState) {
+    private fun splitOverlongActiveBlock(index: Int) {
+        // 只切当前活动块：别的块没有输入框缓冲，也就没有「裁掉切出去那一截」这回事
+        if (index != _activeIndex.value) return
+        val state = activeBuffer ?: return
         if (index < 0 || index >= document.blockCount) return
         val text = document.textAt(index)
         val length = text.length
