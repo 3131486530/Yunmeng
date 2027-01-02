@@ -1082,7 +1082,7 @@ private fun ActiveBlock(
                     layoutState.value = result
                     // 行几何只认「行数或行高变了」：一个字落下而各行位置没动时，
                     // 这份几何保持同一个实例，画线那一层连重绘都不会发生
-                    if (lineRuleEnabled) {
+                    if (lineRuleEnabled && result != null) {
                         lineGeometry.value = com.Yunmeng.love.core.editor.EditorLineGeometry.of(
                             lineGeometry.value,
                             result,
