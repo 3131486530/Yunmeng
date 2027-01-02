@@ -17,19 +17,30 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.translate.TranslateQuotaMonitor
 import com.Yunmeng.love.core.translate.TranslateUsageLog
 import kotlinx.coroutines.delay
+
+/**
+ * 这块牌子此刻会不会显示。
+ *
+ * 顶栏要在右上角给它留一条窄带，必须先知道它到底在不在：设置里填 0（不限速）或者翻译没配好时
+ * 牌子根本不画，那条窄带也不该白占着，否则顶栏会白白厚一截。
+ */
+@Composable
+internal fun rememberTranslateQuotaShown(): Boolean {
+    val quota by TranslateQuotaMonitor.state.collectAsState()
+    return quota.enabled && quota.limit > 0
+}
 
 /**
  * 顶栏上的翻译额度小牌：显示这一分钟还剩几次请求，以及距离整窗恢复满额还有几秒。
@@ -89,22 +100,10 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
     }
     Surface(
         modifier = modifier
-            // 宽度不够就整块不占位，绝不出半截字。
-            // 顶栏这一行在轻小说页面本来就紧（返回 + 长书名 + 评论 + 目录），额度牌要是被压着显示，
-            // 裁掉半个「s」或半行中文，看着就是工具栏内部被挤变形了。这里先按无界宽度量一次「一块
-            // 完整小牌需要多宽」，再和实际分到的宽度比：放得下就照常画，放不下就交还全部空间给标题
-            // 与右侧按钮。量两次只为拿一个需求宽度，单行小字，一拍一次，代价可以忽略。
-            .layout { measurable, constraints ->
-                val needed = measurable.measure(
-                    constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0),
-                ).width
-                if (constraints.hasBoundedWidth && constraints.maxWidth < needed) {
-                    layout(0, 0) {}
-                } else {
-                    val placeable = measurable.measure(constraints)
-                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                }
-            }
+            // 这里不再做「宽度不够就整块让位」的裁剪：牌子已经不在标题行里排，而是顶栏内部
+            // 右上角单独一层，宽度只受屏幕约束，不会再和标题、按钮抢同一行的宽度。
+            // 早先那套量两次再归零的逻辑，正是因为它在行内占位才需要；留着反而会让窄屏下
+            // 牌子莫名消失。
             .combinedClickable(
                 onClick = {},
                 onLongClickLabel = stringResource(R.string.translate_quota_log_action),
@@ -130,14 +129,19 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
     ) {
         Text(
             text = text,
-            // 数字按等宽字形排（写在 style 里，Text 本身没有这个参数）：倒计时从 23s 走到 9s
-            // 只少一位数字，牌子的宽度变化被压到最小，标题和右侧按钮不会跟着每秒左右挪。
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            // 10sp 的小字：这块牌子只是顶栏右上角的一条角标，不是主角，字大了它就得把工具栏撑厚。
+            // 等宽数字（写在 style 里，Text 本身没有这个参数）让倒计时从 23s 走到 9s 时只少一位，
+            // 牌子宽度变化被压到最小。
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontFeatureSettings = "tnum",
+            ),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
 }

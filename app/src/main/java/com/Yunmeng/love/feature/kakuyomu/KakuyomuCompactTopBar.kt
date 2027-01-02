@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -78,6 +79,12 @@ internal fun KakuyomuCompactTopBar(
     // 若这里直接读 insets，书架上那一条同色会一起消失、顶栏阴影露到屏幕顶；
     // 更要紧的是路由之间不能出现两种取值，否则转场里状态栏那一条会一有一无。
     val statusBarTop = statusBarCover ?: statusBarKeepHeight()
+    // 额度牌改成顶栏内部右上角的角标，不再坐在标题行里跟标题、按钮抢宽度。
+    // 它在不在，决定标题行顶上要不要让出一条窄带：不留这一条，角标就只能压在最右侧按钮头上，
+    // 既挡图标又吃掉那一块的点击。牌子的高度由 TranslateQuotaChip 自己控在 14dp 左右，
+    // 这里给 16dp（含 1dp 上边距与 1dp 余量）刚好把它整块放进去。
+    val quotaShown = showQuotaChip && rememberTranslateQuotaShown()
+    val quotaBandHeight = 16.dp
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = modifier.fillMaxWidth(),
@@ -86,77 +93,87 @@ internal fun KakuyomuCompactTopBar(
             tonalElevation = 0.dp,
             shadowElevation = shadowElevation,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // 行高给定时固定下来，按钮与标题在同一个高度里垂直居中；
-                // 章节编辑器顶栏与目录侧滑栏书名行传的是同一个常量，抽屉拉开时两者底边齐平。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (titleRowHeight != null) {
-                                Modifier.height(titleRowHeight)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (onBack != null) {
-                        EditorIconButton(
-                            icon = Icons.AutoMirrored.Filled.ArrowBack,
-                            label = stringResource(R.string.action_back),
-                            onClick = onBack,
-                            buttonSize = 34.dp,
-                        )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 额度角标落脚的那条窄带。角标画在右上角，这条带就是它的位置来源。
+                    // 之所以在 Row 外面让一条空白、而不是把标题行的内边距加大：titleRowHeight
+                    // 传入时 Row 的高度是写死的 34dp，动内边距会把里面的按钮压扁；
+                    // 在行外让一条带，行内高度、按钮尺寸、标题基线和标题可用宽度全都不变。
+                    if (quotaShown) {
+                        Spacer(modifier = Modifier.height(quotaBandHeight))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        // 自定义标题走插槽：高频变化的标题只重组它自己，不会带整页一起重组
-                        if (titleContent != null) {
-                            titleContent()
-                        } else {
-                            CompactTopBarTitleText(title = title, titleRowHeight = titleRowHeight)
-                        }
-                        if (subtitle != null) {
-                            Text(
-                                text = subtitle,
-                                style = if (titleRowHeight != null) {
-                                    MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp)
+                    // 行高给定时固定下来，按钮与标题在同一个高度里垂直居中；
+                    // 章节编辑器顶栏与目录侧滑栏书名行传的是同一个常量，抽屉拉开时两者底边齐平。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (titleRowHeight != null) {
+                                    Modifier.height(titleRowHeight)
                                 } else {
-                                    MaterialTheme.typography.labelSmall
+                                    Modifier
                                 },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            )
+                            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onBack != null) {
+                            EditorIconButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                label = stringResource(R.string.action_back),
+                                onClick = onBack,
+                                buttonSize = 34.dp,
                             )
                         }
-                    }
-                    // 最小高度 34dp 而非固定高度：普通图标按钮仍是 34dp，放 ButtonGroup（40dp）时自适应撑开，不裁切。
-                    Box(
-                        modifier = Modifier.heightIn(min = 34.dp),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // 额度牌挂在全站统一头部上：翻得慢的时候能直接看到还剩几次、还要等几秒，
-                            // 页面的 actions 仍排在其右侧，不改变原有按钮位置。
-                            // 书架、章节编辑器与阅读模式传 showQuotaChip = false，这些页面不看额度。
-                            //
-                            // 它是「余量里的客人」，不是「占位的主人」：Row 先量没有权重的 actions，
-                            // 排完之后剩下的宽度才按权重分给它（fill = false，只要自己够用的那一份）。
-                            // 早先它是和 actions 平起平坐的非权重子项，先量先占，轻小说章节页那种
-                            // 「返回 + 标题 + 评论 + 目录」本来就紧的行里，它一出现就把右侧按钮和标题
-                            // 一起往里压，看着像整条工具栏被挤变形；现在宽度不够时只挤它自己，
-                            // 挤到放不下一块完整的小牌，TranslateQuotaChip 会整块让位。
-                            if (showQuotaChip) {
-                                Box(modifier = Modifier.weight(1f, fill = false)) {
-                                    TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
-                                }
+                        Column(modifier = Modifier.weight(1f)) {
+                            // 自定义标题走插槽：高频变化的标题只重组它自己，不会带整页一起重组
+                            if (titleContent != null) {
+                                titleContent()
+                            } else {
+                                CompactTopBarTitleText(title = title, titleRowHeight = titleRowHeight)
                             }
-                            actions()
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = if (titleRowHeight != null) {
+                                        MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        // 最小高度 34dp 而非固定高度：普通图标按钮仍是 34dp，放 ButtonGroup（40dp）时自适应撑开，不裁切。
+                        Box(
+                            modifier = Modifier.heightIn(min = 34.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // 额度牌不再排在这里。它一进这条 Row 就必然占掉一截宽度，Title 的
+                                // weight(1f) 就少一截——「返回 + 标题 + 评论 + 目录」本来就紧的轻小说
+                                // 页面里，那就是标题被压短、按钮被挤扁。现在它挪到顶栏内部右上角的
+                                // 角标层里，这一行只剩标题与各页 actions，宽度关系回到没有额度牌的样子。
+                                actions()
+                            }
                         }
                     }
+                    content()
                 }
-                content()
+                // 额度角标：顶栏内部右上角，只叠在上面画，不参与标题行的宽度分配。
+                // 标题行的顶上已经让出 quotaBandHeight 那条带，角标正好落在那条带里，
+                // 所以它既不压标题也不压右侧按钮，出现和消失都不让任何东西挪位置。
+                if (quotaShown) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 1.dp, end = 6.dp),
+                    ) {
+                        TranslateQuotaChip()
+                    }
+                }
             }
         }
         if (statusBarTop > 0.dp) {
