@@ -77,7 +77,16 @@ class DocumentBlock(
     var text: String,
     var wordCount: Int,
 ) {
-    val revision = mutableIntStateOf(0)
+    /**
+     * 本块正文自己的版本号。
+     *
+     * 刻意用普通 Int，而不是每块挂一个快照状态：千万字章按 80 字一块约十二三万块，
+     * 每块一个 `MutableIntState` 就是十几万个快照对象，装载时要一个个分配、常驻又要一直
+     * 占着内存。推进集中到全章共用的一个版本信号上，
+     * 界面侧按块把版本号派生出来（见 [BlockDocument.revisionAt]），重组粒度一点没变。
+     */
+    var revision: Int = 0
+        internal set
 
     /**
      * 上一次标脏时本块是否以换行结尾。
@@ -141,6 +150,17 @@ class BlockDocument {
      * 其后各块的起点按前缀和自然平移，每键成本从 O(块数) 降到 O(log 块数)。
      */
     private var lengthTree = IntArray(64)
+
+    /**
+     * 全章共用的「块版本推进」信号。
+     *
+     * 界面要按块隔离重组，就必须有一个能订阅的版本来源；但不需要每块一个——
+     * 全章共用这一个即可：读它的地方都在派生状态里，取到的仍是本块自己的版本号，
+     * 别的块推进时派生层重算一次、值没变就不往下通知，实际重组的还是那一块。
+     * 一次按键只写这一个状态，替换掉原来「每块各写一次自己那份状态」。
+     */
+    private val revisionSignal = mutableIntStateOf(0)
+
     private val dirty = LinkedHashSet<DocumentBlock>()
     private val deletedIds = ArrayList<Long>()
     private var fullReplace = false
@@ -153,7 +173,9 @@ class BlockDocument {
      */
     private fun markDirty(block: DocumentBlock) {
         dirty.add(block)
-        block.revision.intValue++
+        block.revision++
+        // 有一块的版本变了：推进共用信号，界面里按块派生出来的版本号才会跟着重算
+        revisionSignal.intValue++
         // 本块末尾的换行有没有翻过来：翻了就说明它与后一块的段落关系变了
         val tail = block.text.isNotEmpty() && block.text[block.text.length - 1] == '\n'
         if (tail == block.tailNewline) return
@@ -166,7 +188,8 @@ class BlockDocument {
         val at = indexOfPos(block.pos)
         if (at < 0) return
         val next = blocks.getOrNull(at + 1) ?: return
-        next.revision.intValue++
+        next.revision++
+        revisionSignal.intValue++
     }
 
     /**
@@ -215,7 +238,12 @@ class BlockDocument {
     fun textAt(index: Int): String = blocks.getOrNull(index)?.text.orEmpty()
 
     /** 某一块正文自己的版本号，越界返回 0。只读订阅它就不会被别处的改动牵连。 */
-    fun revisionAt(index: Int): Int = blocks.getOrNull(index)?.revision?.intValue ?: 0
+    fun revisionAt(index: Int): Int {
+        // 先碰一下共用推进信号：调用方是在派生状态里求值的，这一行建立快照依赖，
+        // 之后任何一块版本推进都会让派生重算一次，取到的仍是本块自己的版本号
+        revisionSignal.intValue
+        return blocks.getOrNull(index)?.revision ?: 0
+    }
 
     /**
      * 第 [index] 块是否以换行结尾。

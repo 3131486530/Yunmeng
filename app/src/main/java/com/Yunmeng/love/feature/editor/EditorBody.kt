@@ -434,7 +434,12 @@ internal fun ColumnScope.EditorBodyArea(
                     // 每块只订阅自己那一份内容版本：原来读的是整章共用的版本号，
                     // 敲一个字就让屏幕上的只读块全体重组——重取正文、重扫样式、重排版，
                     // 而它们一个字都没变。现在一次按键只牵动真正改过的那一块
-                    val blockRevision = viewModel.blockRevision(index)
+                    // 版本号本身改成派生：块模型里不再每块挂一个快照状态（千万字章省下
+                    // 十几万个对象），推进集中在一个共用信号上，这里派生一层取回本块的值——
+                    // 别的块推进时这一层只重算一次、读数没变就照样不通知，重组范围不变
+                    val blockRevision = remember(index, viewModel) {
+                        derivedStateOf { viewModel.blockRevision(index) }
+                    }.value
                     val blockText = remember(index, blockRevision, isActive) { viewModel.textOf(index) }
                     EditorBlock(
                         index = index,
