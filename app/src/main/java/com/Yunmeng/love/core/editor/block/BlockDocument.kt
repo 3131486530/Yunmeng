@@ -881,6 +881,43 @@ class BlockDocument {
     }
 
     /**
+     * 在 [index] 这一块的 [localCut] 处切一刀，前半留在原块、后半进新块，返回实际切点。
+     *
+     * 与 [split] 只有一处不同：切点由调用方给，不由 [cutInside] 按块长自己算。
+     * 逐键编辑期间块不自动分裂（块边界一动，输入框缓冲的坐标就和块模型对不上），
+     * 于是连着写一段时活动块会一路变长，而每键的排版、显示变换扫描、字数比对、光标换算
+     * 全都按块长走——手感就是越写越沉。这里让调用方在光标一侧挑一个切点切一刀，
+     * 自己再把缓冲裁到光标所在的那一半：正文一个字都没改，只在块列表里多了一条边界，
+     * 输入框不用重建、焦点不挪，撤销栈也不受影响。
+     *
+     * 切不开（切点在两端、或落点切开代理对之后落到边界）返回 -1，调用方当作没切。
+     */
+    fun splitActiveAt(index: Int, localCut: Int): Int {
+        if (!loaded) return -1
+        if (index < 0 || index >= blocks.size) return -1
+        val block = blocks[index]
+        val text = block.text
+        if (text.length <= BLOCK_MIN_CHARS) return -1
+        // 绝不切开代理对：切点落在低位代理上就往后挪一格
+        var cut = localCut
+        if (cut in 1 until text.length && Character.isLowSurrogate(text[cut])) cut++
+        if (cut <= 0 || cut >= text.length) return -1
+        val head = text.substring(0, cut)
+        val tail = text.substring(cut)
+        block.text = head
+        block.wordCount = TextMetrics.countWords(head)
+        markDirty(block)
+        // 顺序键取原块与后一块的中点，空隙用尽时由 nextPosAfter 整章重编号
+        val created = DocumentBlock(0L, nextPosAfter(index), tail, TextMetrics.countWords(tail))
+        blocks.add(index + 1, created)
+        markDirty(created)
+        // 中间插了一块，各块起点与块长前缀和都得重来一遍；
+        // 这条只在活动块写超上限时走一次（每切出一段约一百多字），不在每个按键上
+        recompute()
+        return cut
+    }
+
+    /**
      * 把除 [except] 以外的超长块切回目标块长。
      *
      * 逐键编辑期间关闭了 [replace] 的自动分裂，块会一路写长；等光标离开该块或

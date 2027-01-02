@@ -21,6 +21,7 @@ import com.Yunmeng.love.core.editor.FindReplaceEngine
 import com.Yunmeng.love.core.editor.ParagraphFormatOutput
 import com.Yunmeng.love.core.editor.ParagraphFormatSettings
 import com.Yunmeng.love.core.editor.ParagraphFormatter
+import com.Yunmeng.love.core.editor.block.BLOCK_MAX_CHARS
 import com.Yunmeng.love.core.editor.block.BLOCK_MIN_CHARS
 import com.Yunmeng.love.core.editor.block.BLOCK_TARGET_CHARS
 import com.Yunmeng.love.core.editor.block.BlockDocument
@@ -718,6 +719,11 @@ class EditorViewModel(
             removedText = removedText,
             inserted = inserted,
         )
+        // 活动块写超上限就地切一刀：逐键路径上不能自动分裂（块边界一动，缓冲坐标就和
+        // 块模型对不上），于是连着写一段时块会一路变长，而每键的整块排版、显示变换扫描、
+        // 字数比对、光标换算全都按块长走——手感就是越写越沉。这里把上限补回来：
+        // 切点挑在光标一侧，缓冲只裁掉切出去的那一截，输入框不重建、焦点不挪
+        splitOverlongActiveBlock(index, state)
         // 字数只在真的变了才写：逐键路径上这两条 StateFlow 每键都会走一遍，
         // 同值时跳过赋值的锁与通知，正文没变长度的按键（等长替换、删字后补字）尤其多
         val words = document.totalWords
@@ -728,6 +734,70 @@ class EditorViewModel(
         // 查找面板没展开时正文变化不需要任何全文检索；展开时也去抖
         if (findPanelVisible) scheduleMatchRefresh()
         return BufferCommit(true, newlineDelta > 0)
+    }
+
+    /**
+     * 活动块写超上限就地切开，把光标所在的那一半留在输入框里。
+     *
+     * 逐键路径上块不自动分裂：块边界一动，输入框缓冲里的坐标就和块模型对不上，
+     * 光标、选区、撤销区间全部要跟着换算。代价是连着写一段时活动块会一路变长，
+     * 而每键的整块排版（含显示变换插入缩进与空行后的重排）、整块着色扫描、
+     * 块模型前后缀比对、光标插入点换算，全都按块长走——写得越久越沉。
+     *
+     * 这里把上限补回来：切点永远挑在光标的一侧，切完只把缓冲裁掉切出去的那一截，
+     * 另一半当场成为新块。正文一个字都没改，因此撤销栈不用动；输入框不重建、
+     * 焦点不挪，输入法的组合态也不会被这种切分打断（组合期间本来就不提交）。
+     */
+    private fun splitOverlongActiveBlock(index: Int, state: TextFieldState) {
+        if (index < 0 || index >= document.blockCount) return
+        val text = document.textAt(index)
+        val length = text.length
+        // 上限就是块长上限：切完活动块回落到目标块长附近，每键成本重新有上界
+        if (length <= BLOCK_MAX_CHARS) return
+        val bufferLength = state.text.length
+        if (bufferLength <= BLOCK_MIN_CHARS) return
+        val caret = state.selection.end.coerceIn(0, bufferLength)
+        // 光标右边还够一整段就从右侧切：缓冲只截尾，光标原地不动，画面最稳；
+        // 光标已经在块尾（连着往后写就是这种情形）就从左侧切，把光标前面那一段切出去
+        val fromLeft = bufferLength - caret < BLOCK_MIN_CHARS
+        val cut: Int
+        if (fromLeft) {
+            var target = caret - BLOCK_TARGET_CHARS
+            if (target < BLOCK_MIN_CHARS) target = BLOCK_MIN_CHARS
+            // 优先落在换行之后：切点正好是段落边界时，两块各自从新段落开始排，
+            // 不会在段中间硬切出一行「续接段首」
+            var scan = target
+            while (scan > BLOCK_MIN_CHARS && text[scan - 1] != '\n') scan--
+            cut = if (scan > BLOCK_MIN_CHARS) scan else target
+        } else {
+            var target = caret + BLOCK_TARGET_CHARS
+            if (target > bufferLength) target = bufferLength
+            var scan = target
+            while (scan > caret + BLOCK_MIN_CHARS && text[scan - 1] != '\n') scan--
+            cut = if (scan > caret + BLOCK_MIN_CHARS) scan else target
+        }
+        if (cut <= 0 || cut >= length) return
+        val applied = document.splitActiveAt(index, cut)
+        if (applied <= 0) return
+        if (fromLeft) {
+            // 前半段已经切出去成为独立的一块：缓冲里只留后半段，光标跟着左移同样多的字
+            state.edit {
+                replace(0, applied.coerceAtMost(this.length), "")
+                selection = TextRange((caret - applied).coerceIn(0, this.length))
+            }
+            val moved = state.selection.end
+            _caret.value = BlockCursor(index, moved)
+            _pendingCaret.value = moved
+        } else {
+            // 光标左侧原地不动，右侧那截已经是新块：缓冲只把切点之后裁掉
+            state.edit {
+                val from = applied.coerceAtMost(this.length)
+                if (from < this.length) replace(from, this.length, "")
+            }
+        }
+        // 块列表多了一条边界：新块要立刻出现在列表里，它后面各块的下标整体后移一位
+        _blockCount.value = document.blockCount
+        _blocksVersion.value += 1
     }
 
     // ---- 跨块选择与整段操作 ----
