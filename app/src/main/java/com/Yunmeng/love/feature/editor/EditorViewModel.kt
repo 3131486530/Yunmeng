@@ -639,8 +639,10 @@ class EditorViewModel(
         }
         val blockStart = document.startOf(index)
         val start = blockStart + prefix
-        // 正文一改，跨块选区就作废：选区的整章偏移是旧正文上的坐标，留着会删错地方
-        _selection.value = null
+        // 正文一改，跨块选区就作废：选区的整章偏移是旧正文上的坐标，留着会删错地方。
+        // 本来没有选区就不写：同值赋值不走下游通知，但仍要过一遍锁与比较，
+        // 而打字时绝大多数按键本来就没有选区
+        if (_selection.value != null) _selection.value = null
         // 一次性粘进来几十万字：逐键路径会先把整段并进一块再当场切开，
         // 拼接、分裂、撤销各留一份副本，主线程要卡好几秒。改走分片导入，块模型逐帧变长
         if (inserted.length > STREAM_IMPORT_MIN_CHARS) {
@@ -672,12 +674,12 @@ class EditorViewModel(
             else -> old.substring(prefix, prefix + removedLength)
         }
         pushUndo(
-            UndoEntry(
-                start = start,
-                // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
-                caretBefore = start + removedLength,
-                caretAfter = start + inserted.length,
-            ).apply { setText(removedText, inserted) },
+            start = start,
+            // 撤销后光标落在改动区右侧：删掉的字要重新出现在光标左边，而不是右边
+            caretBefore = start + removedLength,
+            caretAfter = start + inserted.length,
+            removedText = removedText,
+            inserted = inserted,
         )
         // 字数只在真的变了才写：逐键路径上这两条 StateFlow 每键都会走一遍，
         // 同值时跳过赋值的锁与通知，正文没变长度的按键（等长替换、删字后补字）尤其多
@@ -910,21 +912,44 @@ class EditorViewModel(
 
     // ---- 撤销重做 ----
 
-    private fun pushUndo(entry: UndoEntry) {
+    private fun pushUndo(
+        start: Int,
+        caretBefore: Int,
+        caretAfter: Int,
+        removedText: String,
+        inserted: String,
+    ) {
         val now = System.currentTimeMillis()
         val last = undoStack.lastOrNull()
         // 连着敲字并成一步撤销：撤销不会一个字一个字往回蹦。
-        // 攒到上限就另起一条，撤销粒度也正好落在一句话到一段话的量级
+        // 攒到上限就另起一条，撤销粒度也正好落在一句话到一段话的量级。
+        // 这里是逐键路径，连打时九成以上的按键都并进上一条：能并就地并，
+        // 不再先造一个撤销单元的壳、再清一次空的 redo 栈、再把两个没变的标志写一遍
         val merged = last != null &&
             now - lastUndoAt <= UNDO_MERGE_MS &&
             last.insertedLength + last.removedLength < UNDO_MERGE_MAX_CHARS &&
-            mergeInto(last, entry)
-        if (!merged) {
-            undoStack.add(entry)
-            if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
+            mergeInto(
+                last = last,
+                start = start,
+                caretAfter = caretAfter,
+                removedText = removedText,
+                inserted = inserted,
+            )
+        if (merged) {
+            lastUndoAt = now
+            return
         }
+        undoStack.add(
+            UndoEntry(
+                start = start,
+                caretBefore = caretBefore,
+                caretAfter = caretAfter,
+            ).apply { setText(removedText, inserted) },
+        )
+        if (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
         lastUndoAt = now
-        redoStack.clear()
+        // 新起一条才需要作废重做栈与刷新两个标志：并进上一条时两者都没变
+        if (redoStack.isNotEmpty()) redoStack.clear()
         syncUndoFlags()
     }
 
@@ -937,23 +962,29 @@ class EditorViewModel(
      * 合并就地做、只往后追加（退格是最左侧加一段），不再每键新建一条记录，
      * 也不必把已经攒下的那一段重拼一遍——原来是 O(累计长度) 的拷贝落在每个按键上。
      */
-    private fun mergeInto(last: UndoEntry, entry: UndoEntry): Boolean {
+    private fun mergeInto(
+        last: UndoEntry,
+        start: Int,
+        caretAfter: Int,
+        removedText: String,
+        inserted: String,
+    ): Boolean {
         // 纯插入：接着上一次的末尾继续往后长
-        if (last.removedLength == 0 && entry.removedLength == 0 &&
-            entry.start == last.start + last.insertedLength
+        if (last.removedLength == 0 && removedText.isEmpty() &&
+            start == last.start + last.insertedLength
         ) {
-            last.appendInserted(entry.inserted)
-            last.caretAfter = entry.caretAfter
+            last.appendInserted(inserted)
+            last.caretAfter = caretAfter
             return true
         }
         // 连续退格：删除点一路往回退
-        if (last.insertedLength == 0 && entry.insertedLength == 0 &&
-            entry.start + entry.removedLength == last.start
+        if (last.insertedLength == 0 && inserted.isEmpty() &&
+            start + removedText.length == last.start
         ) {
-            last.prependRemoved(entry.removed)
-            last.start = entry.start
-            last.caretBefore = entry.start + last.removedLength
-            last.caretAfter = entry.caretAfter
+            last.prependRemoved(removedText)
+            last.start = start
+            last.caretBefore = start + last.removedLength
+            last.caretAfter = caretAfter
             return true
         }
         return false
@@ -1839,7 +1870,8 @@ class EditorViewModel(
             _saveState.value = SaveState.Saved
             return
         }
-        _saveState.value = SaveState.Pending
+        // 逐键路径上这里每键都过一遍：值没变就不写，省掉一次锁与比较
+        if (_saveState.value != SaveState.Pending) _saveState.value = SaveState.Pending
         // 每敲一个字都 cancel 一次旧任务再新建一个协程，是纯分配开销：一秒十次输入就是
         // 十个协程对象加上十次取消。这里改成一发常驻协程按世代号自己续期，
         // 打字期间只把世代号推进一格，停手 AUTO_SAVE_DELAY_MS 之后才真落盘

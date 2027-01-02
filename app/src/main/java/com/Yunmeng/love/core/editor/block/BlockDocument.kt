@@ -135,6 +135,17 @@ class BlockDocument {
     var lastInsertedText: String? = null
         private set
 
+    /**
+     * 块内替换用的草稿缓冲，逐键路径上反复复用同一份。
+     *
+     * 一次按键改的只是块内一两个字符，但块文本是不可变字符串，拼出新的一块总要在某个
+     * 可变缓冲里走一遍：原来每键都新建一个 StringBuilder，连同它内部的字符数组一起，
+     * 一秒十键就是十份这种活不过一帧的对象。留一块在这里反复清空使用，容量只增不减；
+     * 落账只取 toString() 的结果（那一步自己复制一份新数组），缓冲随即可以再用。
+     * 只有块内替换走这一块，整章级拼接各自新建，互不干扰。
+     */
+    private val editScratch = StringBuilder(256)
+
     val blockCount: Int get() = blocks.size
 
     /** 是否有改动还没落库。 */
@@ -450,7 +461,11 @@ class BlockDocument {
         val block = blocks[index]
         val text = block.text
         if (localStart < 0 || removed < 0 || localStart + removed > text.length) return false
-        val builder = StringBuilder(text.length + inserted.length - removed)
+        // 复用草稿缓冲：清长度不清容量，容量不够时一次扩到位，不再每键新建一个
+        val builder = editScratch
+        builder.setLength(0)
+        val mergedCapacity = text.length + inserted.length - removed
+        if (builder.capacity() < mergedCapacity) builder.ensureCapacity(mergedCapacity)
         builder.append(text, 0, localStart)
         builder.append(inserted)
         builder.append(text, localStart + removed, text.length)
