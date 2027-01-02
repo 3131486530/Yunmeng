@@ -20,14 +20,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.Yunmeng.love.feature.editor.EditorIconButton
 import androidx.compose.ui.res.stringResource
 import com.Yunmeng.love.R
@@ -46,6 +55,9 @@ import com.Yunmeng.love.ui.statusBarKeepHeight
  * 编辑器顶栏与目录侧滑栏书名行不取这个值，它们传 [titleRowHeight] 固定 38dp 与抽屉对齐。
  */
 internal val COMPACT_TOP_BAR_ROW_HEIGHT = 40.dp
+
+/** 额度牌浮层与屏幕右边缘的距离（它是独立浮层，这个值只影响它自己的位置）。 */
+private val QUOTA_CHIP_END_PADDING = 8.dp
 
 /**
  * 全站统一的紧凑自绘固定头：与底部 CompactBottomBar 使用同一套阴影与层次，
@@ -177,27 +189,47 @@ internal fun KakuyomuCompactTopBar(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 // 额度牌不再排在这里。它一进这条 Row 就必然占掉一截宽度，Title 的
                                 // weight(1f) 就少一截——「返回 + 标题 + 评论 + 目录」本来就紧的轻小说
-                                // 页面里，那就是标题被压短、按钮被挤扁。现在它挪到顶栏内部右上角的
-                                // 角标层里，这一行只剩标题与各页 actions，宽度关系回到没有额度牌的样子。
+                                // 页面里，那就是标题被压短、按钮被挤扁。现在它彻底搬出顶栏，
+                                // 变成窗口级独立浮层（Popup）挂在顶栏右下角外侧，这一行只剩标题与各页
+                                // actions，宽度关系回到没有额度牌的样子。
                                 actions()
                             }
                         }
                     }
                     content()
                 }
-                // 额度牌：悬浮在顶部工具栏右下角。半悬在顶栏下沿之外（向下 8dp），
-                // 既不压标题、也不压右侧的动作按钮，出现和消失都不让任何东西挪位置，
-                // 顶栏也不会因为它再厚一寸。
-                if (quotaShown) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(y = 16.dp)
-                            .padding(end = 8.dp).padding(bottom = 2.dp),
-                    ) {
-                        TranslateQuotaChip()
+            }
+        }
+        // 额度牌彻底脱离顶部工具栏：它不再是顶栏布局里的任何一层，而是独立的窗口级浮层
+        // （Popup），锚定在顶栏右下角、压在顶栏下沿上，一半在顶栏内侧、一半探出到顶栏外面。
+        // 这样做才真正独立：不参与顶栏测量、不被顶栏 Surface 的圆角与裁剪影响、
+        // 不会被后面绘制的页面内容盖住，也不占用顶栏的任何宽度与高度。
+        if (quotaShown) {
+            val endPaddingPx = with(LocalDensity.current) { QUOTA_CHIP_END_PADDING.roundToPx() }
+            val positionProvider = remember(endPaddingPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        // 右下角底部：右边缘留 QUOTA_CHIP_END_PADDING，底边压在顶栏下沿上（一半探出）。
+                        val x = anchorBounds.right - popupContentSize.width - endPaddingPx
+                        val y = anchorBounds.bottom - popupContentSize.height / 2
+                        return IntOffset(x, y)
                     }
                 }
+            }
+            Popup(
+                popupPositionProvider = positionProvider,
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnClickOutside = false,
+                    dismissOnBackPress = false,
+                ),
+            ) {
+                TranslateQuotaChip()
             }
         }
         if (statusBarTop > 0.dp) {
