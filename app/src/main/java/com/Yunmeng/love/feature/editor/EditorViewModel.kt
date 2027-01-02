@@ -167,6 +167,8 @@ class EditorViewModel(
     private val document = BlockDocument()
     private val blocks = ChapterBlockRepository(chapterDao)
     private var saveJob: Job? = null
+    /** 自动保存的世代号：每来一次改动推进一格，常驻的保存协程据此自己续期。 */
+    private var saveTick = 0
     private var loaded = false
     private val writeMutex = Mutex()
 
@@ -255,6 +257,8 @@ class EditorViewModel(
     val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
 
     private var matchJob: Job? = null
+    /** 查找刷新的世代号：与 [saveTick] 同理，连打时只推进数字不重建协程。 */
+    private var matchTick = 0
 
     /** 分片并行检索的任务句柄：新一次检索或文本再变时取消上一次。 */
     private var matchCompute: Job? = null
@@ -847,19 +851,26 @@ class EditorViewModel(
         // 整章级改动后旧选区的坐标已不可信，统一作废，避免按旧区间复制/删除
         _selection.value = null
         // 超长块的切分放在 reseatActive 里做：那里切完会按偏移重新定位，
-        // 块下标不会因为前面块被切开而错位
-        reseatActive(globalCaret)
+        // 块下标不会因为前面块被切开而错位。整章级改动可能写长任意一块，这里要求全章扫一遍
+        reseatActive(globalCaret, fullScan = true)
         scheduleAutoSave()
         if (findPanelVisible) scheduleMatchRefresh()
     }
 
     /** 把单活输入框挪到整章偏移 [globalCaret] 处，并按该块最新文本重建缓冲。 */
-    private fun reseatActive(globalCaret: Int) {
+    private fun reseatActive(globalCaret: Int, fullScan: Boolean = false) {
         val total = document.totalChars
         val target = globalCaret.coerceIn(0, total)
         // 离开一块时把写超长的块切回目标块长。切分只挪块边界、不改一个字的正文，
         // 但要放在定位之前：前面的块被切开后，目标块的下标会整体平移
-        document.splitOversized(except = -1)
+        if (fullScan) {
+            // 整章级收尾（整理段落、替换全部、撤销重做、删选区）：哪一块都可能被写长
+            document.splitOversized(except = -1)
+        } else {
+            // 常规换块：逐键编辑只可能把刚离开的那一块写长，只看它一块就够，
+            // 不必每次点一下别的块都把全章块长扫一遍
+            document.splitOversizedAt(_activeIndex.value)
+        }
         val index = document.indexOf(target)
         val text = document.textAt(index)
         _activeIndex.value = index
@@ -1072,9 +1083,19 @@ class EditorViewModel(
 
     /** 去抖刷新命中：连打时只按最后一次文本检索一遍。 */
     private fun scheduleMatchRefresh() {
-        matchJob?.cancel()
+        // 与自动保存同一套做法：不每键 cancel + 新建协程，常驻一发按世代号续期
+        matchTick += 1
+        if (matchJob?.isActive == true) return
         matchJob = viewModelScope.launch {
-            delay(MATCH_REFRESH_DELAY_MS)
+            var seen = matchTick
+            while (true) {
+                delay(MATCH_REFRESH_DELAY_MS)
+                if (seen != matchTick) {
+                    seen = matchTick
+                    continue
+                }
+                break
+            }
             refreshMatches()
         }
     }
@@ -1592,10 +1613,29 @@ class EditorViewModel(
             return
         }
         _saveState.value = SaveState.Pending
-        saveJob?.cancel()
+        // 每敲一个字都 cancel 一次旧任务再新建一个协程，是纯分配开销：一秒十次输入就是
+        // 十个协程对象加上十次取消。这里改成一发常驻协程按世代号自己续期，
+        // 打字期间只把世代号推进一格，停手 AUTO_SAVE_DELAY_MS 之后才真落盘
+        saveTick += 1
+        if (saveJob?.isActive == true) return
         saveJob = viewModelScope.launch {
-            delay(AUTO_SAVE_DELAY_MS)
-            persist()
+            var seen = saveTick
+            while (true) {
+                delay(AUTO_SAVE_DELAY_MS)
+                // 这段时间又敲了字：重新计时，语义仍是「停手 700ms 后落盘」
+                if (seen != saveTick) {
+                    seen = saveTick
+                    continue
+                }
+                if (!document.hasDirty) break
+                val before = saveTick
+                persist()
+                // 落盘期间没有新改动就收工：写失败留下的脏块不在后台死循环重试，
+                // 等下一次真改动再触发，与 5.13.146 之前的行为一致
+                if (before == saveTick) break
+                // 落盘期间又敲了字：记下新的世代号，下一轮继续等
+                seen = saveTick
+            }
         }
     }
 

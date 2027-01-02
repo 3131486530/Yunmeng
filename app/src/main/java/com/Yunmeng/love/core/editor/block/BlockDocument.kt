@@ -13,14 +13,16 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 5.13.144 收到 1024 后同样的活少了四分之三；5.13.145 再收到 512：
  * 前缀和改成树状数组后，块数翻倍不再带来每次按键的额外开销，而一次按键要走的
  * 排版与变换字数又少一半，长章连续输入的手感差别就出在这一半上。
+ * 5.13.147 再收到 256：活动块就是那个唯一的输入框，Compose 每按键都要把它的全文
+ * 重新排版一次，块长减半等于每帧排版字数减半；块数翻到四万也只是一次树状数组点更新。
  */
-const val BLOCK_TARGET_CHARS = 512
+const val BLOCK_TARGET_CHARS = 256
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 1024
+const val BLOCK_MAX_CHARS = 512
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
-const val BLOCK_MIN_CHARS = 256
+const val BLOCK_MIN_CHARS = 128
 
 /**
  * 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。
@@ -298,7 +300,7 @@ class BlockDocument {
         }
         recompute()
         loaded = true
-        // 老数据是按更大的块长切出来的（5.13.143 及以前目标 4096、上限 8192）：
+        // 老数据是按更大的块长切出来的（5.13.143 及以前目标 4096、上限 8192，5.13.145 目标 512）：
         // 装载后直接把超上限的块就地切开，打开旧章节第一次打字就享受到小块的好处，
         // 不必等到离开那块时才补切。切开的块标脏，下一次自动保存顺手落库。
         if (blocks.any { it.text.length > BLOCK_MAX_CHARS }) splitOversized()
@@ -667,10 +669,37 @@ class BlockDocument {
     }
 
     /**
+     * 只检查 [index] 这一块要不要切，返回是否真的切开了。
+     *
+     * 逐键编辑只有一个块会长大：就是正在输入的那一块。光标离开它时只需要看这一块，
+     * 不必把全章块长扫一遍——十万字章的块数已上到四万，每次点一下别的块就白扫四万次
+     * 是能感觉到的顿一下。调用方切完要按偏移重新定位，前面块被切开后下标会整体平移。
+     */
+    fun splitOversizedAt(index: Int): Boolean {
+        if (!loaded) return false
+        if (index < 0 || index >= blocks.size) return false
+        if (blocks[index].text.length <= BLOCK_MAX_CHARS) return false
+        var cursor = index
+        var splitted = false
+        while (cursor < blocks.size && blocks[cursor].text.length > BLOCK_MAX_CHARS) {
+            val next = split(cursor)
+            // 切不开（无可切点）就停手，避免死循环
+            if (next == cursor) break
+            splitted = true
+            cursor = next
+        }
+        if (splitted) recompute()
+        return splitted
+    }
+
+    /**
      * 把除 [except] 以外的超长块切回目标块长。
      *
      * 逐键编辑期间关闭了 [replace] 的自动分裂，块会一路写长；等光标离开该块或
      * 保存、整理时再切，切换点不在按键路径上，输入框缓冲不会因此中断。
+     *
+     * 这条是整章级入口：装载旧章、整章改写、删除选区失配这类低频路径才用它。
+     * 常规换块走 [splitOversizedAt]，只看离开的那一块。
      */
     fun splitOversized(except: Int = -1) {
         if (blocks.isEmpty()) return
