@@ -30,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1073,6 +1072,8 @@ class EditorViewModel(
         if (findPanelVisible == visible) return
         findPanelVisible = visible
         matchJob?.cancel()
+        // 正在后台检索的那一次也要停：关掉面板后它的结果没人要，还会白扫一遍整章
+        matchCompute?.cancel()
         if (visible) {
             refreshMatches()
         } else {
@@ -1083,6 +1084,14 @@ class EditorViewModel(
 
     /** 去抖刷新命中：连打时只按最后一次文本检索一遍。 */
     private fun scheduleMatchRefresh() {
+        // 查询词为空时整章检索是个空操作：面板刚开、或用户把输入框清空，都不该为此推世代号、
+        // 起协程再等 200ms 空跑一遍。命中表在这里就地清掉，与 refreshMatches 的空查询分支一致。
+        if (_findQuery.value.isEmpty()) {
+            matchCompute?.cancel()
+            if (_matches.value.matches.isNotEmpty()) _matches.value = FindMatches.Empty
+            if (_activeMatchIndex.value != -1) _activeMatchIndex.value = -1
+            return
+        }
         // 与自动保存同一套做法：不每键 cancel + 新建协程，常驻一发按世代号续期
         matchTick += 1
         if (matchJob?.isActive == true) return
@@ -1129,40 +1138,90 @@ class EditorViewModel(
     private suspend fun computeMatches(query: String, caseSensitive: Boolean): FindMatches {
         val total = document.totalChars
         if (query.isEmpty() || total < query.length) return FindMatches.Empty
+        // 主线程只把块正文的引用抄一份：块正文是不可变 String，抄引用只与块数有关
+        // （七八万块也就一份指针数组），与字数无关。以前在主线程用 document.region()
+        // 逐片拼字符串，千万字章刷新一次要在这条线程上拷十几兆字符，
+        // 查找面板开着连续打字就跟着一顿一顿。切片本身交给后台，主线程连这片拷贝都不做。
+        val blockCount = document.blockCount
+        val parts = ArrayList<String>(blockCount)
+        for (index in 0 until blockCount) parts.add(document.textAt(index))
         val overlap = (query.length - 1).coerceAtMost(FIND_OVERLAP_MAX)
-        val texts = ArrayList<String>()
-        val bases = ArrayList<Int>()
-        val limits = ArrayList<Int>()
-        var start = 0
-        while (start < total) {
-            val end = minOf(start + FIND_CHUNK_CHARS, total)
-            val scanEnd = minOf(end + overlap, total)
-            texts.add(document.region(start, scanEnd))
-            bases.add(start)
-            limits.add(end)
-            start = end
-        }
-        val results = coroutineScope {
-            texts.mapIndexed { index, text ->
-                async(Dispatchers.Default) {
-                    val base = bases[index]
-                    val hits = FindReplaceEngine.findInChunk(text, query, caseSensitive, base)
-                    val limit = limits[index]
+        return withContext(Dispatchers.Default) {
+            val chunks = splitFindChunks(parts, total, overlap)
+            val results = chunks.map { chunk ->
+                async {
+                    val hits = FindReplaceEngine.findInChunk(
+                        text = chunk.text,
+                        query = query,
+                        caseSensitive = caseSensitive,
+                        base = chunk.base,
+                    )
                     // 片间重叠区只算一次：每片只负责起点落在本片范围内的命中
-                    if (limit >= base + text.length) hits else hits.filter { it.start < limit }
+                    if (chunk.limit >= chunk.base + chunk.text.length) {
+                        hits
+                    } else {
+                        hits.filter { it.start < chunk.limit }
+                    }
                 }
             }.awaitAll()
-        }
-        val matches = ArrayList<FindMatch>()
-        for (hits in results) {
-            for (hit in hits) {
+            val matches = ArrayList<FindMatch>()
+            for (hits in results) {
+                for (hit in hits) {
+                    if (matches.size >= FindReplaceEngine.MAX_MATCHES) break
+                    matches += hit
+                }
                 if (matches.size >= FindReplaceEngine.MAX_MATCHES) break
-                matches += hit
             }
-            if (matches.size >= FindReplaceEngine.MAX_MATCHES) break
+            FindMatches(matches, matches.size >= FindReplaceEngine.MAX_MATCHES)
         }
-        return FindMatches(matches, matches.size >= FindReplaceEngine.MAX_MATCHES)
     }
+
+    /**
+     * 把整章正文切成检索片，片尾再带 [overlap] 个字符，跨片的命中不会漏。
+     *
+     * 片内文本用块正文的引用拼成，不碰块模型，后台线程跑也安全；
+     * 每片记下自己的整章起点与「本片负责的终点」，重叠区只算一次。
+     */
+    private fun splitFindChunks(parts: List<String>, total: Int, overlap: Int): List<FindChunk> {
+        if (parts.isEmpty()) return emptyList()
+        val chunks = ArrayList<FindChunk>(total / FIND_CHUNK_CHARS + 2)
+        var partIndex = 0
+        var partStart = 0
+        var base = 0
+        while (base < total) {
+            val limit = minOf(base + FIND_CHUNK_CHARS, total)
+            val scanEnd = minOf(limit + overlap, total)
+            // 定位本片起点落在哪一块，跳过整块都在起点之前的块
+            while (partIndex < parts.size && partStart + parts[partIndex].length <= base) {
+                partStart += parts[partIndex].length
+                partIndex++
+            }
+            val builder = StringBuilder(scanEnd - base)
+            var index = partIndex
+            var from = (base - partStart).coerceAtLeast(0)
+            while (index < parts.size && base + builder.length < scanEnd) {
+                val part = parts[index]
+                val startInPart = from.coerceIn(0, part.length)
+                val take = minOf(part.length - startInPart, scanEnd - (base + builder.length))
+                if (take <= 0) {
+                    // 空块、或这一块已经取完：跳过它继续。这里不能 break，否则这一片会被截短，
+                    // 片尾那几个字的命中就漏了
+                    index++
+                    from = 0
+                    continue
+                }
+                builder.append(part, startInPart, startInPart + take)
+                index++
+                from = 0
+            }
+            chunks.add(FindChunk(base, limit, builder.toString()))
+            base = limit
+        }
+        return chunks
+    }
+
+    /** 一个检索片：正文、整章起点、本片负责的终点（不含）。 */
+    private class FindChunk(val base: Int, val limit: Int, val text: String)
 
     /** 同步分片扫描整章，替换全部先拿它算命中表，不拼整章字符串。 */
     private fun scanMatches(query: String, caseSensitive: Boolean): FindMatches {

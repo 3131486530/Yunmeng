@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
@@ -207,6 +208,30 @@ internal fun EditorLineRuleStyle.labelRes(): Int = when (this) {
 }
 
 /**
+ * 行间线条的线宽像素：只随屏幕密度变，不必每帧换算。
+ */
+@Composable
+private fun rememberLineRuleStrokeWidth(): Float {
+    val density = LocalDensity.current
+    return remember(density) { with(density) { LINE_RULE_STROKE_WIDTH.dp.toPx() } }
+}
+
+/**
+ * 行间线条的虚线效果：只随线宽与样式变，实线返回 null。
+ *
+ * 以前在绘制里现建 PathEffect，打字和滚动时这层每帧重画，等于每秒新建几十个对象。
+ */
+@Composable
+private fun rememberLineRuleDash(strokeWidthPx: Float, style: EditorLineRuleStyle): PathEffect? =
+    remember(strokeWidthPx, style) {
+        if (style == EditorLineRuleStyle.Dashed) {
+            PathEffect.dashPathEffect(floatArrayOf(strokeWidthPx * 6f, strokeWidthPx * 4f))
+        } else {
+            null
+        }
+    }
+
+/**
  * 正文行间线条。位置完全取自真实排版结果，滚动时按行底位置偏移绘制。
  *
  * 样式只保留实线与虚线，由 [EditorLineRuleStyle] 决定。
@@ -220,20 +245,17 @@ fun EditorLineRules(
     style: EditorLineRuleStyle,
     modifier: Modifier = Modifier,
 ) {
+    val strokeWidthPx = rememberLineRuleStrokeWidth()
+    val dashEffect = rememberLineRuleDash(strokeWidthPx, style)
     Canvas(modifier.clipToBounds()) {
         val layout = layoutState.value ?: return@Canvas
         val ruleColor = color.copy(alpha = alpha)
-        val strokeWidth = LINE_RULE_STROKE_WIDTH.dp.toPx()
+        val strokeWidth = strokeWidthPx
         val scrollTop = scrollState.value
         val visibleBottom = scrollTop + size.height
         val lineCount = layout.lineCount
         // 段间空行是显示层插入的零宽占位行，行高极小，跳过不画，避免段间多出一条假线
         val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
-        val dashEffect = if (style == EditorLineRuleStyle.Dashed) {
-            PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f))
-        } else {
-            null
-        }
         var index = 0
         while (index < lineCount && layout.getLineBottom(index) <= scrollTop) {
             index++
@@ -273,18 +295,15 @@ fun PagedLineRules(
     style: EditorLineRuleStyle,
     modifier: Modifier = Modifier,
 ) {
+    val strokeWidthPx = rememberLineRuleStrokeWidth()
+    val dashEffect = rememberLineRuleDash(strokeWidthPx, style)
     Canvas(modifier.clipToBounds()) {
         if (layout == null) return@Canvas
         val ruleColor = color.copy(alpha = alpha)
-        val strokeWidth = LINE_RULE_STROKE_WIDTH.dp.toPx()
+        val strokeWidth = strokeWidthPx
         val visibleBottom = size.height
         val lineCount = layout.lineCount
         val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
-        val dashEffect = if (style == EditorLineRuleStyle.Dashed) {
-            PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 6f, strokeWidth * 4f))
-        } else {
-            null
-        }
         var index = 0
         while (index < lineCount) {
             val top = layout.getLineTop(index)

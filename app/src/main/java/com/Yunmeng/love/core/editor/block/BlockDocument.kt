@@ -15,14 +15,25 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 排版与变换字数又少一半，长章连续输入的手感差别就出在这一半上。
  * 5.13.147 再收到 256：活动块就是那个唯一的输入框，Compose 每按键都要把它的全文
  * 重新排版一次，块长减半等于每帧排版字数减半；块数翻到四万也只是一次树状数组点更新。
+ * 5.13.148 再收到 128：逐键路径上剩下的几笔活仍与块长成正比——显示变换要整块扫一遍找段首、
+ * 光标图层要按插入点表做一次换算、块模型要算一次前后缀差，减半就是把这几笔一起砍半。
+ * 块数随之到七八万，代价只落在旧章首次装载切块那一次，因此同步把整章切块改成一遍重建。
  */
-const val BLOCK_TARGET_CHARS = 256
+const val BLOCK_TARGET_CHARS = 128
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 512
+const val BLOCK_MAX_CHARS = 256
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
-const val BLOCK_MIN_CHARS = 128
+const val BLOCK_MIN_CHARS = 64
+
+/**
+ * 一次整章切块要切的块数超过这个值就走整章重建。
+ *
+ * 逐块切是在列表中部插入，ArrayList 每插一次都要搬后半段，几千块一起切时总搬运量是平方级；
+ * 换成建好新列表再一次换进去，成本才是线性的。
+ */
+private const val BULK_SPLIT_MIN_BLOCKS = 32
 
 /**
  * 块间顺序键的间隔：块间插入取中点，插到没有空隙时整章重编号。
@@ -703,6 +714,19 @@ class BlockDocument {
      */
     fun splitOversized(except: Int = -1) {
         if (blocks.isEmpty()) return
+        var oversized = 0
+        for (index in blocks.indices) {
+            if (index != except && blocks[index].text.length > BLOCK_MAX_CHARS) oversized++
+        }
+        // 一块都不超上限就直接走人：每次换块都会走这里，
+        // 块数上万时白跑一遍整章前缀和没有必要
+        if (oversized == 0) return
+        // 超长块一多就走整章重建。逐块 split() 是在列表中部插入，ArrayList 每插一次都要搬
+        // 后半段，旧章首次打开时几千块一起切，总搬运量是平方级的，主线程要卡住几百毫秒。
+        if (oversized > BULK_SPLIT_MIN_BLOCKS) {
+            rebuildSplitting(except)
+            return
+        }
         var index = 0
         var splitted = false
         while (index < blocks.size) {
@@ -716,9 +740,47 @@ class BlockDocument {
             }
             index++
         }
-        // 一次都没切开就不必重算前缀和：每次换块都会走这里，
-        // 块数上万时白跑一遍整章前缀和没有必要
         if (splitted) recompute()
+    }
+
+    /**
+     * 整章一遍重建：超长块就地切成多块，顺序键按间隔重排。
+     *
+     * 结果与逐块 [split] 一致（同一套 [cutInside] 切点、首段沿用原块的 id、后续段算新块），
+     * 只是把「在列表中部插入」换成「一次性建好新列表再换进去」，总成本从块数的平方降到线性。
+     */
+    private fun rebuildSplitting(except: Int) {
+        val source = ArrayList(blocks)
+        val rebuilt = ArrayList<DocumentBlock>(source.size + source.size / 2)
+        var pos = BLOCK_POS_STEP
+        source.forEachIndexed { index, block ->
+            var rest = block.text
+            var firstPiece = true
+            while (true) {
+                // 被 exclude 的那一块、以及已经在块长上界以内的，整块原样留下
+                var cut = if (index == except || rest.length <= BLOCK_MAX_CHARS) 0 else cutInside(rest)
+                // 切不开（无可切点）就整块留着，交给下一次编辑继续长
+                if (cut <= 0 || cut >= rest.length) cut = 0
+                val piece = if (cut > 0) rest.substring(0, cut) else rest
+                rest = if (cut > 0) rest.substring(cut) else ""
+                val target = if (firstPiece) {
+                    block.text = piece
+                    block.wordCount = TextMetrics.countWords(piece)
+                    block
+                } else {
+                    DocumentBlock(0L, pos, piece, TextMetrics.countWords(piece)).also { dirty.add(it) }
+                }
+                target.pos = pos
+                dirty.add(target)
+                rebuilt.add(target)
+                pos += BLOCK_POS_STEP
+                firstPiece = false
+                if (rest.isEmpty()) return@forEachIndexed
+            }
+        }
+        blocks.clear()
+        blocks.addAll(rebuilt)
+        recompute()
     }
 
     /** 该偏移落在哪一块上；偏移等于总长时返回最后一块。 */
