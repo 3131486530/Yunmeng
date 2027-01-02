@@ -1123,6 +1123,9 @@ fun EditorScreen(
 
 }
 
+/** 顶栏字数的显示收敛延迟：连打时顶栏每秒最多重排几次，停手后立即落到准确值。 */
+private const val WORD_COUNT_SHOW_DELAY_MS = 200L
+
 /**
  * 顶栏里的实时字数。
  *
@@ -1140,7 +1143,20 @@ private fun EditorWordCountTitle(
     settledWordCount: Int?,
     rowHeight: Dp,
 ) {
-    val liveWordCount by viewModel.wordCount.collectAsStateWithLifecycle()
+    // 打字时每敲一个键字数都会变一次，这一条标题就得重新排一次版：字符串要重新拼，
+    // 文本要重新量一遍宽度。显示上留一个收敛延迟就够了——连打时每秒最多更新几次，
+    // 停手之后立刻落到准确值，省掉的是每键一次顶栏测量
+    val liveWordCount by produceState(
+        initialValue = viewModel.wordCount.value,
+        key1 = viewModel,
+    ) {
+        viewModel.wordCount.collect { value ->
+            // collect 里挂着这段延迟，连打期间上游是 StateFlow 的合并语义：
+            // 中间那些字数根本不会送到这里，只留最新的一次数完
+            delay(WORD_COUNT_SHOW_DELAY_MS)
+            this@produceState.value = value
+        }
+    }
     val wordCount = if (bodyLoaded) liveWordCount else settledWordCount ?: liveWordCount
     CompactTopBarTitleText(
         title = stringResource(R.string.editor_word_count, wordCount),

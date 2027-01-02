@@ -754,8 +754,18 @@ class EditorViewModel(
     private fun pushUndo(entry: UndoEntry) {
         val now = System.currentTimeMillis()
         val last = undoStack.lastOrNull()
-        // 连着敲字并成一步撤销：撤销不会一个字一个字往回蹦
-        val merged = if (last != null && now - lastUndoAt <= UNDO_MERGE_MS) mergeUndo(last, entry) else null
+        // 连着敲字并成一步撤销：撤销不会一个字一个字往回蹦。
+        // 但这一条会一路往后长，每敲一个字都要把已经攒下的整段正文重新拼一遍，
+        // 连着写一段三百字就是三百次越来越长的拷贝——都发生在按键这一帧上。
+        // 攒到上限就另起一条，撤销粒度也正好落在一句话到一段话的量级
+        val merged = if (last != null &&
+            now - lastUndoAt <= UNDO_MERGE_MS &&
+            last.inserted.length + last.removed.length < UNDO_MERGE_MAX_CHARS
+        ) {
+            mergeUndo(last, entry)
+        } else {
+            null
+        }
         if (merged != null) {
             undoStack[undoStack.lastIndex] = merged
         } else {
@@ -1764,6 +1774,14 @@ class EditorViewModel(
 
         /** 两次改动间隔在这以内才并成一步撤销：续写手速内算同一句话。 */
         const val UNDO_MERGE_MS = 600L
+
+        /**
+         * 一条撤销记录最多攒这么多字。
+         *
+         * 合并在按键路径上：每敲一个字都要把这条记录里的正文重新拼一遍，
+         * 不设上限时越写越慢，而且一次撤销会把一整段几百字全吞掉。
+         */
+        const val UNDO_MERGE_MAX_CHARS = 512
 
         /** 分片查找的单片字数：片多于一个时后台并行，主线程只负责拍片与收结果。 */
         const val FIND_CHUNK_CHARS = 262_144

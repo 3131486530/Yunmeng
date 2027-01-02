@@ -4,12 +4,6 @@ package com.Yunmeng.love.feature.editor
  * 快捷功能栏配置面板与正文自绘光标。
  */
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -44,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -94,6 +89,7 @@ import com.Yunmeng.love.ui.ExpressiveMenuSheet
 import java.io.File
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -247,49 +243,58 @@ internal fun EditorCaret(
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
-    val transition = rememberInfiniteTransition(label = "caret")
-    val blinkAlpha by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 560, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "caretAlpha",
-    )
+    // 光标闪烁原来是一条 60fps 的无限动画：正文旁边这一层每秒重绘六十次，
+    // 打字时它和输入法、文本排版一起抢同一份帧预算，长章里就是字跟手慢、光标发涩。
+    // 改成「打字期间常亮、停手之后才闪」：闪烁只在相位翻转那一刻刷新，
+    // 每秒两次；打字时一次都不刷
+    var blinkOn by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        // 打字信号直接从这一层已有的两个取数口读：正文长度变了说明落了字，
+        // 光标位置变了说明在移动。两者都没动就是真停手，才轮到闪烁
+        var lastCaret = caretOffset()
+        var lastLength = sourceText().length
+        var idleTicks = 0
+        while (true) {
+            delay(CARET_BLINK_TICK_MS)
+            val caret = caretOffset()
+            val length = sourceText().length
+            if (caret != lastCaret || length != lastLength) {
+                lastCaret = caret
+                lastLength = length
+                idleTicks = 0
+                if (!blinkOn) blinkOn = true
+                continue
+            }
+            idleTicks++
+            // 停手一个驻留周期之后才开始闪，之后每个 tick 翻一次相位
+            if (idleTicks <= CARET_HOLD_TICKS) continue
+            blinkOn = !blinkOn
+        }
+    }
     // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
     // 光标闪烁动画每帧都会触发重绘，等于每秒六十次整篇扫描，长章节里光标输入会明显发涩。
-    // 这里把它提到绘制块外，只在正文或光标位置变化时重算，闪烁只改透明度。
-    //
-    // 正文与光标改为在光标图层内部读取：原来由编辑器整屏把 textState.text 与 selection.end
-    // 当作参数算好再传进来，等于每敲一个字都让整屏订阅正文变化、连带顶栏底栏一起重组；
-    // 现在读取点收在这一层，重组范围只到光标自己，父级不再跟着正文刷新。
-    val caretPosition = caretOffset()
-    val source = sourceText()
-    // 段首缩进与自动空一行都关掉时，显示文本与正文逐字相同，源坐标就是显示坐标：
-    // 整篇扫描、四个坐标数组、二分换算全都省掉，纯写字场景按键只剩一次取光标位置。
-    val displayOffset = if (indentChars <= 0 && !autoBlankLine) {
-        caretPosition
-    } else {
-        // 插入点布局只跟正文与缩进设置有关，先单独缓存一层：
-        // 点击定位、方向键移动光标时正文没变，这一层直接命中，不必再整篇扫一遍重新找空行与缩进点。
-        // 打字时正文变了，但显示变换刚为同一段正文扫过一次，优先复用它那份插入点表。
-        val displayLayout = remember(source, indentChars, autoBlankLine) {
-            layoutCache?.layoutFor(source, indentChars, autoBlankLine)
+    // 5.13.149 再换一个方向：正文与光标一律放到绘制阶段读。
+    // 写在组合阶段读取等于每敲一个字这一层都重组一次，重组完还要拿缓存把正文逐字比一遍；
+    // 挪进绘制里读，打字时这一层不重组，插入点换算只在正文真的换了或光标挪了之后才重算
+    Canvas(modifier.clipToBounds()) {
+        val layout = layoutState.value ?: return@Canvas
+        val maxOffset = layout.layoutInput.text.length
+        val source = sourceText()
+        val caretPosition = caretOffset()
+        val displayOffset = if (indentChars <= 0 && !autoBlankLine) {
+            // 段首缩进与自动空一行都关掉时，显示文本与正文逐字相同，源坐标就是显示坐标
+            caretPosition
+        } else {
+            // 插入点布局只跟正文与缩进设置有关：显示变换在测量阶段刚为同一段正文扫过一次，
+            // 命中它那份插入点表只花一次逐字比对；命不中就现算一份，正确性不依赖缓存
+            val displayLayout = layoutCache?.layoutFor(source, indentChars, autoBlankLine)
                 ?: EditorDisplayTransformation.displayLayoutOf(
                     source = source,
                     indentChars = indentChars,
                     autoBlankLine = autoBlankLine,
                 )
-        }
-        // 光标在布局里的位置单独一层缓存：光标一动只重算这一步换算，四个位置数组不再重建。
-        remember(displayLayout, caretPosition) {
             displayLayout.caretMap(caretPosition)
         }
-    }
-    Canvas(modifier.clipToBounds()) {
-        val layout = layoutState.value ?: return@Canvas
-        val maxOffset = layout.layoutInput.text.length
         val caretRect = layout.getCursorRect(displayOffset.coerceIn(0, maxOffset))
         val barHeight = caretHeight.toPx()
         val centerY = caretRect.center.y - scrollState.value
@@ -297,10 +302,16 @@ internal fun EditorCaret(
         if (top + barHeight < 0f || top > size.height) return@Canvas
         val barWidth = CARET_BAR_WIDTH.toPx()
         drawRoundRect(
-            color = color.copy(alpha = color.alpha * blinkAlpha),
+            color = color.copy(alpha = color.alpha * if (blinkOn) 1f else 0f),
             topLeft = Offset(caretRect.left, top),
             size = Size(barWidth, barHeight),
             cornerRadius = CornerRadius(barWidth / 2f),
         )
     }
 }
+
+/** 光标闪烁的判定节拍：每 280ms 看一次有没有在打字，停手两个节拍之后才闪。 */
+private const val CARET_BLINK_TICK_MS = 280L
+
+/** 停手之后先保持常亮的节拍数，避免刚停手就立刻闪。 */
+private const val CARET_HOLD_TICKS = 2
