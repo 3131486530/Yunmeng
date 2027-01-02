@@ -61,8 +61,23 @@ class EditorInputTransformation(
             // 回车后自然就是缩进后的段落，缩进也删不掉、不计入字数
             return
         }
-        // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定
-        if (settings.bracketEnterExitEnabled) {
+        // 输入法不用"插入字符"的方式提交换行时，再走一次后置判定。
+        //
+        // 这一步只在「这次编辑可能刚落了一个换行」时才有意义：兜底判定看的是「光标左侧那位
+        // 在原文里不是换行、在缓冲里是换行」，而拿得到单段改动区间时，光标左侧刚落的那个字
+        // 就是本次 inserted 里的字——只要这次 inserted 不以换行结尾，那里就不可能是新换行，
+        // 兜底必然空手而归。逐键写作里九成以上的按键都是「插入一个普通字」，原来每个字都要
+        // 先作废票据、再进一次兜底函数：函数里还要读光标、比原文，命中之后还要向右找闭符号、
+        // 向左找配对的开符号（整行扫描）。5.13.171 起先判这一道，纯插入与纯删除的按键
+        // 一步都不往兜底里走；票据保持开头那次记录，正文没有被改过，票据仍然有效。
+        //
+        // 仍要兜底的两种形态：拿不到单段区间（组合区替换、一次换入多段），以及
+        // 「替换掉了组合区、末尾是换行」（`removedLength != 0` 时 newlineInsertStart 不认它）。
+        val newlineMayHaveLanded = delta == null ||
+            (delta.removedLength != 0 &&
+                delta.inserted.isNotEmpty() &&
+                delta.inserted.last() == NEWLINE_CHAR)
+        if (newlineMayHaveLanded && settings.bracketEnterExitEnabled) {
             tickets.invalidate()
             if (retryBracketExit()) return
             noteTicket(delta)
