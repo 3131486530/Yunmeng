@@ -861,7 +861,9 @@ private fun ActiveBlock(
         snapshotFlow { state.text to state.selection }
             .collect { (_, selection) ->
                 val commit = viewModel.onBufferChanged(state, index, trimTail)
-                if (commit.changed) repairBracketExit(state)
+                // 兜底修复的前提是「光标左边刚落了换行」，所以只有这次改动确实多出换行
+                // 才需要进去看一遍。删字、等长替换永远不成立，之前每键都调一次是白读正文
+                if (commit.newlineAdded) repairBracketExit(state)
                 // 光标是不是停在块尾：只读缓冲区自身，与布局、滚动位置都无关。
                 // 这条协程每次改动都会走（块模型的保存就靠它），所以章末回车的信号一定送得到，
                 // 不会像坐标上报那样一旦过期就整条链路失灵
@@ -888,8 +890,13 @@ private fun ActiveBlock(
     } else {
         LocalConfiguration.current.screenHeightDp.dp
     }
-    // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理
-    val focusRange by remember(visuals) {
+    // 专注模式段落范围：只算这一块，块外的淡化由颜色直接处理。
+    // 这里刻意不用 by 解构出值：一旦在组合阶段读它的值，正文每敲一个字都会让这个
+    // 活动块的组合作用域作废重来（重建显示变换、重新组合输入框的全部参数、
+    // 再带着新对象重测一遍），而这些活本来只有测量阶段才需要。
+    // 所以只把取值函数交给显示变换，由它在 transformOutput 里按需读；
+    // derivedStateOf 仍负责缓存，段落没变就不会重算
+    val focusRangeState = remember(visuals) {
         derivedStateOf {
             if (!visuals.focusDimmed) {
                 null
@@ -902,16 +909,22 @@ private fun ActiveBlock(
             }
         }
     }
+    val focusRangeOf = remember(focusRangeState) { ({ focusRangeState.value }) }
     // 显示布局缓存：变换在测量阶段扫出来的插入点表留一份给光标图层，
     // 同一个键的正文不必被扫两遍、两套坐标数组各建一次
     val displayLayoutCache = remember { EditorDisplayLayoutCache() }
+    // 这两个参数值固定，但每次组合都新建实例的话引用每次都变，输入框会把它们当成
+    // 新参数处理一遍；本层每次重组（换块、撤销、查找命中刷新、样式改动）都会走到，
+    // 固定成同一实例可以让重组只做真正必要的事
+    val transparentCursor = remember { SolidColor(Color.Transparent) }
+    val multiLineLimits = remember { TextFieldLineLimits.MultiLine() }
     val transformation = remember(
         visuals,
         localMatches,
         localActiveMatch,
         matchColor,
         activeMatchColor,
-        focusRange,
+        focusRangeOf,
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = visuals.indentChars,
@@ -924,7 +937,7 @@ private fun ActiveBlock(
             sentenceLeadStyle = visuals.sentenceLeadStyle,
             dialogueHighlight = visuals.dialogueHighlight,
             dialogueColor = visuals.dialogueColor,
-            focusRange = focusRange,
+            focusRangeOf = focusRangeOf,
             dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
             layoutCache = displayLayoutCache,
         )
@@ -956,8 +969,8 @@ private fun ActiveBlock(
                     },
                 textStyle = style,
                 // 原生光标高度直接等于行高，配色透明后改用下面自绘的光标
-                cursorBrush = SolidColor(Color.Transparent),
-                lineLimits = TextFieldLineLimits.MultiLine(),
+                cursorBrush = transparentCursor,
+                lineLimits = multiLineLimits,
                 outputTransformation = transformation,
                 inputTransformation = inputTransformation,
                 // 排版完成后取一次结果：行间线条与自绘光标都按这份结果定位
@@ -1094,8 +1107,19 @@ private fun CaretAutoScroll(
     LaunchedEffect(listState, "reveal") {
         snapshotFlow { caretTick.value }.collect { tick ->
             if (tick <= 0) return@collect
+            // 连打时每敲一个字都去读一次布局信息是纯白费：活动块就在光标底下，必然可见。
+            // 这里按「最后一次改动」去抖，打字放慢或停手之后再确认一次，语义仍是
+            // 「整块被滚出视口就摆回来」，但按键那一帧上不再有任何布局读取与可见项扫描
+            while (true) {
+                val seen = caretTick.value
+                delay(CARET_REVEAL_DEBOUNCE_MS)
+                if (seen == caretTick.value) break
+            }
             val index = latestIndex.value.coerceAtLeast(0)
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == index }
+            // 块项下标连续排列，首末可见项就是可见区间：不必对可见的十几个块逐个比对
+            val visible = listState.layoutInfo.visibleItemsInfo.let { items ->
+                items.isNotEmpty() && index >= items.first().index && index <= items.last().index
+            }
             if (!visible) listState.scrollToItem(index, 0)
         }
     }
@@ -1119,6 +1143,15 @@ private fun firstMatchEndingAfter(matches: List<FindMatch>, offset: Int): Int {
 
 /** 正文区顶部浮条（选区操作条、导入横幅）离正文上沿的距离。 */
 private const val BODY_OVERLAY_PADDING_DP = 6
+
+/**
+ * 活动块被滚出视口后的「摆回视野」去抖间隔。
+ *
+ * 连打时每次改动都会推进编辑序号，但活动块就在光标底下、必然可见，
+ * 每键都去读布局信息再扫一遍可见项没有意义。等最后一次改动后安静这么久再确认一次，
+ * 既不影响「翻看前文时不动列表」的既有语义，也把按键路径上的布局读取彻底去掉。
+ */
+private const val CARET_REVEAL_DEBOUNCE_MS = 140L
 
 /**
  * 跨块选区操作条。

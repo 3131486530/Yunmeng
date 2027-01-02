@@ -242,7 +242,16 @@ class EditorDisplayTransformation(
     private val sentenceLeadStyle: SpanStyle? = null,
     private val dialogueHighlight: Boolean = false,
     private val dialogueColor: Color = Color.Unspecified,
-    private val focusRange: ParagraphRange? = null,
+    /**
+     * 专注模式的当前段落范围。
+     *
+     * 这里收的是「取值函数」而不是取好的值：传值的话调用方必须在组合阶段读那个状态，
+     * 正文每敲一个字都会让整个活动块的组合作用域作废重来——重建本对象、
+     * 重新组合输入框的全部参数、再带着新对象重测一遍。而段落范围只有下面的
+     * [transformOutput]（测量阶段）才用得到，改成函数以后组合阶段一次都不碰，
+     * 读取发生在测量阶段，值没变就不会引起任何额外测量。
+     */
+    private val focusRangeOf: (() -> ParagraphRange?)? = null,
     private val dimColor: Color = Color.Unspecified,
     /** 算出这一帧的插入点表后顺手留给光标图层复用，省掉同一段正文的第二次整块扫描。 */
     private val layoutCache: EditorDisplayLayoutCache? = null,
@@ -254,11 +263,21 @@ class EditorDisplayTransformation(
         // 直接返回。以前无论开没开这些功能，每按一键都要先复制一份整段正文，
         // 纯写字（关掉全部排版装饰）的用户等于白付一次全块拷贝。
         val hasLayoutWork = firstLineIndentChars > 0 || autoBlankLine
-        val hasStyleWork = sentenceLeadStyle != null ||
+        // 与正文无关、只取决于样式设置的那几项先算：纯写字且装饰全关时，一步都不必往下走
+        val hasStaticStyleWork = sentenceLeadStyle != null ||
             (dialogueHighlight && dialogueColor.isSpecified) ||
-            (dimColor.isSpecified && focusRange != null && !focusRange.isEmpty) ||
             matches.isNotEmpty()
-        if (!hasLayoutWork && !hasStyleWork) return
+        // 专注淡化要按当前段落范围判断，范围只有这一层读得到
+        val dimWanted = dimColor.isSpecified && focusRangeOf != null
+        if (!hasLayoutWork && !hasStaticStyleWork && !dimWanted) return
+        val focusRange = if (dimWanted) focusRangeOf?.invoke() else null
+        // 段落范围要是空（整块都是当前段落），淡化这一项就是不存在的活，
+        // 不必为它取正文快照、扫一遍插入点
+        if (!hasLayoutWork && !hasStaticStyleWork &&
+            (focusRange == null || focusRange.isEmpty)
+        ) {
+            return
+        }
 
         // 必须先取不可变快照：asCharSequence() 是缓冲区实时视图，下面 replace() 插入缩进后
         // 长度会随之变化，若继续持有视图，句首/对话判定拿到的就是插入后的显示坐标，

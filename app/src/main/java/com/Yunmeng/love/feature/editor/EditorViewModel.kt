@@ -43,7 +43,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -1158,19 +1160,27 @@ class EditorViewModel(
         val overlap = (query.length - 1).coerceAtMost(FIND_OVERLAP_MAX)
         return withContext(Dispatchers.Default) {
             val chunks = splitFindChunks(parts, total, overlap)
+            // 并发片数限死：千万字章刷新一次就是几十片，若每片各起一个协程，
+            // Dispatchers.Default 的线程会被检索全部占满，连打时的排版与提交要排队等它们的
+            // 时间片，实机表现就是「查找面板开着打字发涩」。留一半核给界面侧
+            val permits = Semaphore(
+                FIND_MAX_PARALLEL.coerceIn(1, chunks.size.coerceAtLeast(1)),
+            )
             val results = chunks.map { chunk ->
                 async {
-                    val hits = FindReplaceEngine.findInChunk(
-                        text = chunk.text,
-                        query = query,
-                        caseSensitive = caseSensitive,
-                        base = chunk.base,
-                    )
-                    // 片间重叠区只算一次：每片只负责起点落在本片范围内的命中
-                    if (chunk.limit >= chunk.base + chunk.text.length) {
-                        hits
-                    } else {
-                        hits.filter { it.start < chunk.limit }
+                    permits.withPermit {
+                        val hits = FindReplaceEngine.findInChunk(
+                            text = chunk.text,
+                            query = query,
+                            caseSensitive = caseSensitive,
+                            base = chunk.base,
+                        )
+                        // 片间重叠区只算一次：每片只负责起点落在本片范围内的命中
+                        if (chunk.limit >= chunk.base + chunk.text.length) {
+                            hits
+                        } else {
+                            hits.filter { it.start < chunk.limit }
+                        }
                     }
                 }
             }.awaitAll()
@@ -1767,7 +1777,15 @@ class EditorViewModel(
     private companion object {
         const val AUTO_SAVE_DELAY_MS = 700L
         const val TITLE_SAVE_DELAY_MS = 800L
-        const val MATCH_REFRESH_DELAY_MS = 200L
+
+        /**
+         * 正文改动后重新检索的等待时长。
+         *
+         * 查找面板开着连打时，每个字都推进一次世代号：等待太短就等于一边打字一边
+         * 整章重排检索，后台把核心吃满，实机表现是打字发涩。放长到 400ms 以后，
+         * 打字过程基本只在停手或换气时才真正重扫一次
+         */
+        const val MATCH_REFRESH_DELAY_MS = 400L
 
         /** 撤销栈上限：一次写作会话里够用，也不让内存随按键无限涨。 */
         const val UNDO_LIMIT = 400
@@ -1783,8 +1801,21 @@ class EditorViewModel(
          */
         const val UNDO_MERGE_MAX_CHARS = 512
 
-        /** 分片查找的单片字数：片多于一个时后台并行，主线程只负责拍片与收结果。 */
-        const val FIND_CHUNK_CHARS = 262_144
+        /**
+         * 分片查找的单片字数：片多于一个时后台并行，主线程只负责拍片与收结果。
+         *
+         * 千万字章按 256K 切片是四十片，每片一次协程调度与结果合并，片开销占比偏高；
+         * 放大到 512K 后片数减半，单核扫一片仍然只有毫秒级，总时长反而更短。
+         */
+        const val FIND_CHUNK_CHARS = 524_288
+
+        /**
+         * 分片查找的最大同时片数：只用一半核心，剩下的留给界面线程。
+         *
+         * 以前每片各起一个协程，几十片会把 Dispatchers.Default 的线程全占住，
+         * 连打时的排版和提交只能排队等检索让出时间片
+         */
+        val FIND_MAX_PARALLEL = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
         /** 片间重叠上限：查询词很长时最多留这么多字符的重叠，跨片命中不漏。 */
         const val FIND_OVERLAP_MAX = 16_384
