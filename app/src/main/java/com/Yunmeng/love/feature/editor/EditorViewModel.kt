@@ -84,6 +84,14 @@ private const val STREAM_IMPORT_MIN_CHARS = 65_536
 /** 分片导入一帧挂进块模型的上限：千万字约二十帧挂完，每帧只让出一次。 */
 private const val IMPORT_FRAME_CHARS = 262_144
 
+/**
+ * 一次提交里最多在活动块上切几刀。
+ *
+ * 逐键只需一刀（块刚顶到上限），大段插入走 [adoptSplittedBlocks] 一次整理到位；
+ * 这里留几刀只兜零头：段落边界把切点顶得很近时，可能一次没切够。
+ */
+private const val ACTIVE_SPLIT_ROUNDS = 8
+
 /** 单次复制或剪切选区的字数上限：整章级剪贴板会当场拼出一份完整正文。 */
 const val SELECTION_TEXT_LIMIT = 2_000_000
 
@@ -434,7 +442,7 @@ class EditorViewModel(
     /**
      * 块 [index] 的首行是否接着上一段的段落排（本块被硬切在段中间时为真）。
      *
-     * 块长收到 96 字以后硬切更密，一条长段落会被切成好几块。若后一块照样补段首缩进与
+     * 块长收到几十字以后硬切更密，一条长段落会被切成好几块。若后一块照样补段首缩进与
      * 段间空行，读者看到的就是一段话被劈成几段。判据只看前一块末尾那一个字符，
      * 取的是块模型里已经维护的状态，不进按键逐帧路径（详见 BlockDocument.continuesParagraphAt）。
      */
@@ -723,8 +731,8 @@ class EditorViewModel(
         // 活动块写超上限就地切一刀：逐键路径上不能自动分裂（块边界一动，缓冲坐标就和
         // 块模型对不上），于是连着写一段时块会一路变长，而每键的整块排版、显示变换扫描、
         // 字数比对、光标换算全都按块长走——手感就是越写越沉。这里把上限补回来：
-        // 切点挑在光标一侧，缓冲只裁掉切出去的那一截，输入框不重建、焦点不挪
-        splitOverlongActiveBlock(index)
+        // 切点挑在光标一侧，缓冲只裁掉切出去的那一截；一次粘进一大段则整体整理到位
+        splitOverlongActiveBlock(index, inserted.length, start + inserted.length)
         // 字数只在真的变了才写：逐键路径上这两条 StateFlow 每键都会走一遍，
         // 同值时跳过赋值的锁与通知，正文没变长度的按键（等长替换、删字后补字）尤其多
         val words = document.totalWords
@@ -746,65 +754,130 @@ class EditorViewModel(
      * 块模型前后缀比对、光标插入点换算，全都按块长走——写得越久越沉。
      *
      * 这里把上限补回来：切点永远挑在光标的一侧，切完只把缓冲裁掉切出去的那一截，
-     * 另一半当场成为新块。正文一个字都没改，因此撤销栈不用动；输入框不重建、
-     * 焦点不挪，输入法的组合态也不会被这种切分打断（组合期间本来就不提交）。
+     * 另一半当场成为新块，正文一个字都没改，因此撤销栈不用动。
      *
-     * 阈值用的是活动块自己那一档 [ACTIVE_BLOCK_MAX_CHARS]，比普通块上限更小：
-     * 历史块排版一次就停在缓存里，活动块却要每键排一次，这两者不该共用一个上限。
+     * 光标停在块尾（连着往后写就是这种情形）时只切左侧，而且切出去的**前半段必须插到
+     * 原块前面**：光标所在的正文本来就在后半段里，后半段继续挂在原块上、缓冲裁掉前半段，
+     * 光标才停在原地。反过来让前半段留在原块上，缓冲裁掉尾部之后，光标后面那段正文
+     * 就会跑到光标前面，屏幕上就是「后面几段重复一遍、前面几段不见了」。
+     * 这样一来活动块换了对象，缓冲要按新块正文重灌一代（seed 推进、焦点补回来），
+     * 组合态会断一次，所以 [ACTIVE_BLOCK_MAX_CHARS] 不能贴着目标块长，切分不能太密。
+     *
+     * 一次粘进一大段则不走这条逐刀路径：几十刀下来每刀都要重算前缀和、改一次缓冲，
+     * 不如让块模型一次整理到位，再按插入末尾重新定位光标（见 [adoptSplittedBlocks]）。
+     *
+     * 阈值用的是活动块自己那一档 [ACTIVE_BLOCK_MAX_CHARS]：历史块排版一次就停在缓存里，
+     * 活动块却要每键排一次，但重灌缓冲的代价又要求切得稀一些，两头的账都记在这一档上。
      */
-    private fun splitOverlongActiveBlock(index: Int) {
+    private fun splitOverlongActiveBlock(index: Int, insertedLength: Int = 0, insertEnd: Int = -1) {
         // 只切当前活动块：别的块没有输入框缓冲，也就没有「裁掉切出去那一截」这回事
         if (index != _activeIndex.value) return
         val state = activeBuffer ?: return
         if (index < 0 || index >= document.blockCount) return
-        val text = document.textAt(index)
-        val length = text.length
-        // 上限按活动块单独的一档算：切完回落到目标块长附近，每键的整块排版就重新有上界
-        if (length <= ACTIVE_BLOCK_MAX_CHARS) return
-        val bufferLength = state.text.length
-        if (bufferLength <= BLOCK_MIN_CHARS) return
-        val caret = state.selection.end.coerceIn(0, bufferLength)
-        // 光标右边还够一整段就从右侧切：缓冲只截尾，光标原地不动，画面最稳；
-        // 光标已经在块尾（连着往后写就是这种情形）就从左侧切，把光标前面那一段切出去
-        val fromLeft = bufferLength - caret < BLOCK_MIN_CHARS
-        val cut: Int
-        if (fromLeft) {
-            var target = caret - BLOCK_TARGET_CHARS
-            if (target < BLOCK_MIN_CHARS) target = BLOCK_MIN_CHARS
-            // 优先落在换行之后：切点正好是段落边界时，两块各自从新段落开始排，
-            // 不会在段中间硬切出一行「续接段首」
-            var scan = target
-            while (scan > BLOCK_MIN_CHARS && text[scan - 1] != '\n') scan--
-            cut = if (scan > BLOCK_MIN_CHARS) scan else target
-        } else {
-            var target = caret + BLOCK_TARGET_CHARS
-            if (target > bufferLength) target = bufferLength
-            var scan = target
-            while (scan > caret + BLOCK_MIN_CHARS && text[scan - 1] != '\n') scan--
-            cut = if (scan > caret + BLOCK_MIN_CHARS) scan else target
+        if (insertedLength > ACTIVE_BLOCK_MAX_CHARS && insertEnd >= 0) {
+            if (adoptSplittedBlocks(index, insertEnd)) return
         }
-        if (cut <= 0 || cut >= length) return
-        val applied = document.splitActiveAt(index, cut)
-        if (applied <= 0) return
-        if (fromLeft) {
-            // 前半段已经切出去成为独立的一块：缓冲里只留后半段，光标跟着左移同样多的字
-            state.edit {
-                replace(0, applied.coerceAtMost(this.length), "")
-                selection = TextRange((caret - applied).coerceIn(0, this.length))
+        var current = index
+        var rounds = 0
+        var activeMoved = false
+        while (rounds < ACTIVE_SPLIT_ROUNDS) {
+            val text = document.textAt(current)
+            val length = text.length
+            // 上限按活动块单独的一档算：切完回落到目标块长附近，每键的整块排版就重新有上界
+            if (length <= ACTIVE_BLOCK_MAX_CHARS) break
+            val bufferLength = state.text.length
+            if (bufferLength <= BLOCK_MIN_CHARS) break
+            val caret = state.selection.end.coerceIn(0, bufferLength)
+            // 光标右边还够一整段就从右侧切：缓冲只截尾，光标原地不动，画面最稳；
+            // 光标已经在块尾就从左侧切，把光标前面那一段切出去
+            val fromLeft = bufferLength - caret < BLOCK_MIN_CHARS
+            val cut = if (fromLeft) {
+                cutBeforeCaret(text, caret)
+            } else {
+                cutAfterCaret(text, caret, bufferLength)
             }
-            val moved = state.selection.end
-            _caret.value = BlockCursor(index, moved)
-            _pendingCaret.value = moved
-        } else {
-            // 光标左侧原地不动，右侧那截已经是新块：缓冲只把切点之后裁掉
-            state.edit {
-                val from = applied.coerceAtMost(this.length)
-                if (from < this.length) replace(from, this.length, "")
+            if (cut <= 0 || cut >= length) break
+            val applied = document.splitActiveAt(current, cut, keepTail = fromLeft)
+            if (applied <= 0) break
+            if (fromLeft) {
+                // 光标所在的后半段继续当活动块：原块下标后移一位，缓冲只裁掉切出去的前半段
+                state.edit {
+                    replace(0, applied.coerceAtMost(this.length), "")
+                    selection = TextRange((caret - applied).coerceIn(0, this.length))
+                }
+                current += 1
+                _activeIndex.value = current
+                activeMoved = true
+                val moved = state.selection.end
+                _caret.value = BlockCursor(current, moved)
+                _pendingCaret.value = moved
+            } else {
+                // 光标左侧原地不动，右侧那截已经是新块：缓冲只把切点之后裁掉
+                state.edit {
+                    val from = applied.coerceAtMost(this.length)
+                    if (from < this.length) replace(from, this.length, "")
+                }
             }
+            rounds++
+        }
+        if (rounds == 0) return
+        if (activeMoved) {
+            // 活动块换了对象：输入框缓冲要按新块正文重灌一代，焦点跟着补回来
+            _activeSeed.value += 1
+            _pendingFocus.value = true
         }
         // 块列表多了一条边界：新块要立刻出现在列表里，它后面各块的下标整体后移一位
         _blockCount.value = document.blockCount
         _blocksVersion.value += 1
+    }
+
+    /**
+     * 光标在块尾一侧的切点：优先落在最近一个段落边界之后。
+     *
+     * 切在换行之后，两块各自从新段落开始排，不会在段中间硬切出一行「续接段首」再加缩进；
+     * 段落本身长过上限、或者整块压根没有换行，就退回按目标块长硬切，切出去的量仍有上界。
+     */
+    private fun cutBeforeCaret(text: String, caret: Int): Int {
+        val limit = caret.coerceAtMost(text.length)
+        val floor = (limit - ACTIVE_BLOCK_MAX_CHARS).coerceAtLeast(BLOCK_MIN_CHARS)
+        var scan = limit
+        while (scan > floor) {
+            if (text[scan - 1] == '\n') return scan
+            scan--
+        }
+        return (limit - BLOCK_TARGET_CHARS).coerceAtLeast(BLOCK_MIN_CHARS)
+    }
+
+    /** 光标右侧还有正文时的切点：同样优先落在段落边界之后，否则按目标块长切。 */
+    private fun cutAfterCaret(text: String, caret: Int, bufferLength: Int): Int {
+        var target = caret + BLOCK_TARGET_CHARS
+        if (target > bufferLength) target = bufferLength
+        var scan = target
+        while (scan > caret + BLOCK_MIN_CHARS && text[scan - 1] != '\n') scan--
+        return if (scan > caret + BLOCK_MIN_CHARS) scan else target
+    }
+
+    /**
+     * 大段插入之后：块模型一次切到目标块长，再按插入末尾重新定位活动块与光标。
+     *
+     * 返回 false 表示块本来就没超限、什么都没动（那就照旧走逐刀路径）。
+     */
+    private fun adoptSplittedBlocks(index: Int, insertEnd: Int): Boolean {
+        if (!document.splitOversizedAt(index)) return false
+        val offset = insertEnd.coerceIn(0, document.totalChars)
+        val at = document.indexOf(offset)
+        val length = document.textAt(at).length
+        val local = (offset - document.startOf(at)).coerceIn(0, length)
+        _activeIndex.value = at
+        _pendingCaret.value = local
+        _caret.value = BlockCursor(at, local)
+        // 缓冲换一代重灌：旧缓冲里还是粘贴进来的整段原文，与新块边界已经对不上
+        _activeSeed.value += 1
+        _pendingFocus.value = true
+        _scrollNonce.value += 1
+        _blockCount.value = document.blockCount
+        _blocksVersion.value += 1
+        return true
     }
 
     // ---- 跨块选择与整段操作 ----

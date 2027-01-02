@@ -44,12 +44,17 @@ const val BLOCK_MIN_CHARS = 32
  * 活动块（正在写的那一块）单独的切分上限。
  *
  * 历史块只在滚进视野时排版一次，块长只要不失控就行；活动块是每按一键排一次，
- * 它的长度直接就是按键那一帧的排版量与着色扫描量。所以在 [BLOCK_MAX_CHARS] 之下再卡一档：
- * 写满这么多字就把光标一侧切出去，活动块常年停在 64 上下，每键的那一次整块活就始终是小块。
+ * 它的长度直接就是按键那一帧的排版量与着色扫描量。所以在 [BLOCK_MAX_CHARS] 之上再卡一档，
+ * 写满这么多字就把光标一侧切出去，活动块常年停在目标块长上下，每键的那次整块活始终是小块。
+ *
+ * 这一档不能贴着目标块长：光标停在块尾时切出去的只能是前半段，前半段独立成块后
+ * 输入框缓冲要按后半段重灌一次（见 [splitActiveAt] 的 keepTail），重灌会打断输入法的
+ * 组合态与焦点。切得太贴就等于每三四十个字重连一次输入法，手感上比排版量本身更糟，
+ * 所以这里留出两倍于目标块长的余量，让一次切分能顶一大段。
  *
  * 只影响「正在写的那块」，不改变装载旧章时的切块粒度，因此不会把整章块数再顶高一档。
  */
-const val ACTIVE_BLOCK_MAX_CHARS = 96
+const val ACTIVE_BLOCK_MAX_CHARS = 256
 
 /**
  * 一次整章切块要切的块数超过这个值就走整章重建。
@@ -896,18 +901,24 @@ class BlockDocument {
     }
 
     /**
-     * 在 [index] 这一块的 [localCut] 处切一刀，前半留在原块、后半进新块，返回实际切点。
+     * 在 [index] 这一块的 [localCut] 处切一刀，返回实际切点。
      *
      * 与 [split] 只有一处不同：切点由调用方给，不由 [cutInside] 按块长自己算。
      * 逐键编辑期间块不自动分裂（块边界一动，输入框缓冲的坐标就和块模型对不上），
      * 于是连着写一段时活动块会一路变长，而每键的排版、显示变换扫描、字数比对、光标换算
      * 全都按块长走——手感就是越写越沉。这里让调用方在光标一侧挑一个切点切一刀，
-     * 自己再把缓冲裁到光标所在的那一半：正文一个字都没改，只在块列表里多了一条边界，
-     * 输入框不用重建、焦点不挪，撤销栈也不受影响。
+     * 再把缓冲裁到光标所在的那一半：正文一个字都没改，只在块列表里多了一条边界，
+     * 撤销栈也不受影响。
+     *
+     * [keepTail] 决定哪一半继续挂在 [index] 上：
+     * - 为 false 时前半段留在原块、后半段成为紧邻的新块（光标在块中间、右侧还有正文时用）；
+     * - 为 true 时后半段留在原块、前半段独立成一块并插在原块**之前**，原块下标因此后移一位。
+     *   光标停在块尾时只能走这一条：光标所在的正文就在后半段里，若让前半段继续当活动块，
+     *   输入框缓冲裁掉尾部之后，光标后面那段正文会跑到光标前面去，正文顺序就乱了。
      *
      * 切不开（切点在两端、或落点切开代理对之后落到边界）返回 -1，调用方当作没切。
      */
-    fun splitActiveAt(index: Int, localCut: Int): Int {
+    fun splitActiveAt(index: Int, localCut: Int, keepTail: Boolean = false): Int {
         if (!loaded) return -1
         if (index < 0 || index >= blocks.size) return -1
         val block = blocks[index]
@@ -919,6 +930,17 @@ class BlockDocument {
         if (cut <= 0 || cut >= text.length) return -1
         val head = text.substring(0, cut)
         val tail = text.substring(cut)
+        if (keepTail) {
+            // 光标所在的后半段留在原块上，前半段独立成块插到原块之前：
+            // 原块的下标因此后移一位，顺序键由 insertPiece 取前一块与本块的中点，
+            // 块正文一个字都没改，只是列表里多了一条边界
+            block.text = tail
+            block.wordCount = TextMetrics.countWords(tail)
+            markDirty(block)
+            insertPiece(index, head)
+            recompute()
+            return cut
+        }
         block.text = head
         block.wordCount = TextMetrics.countWords(head)
         markDirty(block)
@@ -927,7 +949,7 @@ class BlockDocument {
         blocks.add(index + 1, created)
         markDirty(created)
         // 中间插了一块，各块起点与块长前缀和都得重来一遍。
-        // 这一笔是 O(块数) 的重建，但只在活动块写满一档时走一次（约每 96 字一次），
+        // 这一笔是 O(块数) 的重建，但只在活动块写满一档时走一次（约每 ACTIVE_BLOCK_MAX_CHARS 字一次），
         // 摊到每个按键上是百分之几微秒；千万字章十二三万块一次重建也就零点几毫秒，
         // 远小于一次排版，因此这里不为了省它去换一套支持中间插入的前缀结构。
         recompute()
