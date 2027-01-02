@@ -241,6 +241,83 @@ class EditorDisplayLayoutCache {
     }
 }
 
+/**
+ * 只读块渲染成果缓存：正文与样式都没变的块，滚回来不必再扫一遍、再着一次色。
+ *
+ * 只读块的成果（着好色的显示文本 + 插入点表）由 [EditorDisplayTransformation.styledDisplay]
+ * 现算：整块扫一遍找插入点，再按句首与对话逐段上色，最后拼出一份 [AnnotatedString]。
+ * 这份成果只取决于「本块正文 + 显示设置」，与滚动位置、列表复用、相邻块改动都无关；
+ * 但块项离开视野后组合被销毁、remember 随之作废，滚回来又要从头算一遍，
+ * 查找面板开关、切块后再回到前一块同样会整屏重算。块越多、越常上下翻，重复越明显。
+ *
+ * 这里按块下标留一份成果，键是「块版本 + 正文指纹 + 显示变换实例」：
+ * - 块版本变了说明正文改过，重新算；
+ * - 正文 hash 与长度再核一遍，防止有改写路径没推进版本号时读到旧成果；
+ * - 显示变换按设置 remember，设置一改就是另一个实例，引用不等即全部重算。
+ *
+ * 查找高亮不进这份缓存：命中区间随查询词与当前命中变，进缓存只会不停失效。调用方在
+ * 有命中时绕过缓存直接现算。
+ */
+class EditorRenderCache(private val capacity: Int = 64) {
+
+    private class Slot {
+        var transformation: EditorDisplayTransformation? = null
+        var revision = -1
+        var textHash = 0
+        var textLength = -1
+        var display: StyledDisplay? = null
+        var stamp = 0L
+    }
+
+    /** 块下标 → 该块最近一次的渲染成果。块下标会被列表复用，同一块只留一份。 */
+    private val slots = HashMap<Int, Slot>(capacity * 2)
+
+    /** 使用次序：只用来在缓存满时挑出最久没用过的那一份。 */
+    private var stamp = 0L
+
+    /** 取这一块的渲染成果：命中就直接复用，否则现算一份留下。只在不涉及查找高亮时调用。 */
+    fun styledFor(
+        index: Int,
+        revision: Int,
+        text: String,
+        transformation: EditorDisplayTransformation,
+    ): StyledDisplay {
+        // String 的 hash 由字符串自己记住，重复取只是读一个字段，不重新扫正文
+        val hash = text.hashCode()
+        val length = text.length
+        val hit = slots[index]
+        if (hit != null && hit.transformation === transformation &&
+            hit.revision == revision && hit.textHash == hash && hit.textLength == length
+        ) {
+            hit.stamp = ++stamp
+            return hit.display!!
+        }
+        val display = transformation.styledDisplay(text)
+        val slot = hit ?: Slot().also { slots[index] = it }
+        slot.transformation = transformation
+        slot.revision = revision
+        slot.textHash = hash
+        slot.textLength = length
+        slot.display = display
+        slot.stamp = ++stamp
+        if (slots.size > capacity) evictOldest()
+        return display
+    }
+
+    /** 满了丢一份最久没用的：一屏十几二十块，留 64 份足够来回翻看。 */
+    private fun evictOldest() {
+        var oldestKey = 0
+        var oldestStamp = Long.MAX_VALUE
+        for ((key, slot) in slots) {
+            if (slot.stamp < oldestStamp) {
+                oldestStamp = slot.stamp
+                oldestKey = key
+            }
+        }
+        slots.remove(oldestKey)
+    }
+}
+
 class EditorDisplayTransformation(
     private val firstLineIndentChars: Int = 0,
     /** 自动空一行：段落之间由显示层多渲染一个空行，正文不写空行字符。 */

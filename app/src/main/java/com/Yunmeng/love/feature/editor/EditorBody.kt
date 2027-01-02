@@ -325,6 +325,11 @@ internal fun ColumnScope.EditorBodyArea(
         )
     }
 
+    // 只读块的渲染成果缓存：块项离开视野后组合被销毁、remember 随之作废，
+    // 滚回来又要整块重扫一遍、重新上色、重新拼一份着色正文。
+    // 这份成果只取决于「本块正文 + 显示设置」，这里按块下标留一份，来回翻看就不必重算
+    val renderCache = remember { EditorRenderCache() }
+
     val blockCount by viewModel.blockCount
     // 块版本不在这一层订阅：换块、导入、查找刷新、撤销重做都会推进它，
     // 在这里读等于让整个正文层连同 LazyColumn 一起重组一遍。
@@ -433,6 +438,8 @@ internal fun ColumnScope.EditorBodyArea(
                     EditorBlock(
                         index = index,
                         text = blockText,
+                        blockRevision = blockRevision,
+                        renderCache = renderCache,
                         isActive = isActive,
                         // 跨块选区按块加底色：只有可见的十几块会跟着选区变化重组一次
                         selected = viewModel.isBlockSelected(index),
@@ -567,6 +574,10 @@ internal fun ColumnScope.EditorBodyArea(
 private fun EditorBlock(
     index: Int,
     text: String,
+    /** 本块正文自己的版本号：只读块的渲染成果按它判是否还能复用。 */
+    blockRevision: Int,
+    /** 只读块渲染成果缓存：滚回来、切块回看都不必重算。 */
+    renderCache: EditorRenderCache,
     isActive: Boolean,
     selected: Boolean,
     activeSeed: Long,
@@ -683,6 +694,8 @@ private fun EditorBlock(
             InactiveBlock(
                 index = index,
                 text = text,
+                blockRevision = blockRevision,
+                renderCache = renderCache,
                 visuals = visuals,
                 viewModel = viewModel,
                 style = itemStyle,
@@ -711,6 +724,10 @@ private fun EditorBlock(
 private fun InactiveBlock(
     index: Int,
     text: String,
+    /** 本块正文自己的版本号：缓存按它 + 正文指纹判断成果还能不能复用。 */
+    blockRevision: Int,
+    /** 只读块渲染成果缓存，滚回来、切块回看都不必重算。 */
+    renderCache: EditorRenderCache,
     visuals: BlockVisuals,
     viewModel: EditorViewModel,
     style: TextStyle,
@@ -744,8 +761,22 @@ private fun InactiveBlock(
             dialogueColor = visuals.dialogueColor,
         )
     }
-    // 点击换算用：显示坐标到源坐标要反查一次插入点表
-    val styled = remember(text, transformation) { transformation.styledDisplay(text) }
+    // 点击换算用：显示坐标到源坐标要反查一次插入点表。
+    // 有查找命中时现算（命中区间随查询词与当前命中变，缓存只会不停失效）；
+    // 没有命中时走整章共用的渲染成果缓存——块项离开视野后 remember 会作废，
+    // 滚回来那一份成果其实和上次逐字相同，不必再把整块重扫一遍、重新上色
+    val styled = remember(text, transformation, blockRevision) {
+        if (localMatches.isEmpty() && localActiveMatch == null) {
+            renderCache.styledFor(
+                index = index,
+                revision = blockRevision,
+                text = text,
+                transformation = transformation,
+            )
+        } else {
+            transformation.styledDisplay(text)
+        }
+    }
     // 插入点表随这份成果一起产出，点击反查直接用，不再为同一段正文扫第二遍
     val displayLayout = styled.layout
     // 只读块不再建输入框：一整套输入框（TextFieldState、缓冲区、撤销栈、输入会话、
