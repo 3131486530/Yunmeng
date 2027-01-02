@@ -172,18 +172,21 @@ fun GraphScreen(
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
-                    )
+                                            buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                                        )
                                         EditorIconButton(
                         icon = Icons.Filled.AutoAwesome,
                         label = arrangeLabel,
                         onClick = { viewModel.autoArrange() },
-                    )
+                                            buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                                        )
                     Box {
                                                 EditorIconButton(
                             icon = Icons.Filled.MoreVert,
                             label = stringResource(R.string.graph_more_actions),
                             onClick = { arrangeMenuOpen = true },
-                        )
+                                                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                                                )
                         // Expressive 菜单：单项菜单取独立圆角面板。
                         ExpressiveMenuSheet(
                             expanded = arrangeMenuOpen,

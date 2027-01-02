@@ -349,7 +349,7 @@ private fun BookshelfTopBar(
                     icon = Icons.Filled.Checklist,
                     label = stringResource(if (allSelected) R.string.bookshelf_unselect_all else R.string.bookshelf_select_all),
                     onClick = onSelectAll,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                                 EditorIconButton(
@@ -357,14 +357,14 @@ private fun BookshelfTopBar(
                     label = stringResource(R.string.action_delete),
                     onClick = onDelete,
                     enabled = selectedCount > 0,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                                 EditorIconButton(
                     icon = Icons.Filled.Close,
                     label = stringResource(R.string.bookshelf_exit_batch),
                     onClick = onExit,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -372,21 +372,21 @@ private fun BookshelfTopBar(
                     icon = Icons.Filled.DeleteOutline,
                     label = stringResource(R.string.recycle_title),
                     onClick = onOpenRecycle,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                                 EditorIconButton(
                     icon = Icons.Filled.BarChart,
                     label = stringResource(R.string.stats_title),
                     onClick = onOpenStats,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                                 EditorIconButton(
                     icon = Icons.Filled.Settings,
                     label = stringResource(R.string.settings_title),
                     onClick = onOpenSettings,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

@@ -76,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.translate.AutoTranslate
@@ -170,20 +171,19 @@ fun KakuyomuWorkScreen(
                 onBack = onBack,
                 actions = {
                         if (state is KakuyomuWorkUiState.Content) {
-                            IconButton(onClick = viewModel::toggleFavorite) {
-                                Icon(
-                                    imageVector = if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                    contentDescription = stringResource(
-                                        if (favorite) R.string.kakuyomu_unfavorite else R.string.kakuyomu_favorite,
-                                    ),
-                modifier = Modifier.size(22.dp),
-                                    tint = if (favorite) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
+                            EditorIconButton(
+                                icon = if (favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                label = stringResource(
+                                    if (favorite) R.string.kakuyomu_unfavorite else R.string.kakuyomu_favorite,
+                                ),
+                                onClick = viewModel::toggleFavorite,
+                                buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                                tint = if (favorite) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                 },
             )

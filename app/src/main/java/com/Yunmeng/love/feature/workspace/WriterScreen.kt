@@ -46,6 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.Yunmeng.love.feature.kakuyomu.COMPACT_TOP_BAR_ROW_HEIGHT
+import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.R
 import com.Yunmeng.love.YunmengApplication
 import com.Yunmeng.love.core.database.entity.ChapterEntity
@@ -114,12 +116,12 @@ fun WriterScreen(
                 subtitle = stringResource(R.string.novel_meta, chapters.size, totalWords),
                 onBack = onBack,
                 actions = {
-                    IconButton(onClick = onOpenGraph) {
-                        Icon(
-                            imageVector = Icons.Filled.Hub,
-                            contentDescription = stringResource(R.string.graph_entry),
-                        )
-                    }
+                    EditorIconButton(
+                        icon = Icons.Filled.Hub,
+                        label = stringResource(R.string.graph_entry),
+                        onClick = onOpenGraph,
+                        buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                    )
                 },
             )
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {

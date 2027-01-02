@@ -132,18 +132,18 @@ fun RecycleBinScreen(
                 onBack = onBack,
                 actions = {
                         if (!batchMode && (books.isNotEmpty() || chapters.isNotEmpty())) {
-                            // 顶栏标题行只有 34dp 高，文字按钮的内容会被上下裁掉一半，统一改成与全站顶栏一致的图标按钮。
+                            // 顶栏标题行只有一行高度，文字按钮的内容会被上下裁掉一半，统一改成与全站顶栏一致的图标按钮。
                                                         EditorIconButton(
                                 icon = Icons.Filled.Checklist,
                                 label = stringResource(R.string.recycle_batch),
                                 onClick = { batchMode = true },
-                                buttonSize = 34.dp,
+                                buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                             )
                                                         EditorIconButton(
                                 icon = Icons.Filled.DeleteSweep,
                                 label = stringResource(R.string.recycle_empty_action),
                                 onClick = { confirmEmpty = true },
-                                buttonSize = 34.dp,
+                                buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                             )
                         }
                 },

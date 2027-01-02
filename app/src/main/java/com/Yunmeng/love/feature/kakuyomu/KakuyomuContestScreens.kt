@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.R
 import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -85,9 +86,12 @@ fun KakuyomuContestsScreen(
                 title = stringResource(R.string.kakuyomu_contest_list_title),
                 onBack = onBack,
                 actions = {
-                        IconButton(onClick = viewModel::refresh) {
-                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.kakuyomu_contest_retry))
-                        }
+                        EditorIconButton(
+                            icon = Icons.Filled.Refresh,
+                            label = stringResource(R.string.kakuyomu_contest_retry),
+                            onClick = viewModel::refresh,
+                            buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                        )
                         ContestYearFilter(
                             years = state.years,
                             year = state.year,

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.Yunmeng.love.feature.editor.EditorIconButton
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.kakuyomu.KakuyomuContestOrder
 import com.Yunmeng.love.core.kakuyomu.kakuyomuContestDepartmentTextOf
@@ -85,9 +86,12 @@ fun KakuyomuContestWorksScreen(
                     .ifEmpty { stringResource(R.string.kakuyomu_contest_works_title) },
                 onBack = onBack,
                 actions = {
-                        IconButton(onClick = onOpenDetail) {
-                            Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.kakuyomu_contest_open_detail))
-                        }
+                        EditorIconButton(
+                            icon = Icons.Filled.Info,
+                            label = stringResource(R.string.kakuyomu_contest_open_detail),
+                            onClick = onOpenDetail,
+                            buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
+                        )
                         ContestWorksFilter(
                             order = state.order,
                             onOrder = { viewModel.setOrder(it) },

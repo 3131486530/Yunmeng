@@ -845,14 +845,14 @@ private fun ReaderTopBar(
                         if (speaking) R.string.reader_speak_stop else R.string.reader_speak,
                     ),
                 onClick = onSpeak,
-                buttonSize = 34.dp,
+                buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
             )
             Box {
                                 EditorIconButton(
                     icon = Icons.Filled.Menu,
                     label = stringResource(R.string.reader_toc),
                     onClick = onToc,
-                    buttonSize = 34.dp,
+                    buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                 )
                 ExpressiveMenuSheet(
                     expanded = tocExpanded,

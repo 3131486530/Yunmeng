@@ -125,14 +125,14 @@ fun KakuyomuPublicationsScreen(
                         onClick = {
                             viewModel.setView(if (wall) KakuyomuPublicationView.Compact else KakuyomuPublicationView.Wall)
                         },
-                        buttonSize = 34.dp,
+                        buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     )
                                         EditorIconButton(
                         icon = Icons.Filled.Refresh,
                         label = stringResource(R.string.action_refresh),
                         onClick = viewModel::refresh,
                         enabled = !state.refreshing && !state.loading,
-                        buttonSize = 34.dp,
+                        buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     )
                     GenreKindBar(
                         genre = state.genre,

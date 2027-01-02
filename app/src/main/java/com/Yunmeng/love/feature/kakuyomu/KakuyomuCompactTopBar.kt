@@ -1,6 +1,7 @@
 package com.Yunmeng.love.feature.kakuyomu
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -34,15 +35,31 @@ import com.Yunmeng.love.R
 import com.Yunmeng.love.ui.statusBarKeepHeight
 
 /**
+ * 普通页面顶栏标题行的统一高度。
+ *
+ * 各页 actions 里的图标按钮一律按这个高度给尺寸，图标一律 20dp：
+ * 以前顶栏行高在不同页面之间是三种取值——只用 EditorIconButton(34dp) 的页面是 38dp，
+ * 直接写裸 IconButton 的页面被 Material3 的最小交互尺寸撑到 52dp，还有传了 titleRowHeight
+ * 的编辑器顶栏是 38dp。同一套顶栏在不同页面里高度、按钮大小、按下手感都不一样。
+ * 现在普通页面统一 40dp：触摸区就是一整块 40dp 见方（比 34dp 好按），
+ * 又比 Material3 默认的 48dp 省下 8dp 高度，页面切换时顶栏不再上下跳。
+ *
+ * 编辑器顶栏与目录侧滑栏书名行不取这个值，它们传 [titleRowHeight] 固定 38dp 与抽屉对齐。
+ */
+internal val COMPACT_TOP_BAR_ROW_HEIGHT = 40.dp
+
+/**
  * 全站统一的紧凑自绘固定头：与底部 CompactBottomBar 使用同一套阴影与层次，
- * 标题行高度约 38dp，非滚动区域可通过 [content] 插槽整体纳入同一 Surface。
+ * 普通页面标题行高度 [COMPACT_TOP_BAR_ROW_HEIGHT]（40dp），非滚动区域可通过 [content] 插槽整体纳入同一 Surface。
  *
  * @param onBack 为 null 时不显示返回按钮（根页面使用）
  * @param subtitle 可选的第二行小字说明
  * @param showQuotaChip 是否在标题行右侧显示翻译额度牌：书架、章节编辑器与阅读模式这些
  * 沉浸窗口里不看额度，用它们自己的动作按钮占满这一行。
- * @param titleRowHeight 标题行的固定高度。给值时两行文字的行高会一起收紧（18sp / 12sp）
- * 以放进这个高度；章节编辑器顶栏与目录侧滑栏书名行都传同一个常量，抽屉拉开时两者等高对齐。
+ * @param titleRowHeight 标题行的固定高度。不给时取 [COMPACT_TOP_BAR_ROW_HEIGHT]（40dp）：
+ * 行内不留垂直内边距，图标按钮直接吃满 40dp，触摸区与行高同值。给值时行内上下各留 2dp，
+ * 按钮尺寸随之收到 34dp，两行文字的行高也会一起收紧（18sp / 12sp）以放进这个高度；
+ * 章节编辑器顶栏与目录侧滑栏书名行都传同一个常量，抽屉拉开时两者等高对齐。
  * @param statusBarCover 状态栏同色盖块的高度。默认取全站统一的状态栏让位高度
  * （[statusBarKeepHeight]，隐藏状态栏图标时也保留真实高度），所以任何页面、任何路由下
  * 那一条的高度和同色都是恒定的；显式传值时以自己的为准。
@@ -85,6 +102,12 @@ internal fun KakuyomuCompactTopBar(
     // 这里给 16dp（含 1dp 上边距与 1dp 余量）刚好把它整块放进去。
     val quotaShown = showQuotaChip && rememberTranslateQuotaShown()
     val quotaBandHeight = 16.dp
+    // 标题行高度与行内按钮尺寸只有这一份口径：页面只管给标题和 actions，不再各自传 34.dp。
+    // 普通页面不留垂直内边距，按钮吃满 40dp 行高；传了 titleRowHeight 的编辑器顶栏仍留 2dp、
+    // 按钮 34dp，与目录侧滑栏书名行保持原来的等高关系。
+    val rowHeight = titleRowHeight ?: COMPACT_TOP_BAR_ROW_HEIGHT
+    val rowVerticalPadding = if (titleRowHeight != null) 2.dp else 0.dp
+    val actionSize = rowHeight - rowVerticalPadding * 2
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             modifier = modifier.fillMaxWidth(),
@@ -96,8 +119,8 @@ internal fun KakuyomuCompactTopBar(
             Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // 额度角标落脚的那条窄带。角标画在右上角，这条带就是它的位置来源。
-                    // 之所以在 Row 外面让一条空白、而不是把标题行的内边距加大：titleRowHeight
-                    // 传入时 Row 的高度是写死的 34dp，动内边距会把里面的按钮压扁；
+                    // 之所以在 Row 外面让一条空白、而不是把标题行的内边距加大：Row 的高度是写死的
+                    // （普通页面 40dp、编辑器顶栏 38dp），动内边距会把里面的按钮压扁；
                     // 在行外让一条带，行内高度、按钮尺寸、标题基线和标题可用宽度全都不变。
                     if (quotaShown) {
                         Spacer(modifier = Modifier.height(quotaBandHeight))
@@ -107,14 +130,13 @@ internal fun KakuyomuCompactTopBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(
-                                if (titleRowHeight != null) {
-                                    Modifier.height(titleRowHeight)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            .height(rowHeight)
+                            .padding(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = rowVerticalPadding,
+                                bottom = rowVerticalPadding,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (onBack != null) {
@@ -122,10 +144,13 @@ internal fun KakuyomuCompactTopBar(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                                 label = stringResource(R.string.action_back),
                                 onClick = onBack,
-                                buttonSize = 34.dp,
+                                buttonSize = actionSize,
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             // 自定义标题走插槽：高频变化的标题只重组它自己，不会带整页一起重组
                             if (titleContent != null) {
                                 titleContent()
@@ -135,20 +160,20 @@ internal fun KakuyomuCompactTopBar(
                             if (subtitle != null) {
                                 Text(
                                     text = subtitle,
-                                    style = if (titleRowHeight != null) {
-                                        MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall
-                                    },
+                                    // 标题与副标题之间只留 1dp：两行字的行高（20sp / 12sp）已经收紧，
+                                    // 再拉开就成了两块互不相干的文字，标题也不再是这一行的主角。
+                                    modifier = Modifier.padding(top = 1.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 12.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        // 最小高度 34dp 而非固定高度：普通图标按钮仍是 34dp，放 ButtonGroup（40dp）时自适应撑开，不裁切。
+                        // 高度跟随行内的按钮尺寸：普通页面 40dp，编辑器顶栏 34dp。
+                        // 用 heightIn 而不是固定高度，页面在 actions 里放 ButtonGroup 之类的整块控件时自适应撑开，不裁切。
                         Box(
-                            modifier = Modifier.heightIn(min = 34.dp),
+                            modifier = Modifier.heightIn(min = actionSize),
                             contentAlignment = Alignment.CenterEnd,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,11 +224,12 @@ internal fun KakuyomuCompactTopBar(
 internal fun CompactTopBarTitleText(title: String, titleRowHeight: Dp?) {
     Text(
         text = title,
-        // 固定行高时把两行字收紧，才能在 34dp 的按钮高度里和顶栏站同一条基线
+        // 行高一律收紧到字形本身的高度：只有一行标题时它在 40dp 行里居中不显空，
+        // 带副标题时两行（20sp + 12sp）合起来 33dp 也放得进 40dp，不会把行撑高、更不会被裁。
         style = if (titleRowHeight != null) {
             MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp)
         } else {
-            MaterialTheme.typography.titleMedium
+            MaterialTheme.typography.titleMedium.copy(lineHeight = 20.sp)
         },
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,

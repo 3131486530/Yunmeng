@@ -14,8 +14,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,6 +120,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -216,7 +221,13 @@ internal fun EditorTooltip(text: String, content: @Composable () -> Unit) {
     }
 }
 
-/** 带长按提示的图标按钮：全站图标统一走这里，短按执行、长按显示图标名。 */
+/**
+ * 带长按提示的图标按钮：全站图标统一走这里，短按执行、长按显示图标名。
+ *
+ * 按下反馈也统一在这里：手指压上去图标先收一下（0.86 倍、90ms），松开弹回原大小。
+ * 顶栏里按钮挨得紧、图标又只有 20dp，只靠水波纹很难判断到底压中了哪一个，
+ * 图标自身收一下是最直接的「我压到了」提示，且不改变任何布局尺寸。
+ */
 @Composable
 internal fun EditorIconButton(
     icon: ImageVector,
@@ -227,16 +238,29 @@ internal fun EditorIconButton(
     buttonSize: Dp? = null,
     tint: Color = LocalContentColor.current,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = tween(durationMillis = 90),
+        label = "editorIconPressScale",
+    )
     EditorTooltip(label) {
         IconButton(
             onClick = onClick,
             enabled = enabled,
+            interactionSource = interactionSource,
             modifier = if (buttonSize != null) Modifier.size(buttonSize) else Modifier,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    },
                 tint = tint,
             )
         }

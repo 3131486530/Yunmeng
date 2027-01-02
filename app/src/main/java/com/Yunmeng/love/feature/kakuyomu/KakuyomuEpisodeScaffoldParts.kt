@@ -112,13 +112,13 @@ internal fun BoxScope.EpisodeTopBarChrome(
                         icon = Icons.Outlined.ChatBubbleOutline,
                         label = stringResource(R.string.kakuyomu_comments_open),
                         onClick = onOpenComments,
-                        buttonSize = 34.dp,
+                        buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     )
                     EditorIconButton(
                         icon = Icons.Outlined.FormatListBulleted,
                         label = stringResource(R.string.kakuyomu_catalog),
                         onClick = onOpenCatalog,
-                        buttonSize = 34.dp,
+                        buttonSize = COMPACT_TOP_BAR_ROW_HEIGHT,
                     )
                 },
             )
