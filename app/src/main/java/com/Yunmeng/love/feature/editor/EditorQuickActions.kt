@@ -42,7 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -91,6 +92,9 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+import kotlin.math.PI
+import kotlin.math.cos
 
 /**
  * 快捷功能栏配置面板。
@@ -247,30 +251,49 @@ internal fun EditorCaret(
     if (!visible) return
     // 光标闪烁原来是一条 60fps 的无限动画：正文旁边这一层每秒重绘六十次，
     // 打字时它和输入法、文本排版一起抢同一份帧预算，长章里就是字跟手慢、光标发涩。
-    // 改成「打字期间常亮、停手之后才闪」：闪烁只在相位翻转那一刻刷新，
-    // 每秒两次；打字时一次都不刷
-    var blinkOn by remember { mutableStateOf(true) }
+    // 5.13.149 改成「打字期间常亮、停手两个节拍之后才闪」，每秒只刷两次；
+    // 5.13.167 再换观感：不再是硬亮硬灭地闪，而是停手满 3 秒后进入呼吸——
+    // 透明度按正弦缓入缓出，由实到虚再回实，最暗也留一点底，
+    // 不会出现光标整个消失后再跳出来的闪断感。
+    // 呼吸只改这一层的图层透明度（graphicsLayer），Canvas 的绘制块不重跑，
+    // 也不重新换算插入点，一个两秒的呼吸周期只花二十几次图层属性更新。
+    var caretAlpha by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(Unit) {
         // 打字信号直接从这一层已有的两个取数口读：正文长度变了说明落了字，
-        // 光标位置变了说明在移动。两者都没动就是真停手，才轮到闪烁
+        // 光标位置变了说明在移动。两者都没动就是真停手，才轮到呼吸
         var lastCaret = caretOffset()
         var lastLength = sourceText().length
-        var idleTicks = 0
+        var idleMs = 0L
+        var phaseMs = 0f
+        var breathing = false
         while (true) {
-            delay(CARET_BLINK_TICK_MS)
+            // 常亮期用低频巡检，这一层一次都不重绘；进了呼吸才换成细节拍
+            delay(if (breathing) CARET_BREATH_TICK_MS else CARET_IDLE_TICK_MS)
             val caret = caretOffset()
             val length = sourceText().length
             if (caret != lastCaret || length != lastLength) {
+                // 又动了一下：退回常亮，呼吸相位清零，下次停手重新数满 3 秒
                 lastCaret = caret
                 lastLength = length
-                idleTicks = 0
-                if (!blinkOn) blinkOn = true
+                idleMs = 0L
+                phaseMs = 0f
+                breathing = false
+                if (caretAlpha != 1f) caretAlpha = 1f
                 continue
             }
-            idleTicks++
-            // 停手一个驻留周期之后才开始闪，之后每个 tick 翻一次相位
-            if (idleTicks <= CARET_HOLD_TICKS) continue
-            blinkOn = !blinkOn
+            if (!breathing) {
+                idleMs += CARET_IDLE_TICK_MS
+                if (idleMs >= CARET_BREATH_IDLE_MS) {
+                    breathing = true
+                    phaseMs = 0f
+                }
+                continue
+            }
+            // 呼吸：相位 0 处正弦取到最实，正好接上常亮的 1f，起手不会一顿
+            phaseMs += CARET_BREATH_TICK_MS
+            val turns = (phaseMs % CARET_BREATH_PERIOD_MS) / CARET_BREATH_PERIOD_MS
+            val wave = (1f - cos(turns * 2f * PI.toFloat())) / 2f
+            caretAlpha = CARET_BREATH_MIN_ALPHA + (1f - CARET_BREATH_MIN_ALPHA) * wave
         }
     }
     // 光标位置换算要整篇扫一遍找段间空行与缩进点，原来写在 Canvas 绘制块里，
@@ -278,7 +301,7 @@ internal fun EditorCaret(
     // 5.13.149 再换一个方向：正文与光标一律放到绘制阶段读。
     // 写在组合阶段读取等于每敲一个字这一层都重组一次，重组完还要拿缓存把正文逐字比一遍；
     // 挪进绘制里读，打字时这一层不重组，插入点换算只在正文真的换了或光标挪了之后才重算
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier.clipToBounds().graphicsLayer { alpha = caretAlpha }) {
         val layout = layoutState.value ?: return@Canvas
         val maxOffset = layout.layoutInput.text.length
         val source = sourceText()
@@ -307,7 +330,9 @@ internal fun EditorCaret(
         if (top + barHeight < 0f || top > size.height) return@Canvas
         val barWidth = CARET_BAR_WIDTH.toPx()
         drawRoundRect(
-            color = color.copy(alpha = color.alpha * if (blinkOn) 1f else 0f),
+            // 透明度交给外层图层（graphicsLayer），这里只画实色：
+            // 呼吸时变的是图层 alpha，绘制块本身不重跑
+            color = color,
             topLeft = Offset(caretRect.left, top),
             size = Size(barWidth, barHeight),
             cornerRadius = CornerRadius(barWidth / 2f),
@@ -315,8 +340,17 @@ internal fun EditorCaret(
     }
 }
 
-/** 光标闪烁的判定节拍：每 280ms 看一次有没有在打字，停手两个节拍之后才闪。 */
-private const val CARET_BLINK_TICK_MS = 280L
+/** 停手判定与常亮期的巡检节拍：每 280ms 看一次有没有在打字。 */
+private const val CARET_IDLE_TICK_MS = 280L
 
-/** 停手之后先保持常亮的节拍数，避免刚停手就立刻闪。 */
-private const val CARET_HOLD_TICKS = 2
+/** 停手多久之后才开始呼吸：敲完想一会儿再回看时，光标还是老老实实常亮。 */
+private const val CARET_BREATH_IDLE_MS = 3_000L
+
+/** 呼吸期的更新节拍：80ms 一步，一个周期 25 步，肉眼看就是连续渐变。 */
+private const val CARET_BREATH_TICK_MS = 80L
+
+/** 一个完整呼吸周期的时长（由实到虚再回实）。 */
+private const val CARET_BREATH_PERIOD_MS = 2_000f
+
+/** 呼吸到最虚那一端的透明度：不完全归零，避免光标整个消失的闪断。 */
+private const val CARET_BREATH_MIN_ALPHA = 0.18f
