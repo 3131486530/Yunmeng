@@ -23,14 +23,18 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 只读块着色、树状数组点更新之后那一串坐标换算——一起再砍四分之一。块被硬切在段中间时
  * 后一块首行不能当新段首排（见 [BlockDocument.continuesParagraphAt]），
  * 所以这一版必须连同「续接段首」一起落地，否则切得越碎、越容易在段中凭空多出缩进与空行。
+ * 5.13.159 再收到 80：块长收窄到这里，剩下的逐键成本几乎全是「与块长成正比」的那几笔——
+ * 一次整块排版（含显示变换插入缩进与空行后的重排）、一次整块着色扫描、一次块模型前后缀差。
+ * 每收一档就按比例再砍一次；本版同时把「续接段首」的订阅从版本号改成派生值，
+ * 让活动块标脏不再牵连下一块重组，两笔一起落在按键那一帧上。
  */
-const val BLOCK_TARGET_CHARS = 96
+const val BLOCK_TARGET_CHARS = 80
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 192
+const val BLOCK_MAX_CHARS = 160
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
-const val BLOCK_MIN_CHARS = 48
+const val BLOCK_MIN_CHARS = 40
 
 /**
  * 一次整章切块要切的块数超过这个值就走整章重建。
@@ -543,15 +547,31 @@ class BlockDocument {
         val merged = builder.toString()
         val previous = blocks.getOrNull(index - 1)
         val next = blocks.getOrNull(index + 1)
-        val beforeStitch = stitchOf(previous, block) + stitchOf(block, next)
+        // 接缝只在「本块第一个字」或「本块最后一个字」被改动时才可能变：在块中间打字，
+        // 前一块末尾与本块开头、本块末尾与后一块开头都还是原来的字，两个接缝都还是原值。
+        // 以前每键无条件算四遍 stitchOf 再相减，等于白读四次字符、白做两轮加法
+        val touchesHead = localStart == 0
+        val touchesTail = localStart + removed == text.length
+        val stitchMayChange = touchesHead || touchesTail
+        val beforeStitch = if (stitchMayChange) {
+            stitchOf(previous, block) + stitchOf(block, next)
+        } else {
+            0
+        }
         val oldLength = text.length
         val oldWords = block.wordCount
         block.text = merged
         block.wordCount = oldWords + TextMetrics.wordDelta(text, localStart, removed, inserted)
         markDirty(block)
-        val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
-        stitchCount += afterStitch - beforeStitch
-        totalWords += block.wordCount - oldWords - (afterStitch - beforeStitch)
+        val wordDelta = block.wordCount - oldWords
+        if (stitchMayChange) {
+            val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
+            stitchCount += afterStitch - beforeStitch
+            totalWords += wordDelta - (afterStitch - beforeStitch)
+        } else {
+            // 接缝没动：总字数就是本块字数的增量，不必再和接缝差做一次抵扣
+            totalWords += wordDelta
+        }
         val delta = merged.length - oldLength
         if (delta != 0) {
             totalChars += delta

@@ -466,7 +466,9 @@ internal fun ColumnScope.EditorBodyArea(
                         // 文本变化通道：挂在「每改一个字都立刻提交块模型」这条保存链路上，
                         // 只报光标是否在块尾，不读任何测量结果。保存能用，这条信号就一定能到
                         onCaretAtEnd = { atEnd ->
-                            caretAtEnd.value = atEnd
+                            // 同值不写：连着打字时光标一直停在块尾，这个布尔多数帧根本没变，
+                            // 以前每键都写一次 State，等于每键白叫醒两条盯着它的滚动通道
+                            if (caretAtEnd.value != atEnd) caretAtEnd.value = atEnd
                             caretTick.value += 1
                         },
                         onTailEdit = { tailTick.value += 1 },
@@ -744,12 +746,20 @@ private fun InactiveBlock(
 ) {
     // 本块首行是否接着上一段排：块被硬切在段中间时不能把首行当新段首，
     // 否则一段正文被切成两截，后半截还会多出一个缩进与一行空行。
-    // 判据是前一块末位那一个字符，所以订阅的是前一块自己的版本号——前块的收尾字符一变，
-    // 本块首行的排法就跟着变（撤销、并段时才可能发生，正常打字只动自己）
-    val prevRevision = viewModel.blockRevision(index - 1)
-    val continuesParagraph = remember(index, prevRevision) {
-        viewModel.blockContinuesParagraph(index)
+    // 判据是前一块末位那一个字符，所以依赖的是前一块自己的版本号——前块的收尾字符一变，
+    // 本块首行的排法就跟着变（撤销、并段时才可能发生，正常打字只动自己）。
+    // 可版本号是「前块每改一个字就变」的：直接在组合阶段读它，等于让本块被邻居的每一次
+    // 标脏带着重组一遍（重取正文、重算样式、重走一遍列表项），而邻居打一个字时，
+    // 本块这一行的排法一个字都没变。包成派生值后依赖变化只重算这个布尔，
+    // 结果没变就一个字都不通知下游，邻居打字不再牵动本块
+    val continuesParagraphState = remember(index, viewModel) {
+        derivedStateOf {
+            // 先把前块版本号读出来，派生值的依赖才挂得住
+            viewModel.blockRevision(index - 1)
+            viewModel.blockContinuesParagraph(index)
+        }
     }
+    val continuesParagraph by continuesParagraphState
     val transformation = remember(
         visuals,
         localMatches,
@@ -1012,11 +1022,16 @@ private fun ActiveBlock(
     val transparentCursor = remember { SolidColor(Color.Transparent) }
     val multiLineLimits = remember { TextFieldLineLimits.MultiLine() }
     // 活动块首行是否接着上一段排：块被硬切在段中间时，首行不补缩进、不算句首。
-    // 订阅前一块自己的版本号，前块收尾字符一变（撤销、并段）本块立刻按新关系重排
-    val prevRevision = viewModel.blockRevision(index - 1)
-    val continuesParagraph = remember(index, prevRevision) {
-        viewModel.blockContinuesParagraph(index)
+    // 依赖前一块的版本号，前块收尾字符一变（撤销、并段）本块立刻按新关系重排；
+    // 同样包成派生值——本块自己打字时标脏的是本块，可这条订阅挂在「前块版本号」上，
+    // 读成派生布尔后，前块每键的版本推进只让派生值重算，结果不变就不重组本块
+    val continuesParagraphState = remember(index, viewModel) {
+        derivedStateOf {
+            viewModel.blockRevision(index - 1)
+            viewModel.blockContinuesParagraph(index)
+        }
     }
+    val continuesParagraph by continuesParagraphState
     // 行几何缓存：行数、行高都没动的按键不让画线那一层重绘
     val lineGeometry = remember { mutableStateOf<com.Yunmeng.love.core.editor.EditorLineGeometry?>(null) }
     val transformation = remember(
