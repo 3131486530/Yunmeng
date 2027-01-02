@@ -51,14 +51,17 @@ const val BLOCK_MIN_CHARS = 32
  * 它的长度直接就是按键那一帧的排版量与着色扫描量。所以在 [BLOCK_MAX_CHARS] 之上再卡一档，
  * 写满这么多字就把光标一侧切出去，活动块常年停在目标块长上下，每键的那次整块活始终是小块。
  *
- * 这一档不能贴着目标块长：光标停在块尾时切出去的只能是前半段，前半段独立成块后
- * 输入框缓冲要按后半段重灌一次（见 [splitActiveAt] 的 keepTail），重灌会打断输入法的
- * 组合态与焦点。切得太贴就等于每三四十个字重连一次输入法，手感上比排版量本身更糟，
- * 所以这里留出两倍于目标块长的余量，让一次切分能顶一大段。
+ * 5.13.170 把这一档从 256 收到 128。原来不敢收，是因为切刀时输入框缓冲要按新块正文
+ * 重灌一代（seed 推进、焦点补回来），组合态与输入法会话都会断一次，切得越密手感越糟；
+ * 现在切刀改成「缓冲本来就对齐就原地留着」（见 [splitActiveAt] 的 keepTail 与
+ * EditorViewModel.splitOverlongActiveBlock），切一次只是列表里多一条边界，
+ * 输入框对象、输入法会话、组合态、焦点全都不动，于是把这一档压到与 [BLOCK_MAX_CHARS]
+ * 齐平，每键那次整块排版与着色扫描的量大体减半，而切刀频率翻倍换来的成本
+ * 只是插入点右侧的一次前缀和局部重建。
  *
  * 只影响「正在写的那块」，不改变装载旧章时的切块粒度，因此不会把整章块数再顶高一档。
  */
-const val ACTIVE_BLOCK_MAX_CHARS = 256
+const val ACTIVE_BLOCK_MAX_CHARS = 128
 
 /**
  * 一次整章切块要切的块数超过这个值就走整章重建。
@@ -972,6 +975,9 @@ class BlockDocument {
         if (cut <= 0 || cut >= text.length) return -1
         val head = text.substring(0, cut)
         val tail = text.substring(cut)
+        // 切点处的接缝：跨词切开时两块会把同一个词各数一次，总字数要扣掉多算的那一次。
+        // 这一笔只跟切点处那两个字有关，与块数、块长都无关，因此切刀后不必整章重扫字数
+        val stitchDelta = if (TextMetrics.continuesToken(head[head.length - 1], tail[0])) 1 else 0
         if (keepTail) {
             // 光标所在的后半段留在原块上，前半段独立成块插到原块之前：
             // 原块的下标因此后移一位，顺序键由 insertPiece 取前一块与本块的中点，
@@ -980,7 +986,10 @@ class BlockDocument {
             block.wordCount = TextMetrics.countWords(tail)
             markDirty(block)
             insertPiece(index, head)
-            recompute()
+            // 正文一个字没变，只是列表里多了一条边界：插入点左侧的树值与各块起点
+            // 一个都没动，只把插入点右侧那段前缀和重建一遍就够了。
+            // 树要扩容量时局部重建没有旧值可用（扩容是换新数组），退回整章重算
+            if (!reindexAfterInsert(index, stitchDelta)) recompute()
             return cut
         }
         block.text = head
@@ -990,11 +999,10 @@ class BlockDocument {
         val created = DocumentBlock(0L, nextPosAfter(index), tail, TextMetrics.countWords(tail))
         blocks.add(index + 1, created)
         markDirty(created)
-        // 中间插了一块，各块起点与块长前缀和都得重来一遍。
-        // 这一笔是 O(块数) 的重建，但只在活动块写满一档时走一次（约每 ACTIVE_BLOCK_MAX_CHARS 字一次），
-        // 摊到每个按键上是百分之几微秒；千万字章十二三万块一次重建也就零点几毫秒，
-        // 远小于一次排版，因此这里不为了省它去换一套支持中间插入的前缀结构。
-        recompute()
+        // 中间插了一块：插入点之后各块的起点整体后移一位，前缀和只在那一侧重来一遍。
+        // 成本从整章块数降到插入点之后的块数——写作通常就发生在章末，
+        // 章中间改稿时退化成接近整章，仍与原来同阶，不会更差
+        if (!reindexAfterInsert(index + 1, stitchDelta)) recompute()
         return cut
     }
 
@@ -1176,6 +1184,46 @@ class BlockDocument {
         val head = right.text
         if (tail.isEmpty() || head.isEmpty()) return 0
         return if (TextMetrics.continuesToken(tail[tail.length - 1], head[0])) 1 else 0
+    }
+
+    /**
+     * 块列表中部多了一块之后，只把 [at] 及其右侧的块长前缀和重新叠一遍。
+     *
+     * 这一笔专门给切刀用：切开一块时正文一个字都没改，只是列表里多了一条边界，
+     * 于是插入点左侧的树值、左侧各块的起点全都不受影响——树状数组的第 i 项覆盖的是
+     * 它前面那一段区间，只有插入点右侧那些项的下标挪了位、覆盖范围跟着变了。
+     * 把右侧的项按新块长重填、再自底向上叠一遍就等价于整章 [recompute]，
+     * 成本从整章块数降到插入点之后的块数。章末连着写时插入点就在末尾，这一步几乎是常数。
+     *
+     * [stitchDelta] 是切点处新增的接缝数（0 或 1）：切点在词中间时两块各把这个词数了一次，
+     * 接缝计数加一正好抵掉，总字数因此一个字都不用改。
+     *
+     * 返回 false 表示树容量不够、必须扩容。扩容是换一个新数组（旧值留在老数组里），
+     * 局部重建没有旧值可依，这种情况交给调用方走整章 [recompute]。
+     */
+    private fun reindexAfterInsert(at: Int, stitchDelta: Int): Boolean {
+        val count = blocks.size
+        // 容量刚好等于块数时下一块就要扩容，先让出去，别在这里做半截
+        if (lengthTree.size <= count) return false
+        val inserted = (at + 1).coerceIn(1, count)
+        // 右侧各项的下标整体后移了一位、覆盖范围跟着变，初值按新块长重填；
+        // 左侧各项的覆盖范围没变，值原样留着
+        var node = inserted
+        while (node <= count) {
+            lengthTree[node] = blocks[node - 1].text.length
+            node++
+        }
+        // 再把子树叠进父项。父项在插入点左侧时，它本来就含着这些子树，不能再加一遍；
+        // 只往插入点右侧的父项上叠，就与整章重建得到同一棵前缀树
+        node = 1
+        while (node <= count) {
+            val parent = node + (node and (-node))
+            if (parent <= count && parent > at) lengthTree[parent] += lengthTree[node]
+            node++
+        }
+        stitchCount += stitchDelta
+        totalChars = prefixLengths(count)
+        return true
     }
 
     /** 重算块起点、总字符数与总字数；跨块拼接的单词扣掉重复计入的那一次。 */

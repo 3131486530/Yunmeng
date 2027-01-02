@@ -768,14 +768,19 @@ class EditorViewModel(
      * 原块前面**：光标所在的正文本来就在后半段里，后半段继续挂在原块上、缓冲裁掉前半段，
      * 光标才停在原地。反过来让前半段留在原块上，缓冲裁掉尾部之后，光标后面那段正文
      * 就会跑到光标前面，屏幕上就是「后面几段重复一遍、前面几段不见了」。
-     * 这样一来活动块换了对象，缓冲要按新块正文重灌一代（seed 推进、焦点补回来），
-     * 组合态会断一次，所以 [ACTIVE_BLOCK_MAX_CHARS] 不能贴着目标块长，切分不能太密。
+     *
+     * 5.13.170 起这一刀不再重灌缓冲：裁完之后先核对缓冲与新块正文是否逐字一致
+     * （只差块尾那个被吃掉的换行不算差异），一致就把同一份 [TextFieldState] 原地留着——
+     * 缓冲对象、输入法会话、组合态、焦点全都不断，再配合 [BlockDocument.uid] 的稳定身份，
+     * 切一刀在实机上就是「列表里多了一条边界」，看不见。原来这里要推进 seed 重灌一代，
+     * 那才是切分不能太密的真正原因，因此这一档可以压到 [BLOCK_MAX_CHARS] 齐平。
+     * 核对不过（代理对边界、顺序键重编号这类少见情形）才退回重灌，行为与旧版一致。
      *
      * 一次粘进一大段则不走这条逐刀路径：几十刀下来每刀都要重算前缀和、改一次缓冲，
      * 不如让块模型一次整理到位，再按插入末尾重新定位光标（见 [adoptSplittedBlocks]）。
      *
      * 阈值用的是活动块自己那一档 [ACTIVE_BLOCK_MAX_CHARS]：历史块排版一次就停在缓存里，
-     * 活动块却要每键排一次，但重灌缓冲的代价又要求切得稀一些，两头的账都记在这一档上。
+     * 活动块却要每键排一次，它的长度就是每键那次整块排版与着色扫描的量。
      */
     private fun splitOverlongActiveBlock(index: Int, insertedLength: Int = 0, insertEnd: Int = -1) {
         // 只切当前活动块：别的块没有输入框缓冲，也就没有「裁掉切出去那一截」这回事
@@ -787,7 +792,8 @@ class EditorViewModel(
         }
         var current = index
         var rounds = 0
-        var activeMoved = false
+        // 裁完缓冲还与块正文逐字一致吗：一致就不用重灌，输入框整代留着
+        var bufferSynced = true
         while (rounds < ACTIVE_SPLIT_ROUNDS) {
             val text = document.textAt(current)
             val length = text.length
@@ -815,28 +821,52 @@ class EditorViewModel(
                 }
                 current += 1
                 _activeIndex.value = current
-                activeMoved = true
                 val moved = state.selection.end
                 _caret.value = BlockCursor(current, moved)
                 _pendingCaret.value = moved
+                // 裁完这一份缓冲就是新块正文的话，整代输入框可以原地留着：
+                // 不推进 seed、不补焦点，输入法会话与组合态都不必重来
+                bufferSynced = bufferSynced && bufferMatchesBlock(state.text, current)
             } else {
                 // 光标左侧原地不动，右侧那截已经是新块：缓冲只把切点之后裁掉
                 state.edit {
                     val from = applied.coerceAtMost(this.length)
                     if (from < this.length) replace(from, this.length, "")
                 }
+                bufferSynced = bufferSynced && bufferMatchesBlock(state.text, current)
             }
             rounds++
         }
         if (rounds == 0) return
-        if (activeMoved) {
-            // 活动块换了对象：输入框缓冲要按新块正文重灌一代，焦点跟着补回来
+        if (!bufferSynced) {
+            // 缓冲与块正文对不上：只能按新正文重灌一代，焦点跟着补回来
             _activeSeed.value += 1
             _pendingFocus.value = true
         }
         // 块列表多了一条边界：新块要立刻出现在列表里，它后面各块的下标整体后移一位
         _blockCount.value = document.blockCount
         _blocksVersion.value += 1
+    }
+
+    /**
+     * 这份缓冲是不是已经就是块 [index] 的正文（块尾那个被显示口径吃掉的换行不算差异）。
+     *
+     * 切刀裁完缓冲之后用它决定还要不要重灌：一致就说明这一刀只是把正文切成了两块，
+     * 输入框里那串字一个字都没变，那么输入框对象、输入法会话、组合态、焦点都可以原地留着，
+     * 切分在实机上就退化成「列表里多了一条边界」。核对只有一两百个字符、一档切一次，
+     * 比重建一整套输入框（清空缓冲、重新灌文本、再补一次焦点）便宜得多。
+     */
+    private fun bufferMatchesBlock(buffer: CharSequence, index: Int): Boolean {
+        if (index < 0 || index >= document.blockCount) return false
+        val text = document.textAt(index)
+        val end = if (trimsTailNewline(index) && text.endsWith("\n")) text.length - 1 else text.length
+        if (buffer.length != end) return false
+        var position = 0
+        while (position < end) {
+            if (buffer[position] != text[position]) return false
+            position++
+        }
+        return true
     }
 
     /**
