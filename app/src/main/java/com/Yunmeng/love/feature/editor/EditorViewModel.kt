@@ -426,6 +426,15 @@ class EditorViewModel(
     /** 块 [index] 在整章里的起始偏移。 */
     fun startOfBlock(index: Int): Int = document.startOf(index)
 
+    /**
+     * 块 [index] 的首行是否接着上一段的段落排（本块被硬切在段中间时为真）。
+     *
+     * 块长收到 96 字以后硬切更密，一条长段落会被切成好几块。若后一块照样补段首缩进与
+     * 段间空行，读者看到的就是一段话被劈成几段。判据只看前一块末尾那一个字符，
+     * 取的是块模型里已经维护的状态，不进按键逐帧路径（详见 BlockDocument.continuesParagraphAt）。
+     */
+    fun blockContinuesParagraph(index: Int): Boolean = document.continuesParagraphAt(index)
+
     private val _pendingFocus = mutableStateOf(false)
 
     /** 本次换块是否要主动要焦点（点块、撤销、跳转命中才要，进页不要）。 */

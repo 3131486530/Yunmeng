@@ -217,19 +217,34 @@ class EditorDisplayLayoutCache {
     private var source: CharSequence? = null
     private var indentChars = 0
     private var blankLine = false
+    private var continues = false
     private var layout: EditorDisplayLayout? = null
 
-    fun put(source: CharSequence, indentChars: Int, blankLine: Boolean, layout: EditorDisplayLayout) {
+    fun put(
+        source: CharSequence,
+        indentChars: Int,
+        blankLine: Boolean,
+        continuesParagraph: Boolean,
+        layout: EditorDisplayLayout,
+    ) {
         this.source = source
         this.indentChars = indentChars
         this.blankLine = blankLine
+        this.continues = continuesParagraph
         this.layout = layout
     }
 
     /** 正文与排版设置都与缓存一致时返回那份布局，否则返回 null。 */
-    fun layoutFor(source: CharSequence, indentChars: Int, blankLine: Boolean): EditorDisplayLayout? {
+    fun layoutFor(
+        source: CharSequence,
+        indentChars: Int,
+        blankLine: Boolean,
+        continuesParagraph: Boolean = false,
+    ): EditorDisplayLayout? {
         val cached = layout ?: return null
         if (this.indentChars != indentChars || this.blankLine != blankLine) return null
+        // 续接标记也是排版输入之一：它一变，块首的缩进与空行就跟着变，旧布局不能再用
+        if (this.continues != continuesParagraph) return null
         val stored = this.source ?: return null
         if (stored.length != source.length) return null
         var index = 0
@@ -342,6 +357,15 @@ class EditorDisplayTransformation(
     private val dimColor: Color = Color.Unspecified,
     /** 算出这一帧的插入点表后顺手留给光标图层复用，省掉同一段正文的第二次整块扫描。 */
     private val layoutCache: EditorDisplayLayoutCache? = null,
+    /**
+     * 本块首行是否接着上一块的段落排（本块被切在段中间时为真）。
+     *
+     * 块按段切分时首行当然是新段首；可块超长又找不到换行时会被硬切一刀，切出来的后一块
+     * 首行仍在上一段中间。这时若还按段首处理，显示层就会在块的第一个字前面补一个缩进、
+     * 上面再补一行空行，一整段正文被切成两截、后一截顶着缩进另起一段的样子。
+     * 续接时同时不认「首字是句首」：它在原文里明明接着上一段最后一个字。
+     */
+    private val continuesParagraph: Boolean = false,
 ) : OutputTransformation {
 
     override fun TextFieldBuffer.transformOutput() {
@@ -373,7 +397,8 @@ class EditorDisplayTransformation(
         val sourceLength = source.length
         if (sourceLength == 0) {
             // 空章节同样要看到段首缩进：正文一个字都没有时也把缩进渲染出来。
-            if (firstLineIndentChars > 0) {
+            // 但续接上一段的空块不是新段落，补缩进只会多出一个空行缩进
+            if (firstLineIndentChars > 0 && !continuesParagraph) {
                 replace(0, 0, INDENT_CHAR.toString().repeat(firstLineIndentChars))
             }
             return
@@ -389,10 +414,11 @@ class EditorDisplayTransformation(
             autoBlankLine = autoBlankLine,
             collectLeads = leadStyle != null,
             collectDialogue = needDialogue,
+            startsMidParagraph = continuesParagraph,
         )
         val layout = scan.layout
         // 这一份插入点表同时留给光标图层：同一段正文不必再被扫一遍、再建一套坐标数组
-        layoutCache?.put(source, firstLineIndentChars, autoBlankLine, layout)
+        layoutCache?.put(source, firstLineIndentChars, autoBlankLine, continuesParagraph, layout)
 
         // 倒序逐点插入「空行 + 缩进」，每一处都是明确的局部插入，不做整篇一次性替换：
         // 整篇 replace(0, length, ...) 会被框架记为「全文一段变动」，显示坐标与源坐标的映射随之退化，
@@ -510,13 +536,18 @@ class EditorDisplayTransformation(
             autoBlankLine = autoBlankLine,
             collectLeads = leadStyle != null,
             collectDialogue = needDialogue,
+            startsMidParagraph = continuesParagraph,
         )
         val layout = scan.layout
         // 与 transformOutput 的空章节特例一致：一个字都没有时只渲染段首缩进，不补自动空行，
         // 否则只读块会比活动块多出一整行。空块不可能有句首、对话或命中，
         // 直接返回也就没有后续坐标越界的可能
         if (source.isEmpty()) {
-            val prefix = if (indentChars > 0) INDENT_CHAR.toString().repeat(indentChars) else ""
+            val prefix = if (indentChars > 0 && !continuesParagraph) {
+                INDENT_CHAR.toString().repeat(indentChars)
+            } else {
+                ""
+            }
             return StyledDisplay(AnnotatedString(prefix), layout)
         }
         // 显示文本必须和活动块那条路逐字等价，所以这里不交给 [EditorDisplayLayout.render]：
@@ -595,10 +626,12 @@ class EditorDisplayTransformation(
             position: Int,
             indentChars: Int = 0,
             autoBlankLine: Boolean = false,
+            startsMidParagraph: Boolean = false,
         ): Int = displayLayoutOf(
             source = source,
             indentChars = indentChars,
             autoBlankLine = autoBlankLine,
+            startsMidParagraph = startsMidParagraph,
         ).caretMap(position)
 
         /**
@@ -606,12 +639,15 @@ class EditorDisplayTransformation(
          *
          * 编辑器走 [OutputTransformation] 就地插入，阅读页是只读文本，用同一份计划渲染，
          * 两边排版必须落在同一处，否则同一章节在写作台与阅读页的排版会分叉。
+         *
+         * [startsMidParagraph] 为真时首行不算段落起点：块被硬切在段中间，首行还属于上一段。
          */
         fun displayLayoutOf(
             source: CharSequence,
             indentChars: Int,
             includeTrailingParagraph: Boolean = true,
             autoBlankLine: Boolean = false,
+            startsMidParagraph: Boolean = false,
         ): EditorDisplayLayout {
             val indentText = indentTextOf(indentChars)
             val points = layoutPoints(
@@ -619,6 +655,7 @@ class EditorDisplayTransformation(
                 includeTrailingParagraph = includeTrailingParagraph,
                 autoBlankLine = autoBlankLine,
                 indentLength = indentText.length,
+                startsMidParagraph = startsMidParagraph,
             )
             return EditorDisplayLayout(
                 sourceLength = source.length,
@@ -652,6 +689,8 @@ class EditorDisplayTransformation(
             collectLeads: Boolean,
             collectDialogue: Boolean,
             includeTrailingParagraph: Boolean = true,
+            /** 首行续接上一段：块首不算段落起点，也不认首字为句首。 */
+            startsMidParagraph: Boolean = false,
         ): DisplayLayoutScan {
             val indentText = indentTextOf(indentChars)
             val indentLength = indentText.length
@@ -662,8 +701,9 @@ class EditorDisplayTransformation(
             // 一对引号至少要「左 + 内容 + 右」三个字符，短于此不必找对话区间
             val dialogueEnabled = collectDialogue && n >= 3
             val opens = if (dialogueEnabled) IntArray(DIALOGUE_OPEN_CHARS.size) { -1 } else EMPTY_INTS
-            var expectLead = true
-            var atParagraphStart = true
+            // 续接上一段时首字既不是新段首也不是新句首：它在原文里接着上一块最后一个字
+            var expectLead = !startsMidParagraph
+            var atParagraphStart = !startsMidParagraph
             var index = 0
             while (index <= n) {
                 if (index == n) {
@@ -771,11 +811,13 @@ class EditorDisplayTransformation(
             includeTrailingParagraph: Boolean,
             autoBlankLine: Boolean,
             indentLength: Int,
+            /** 首行续接上一段：块首不是段落起点，第一行不插缩进也不补空行。 */
+            startsMidParagraph: Boolean = false,
         ): LayoutPoints {
             val points = LayoutPoints()
             val n = source.length
             var index = 0
-            var atParagraphStart = true
+            var atParagraphStart = !startsMidParagraph
             while (index <= n) {
                 if (index == n) {
                     // 回车后停在段落开头的那个「等待输入的段落」同样要插缩进：

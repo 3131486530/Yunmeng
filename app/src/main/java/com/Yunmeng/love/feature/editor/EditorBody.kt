@@ -742,12 +742,21 @@ private fun InactiveBlock(
     lineRuleStyle: com.Yunmeng.love.core.editor.EditorLineRuleStyle,
     layoutState: MutableState<TextLayoutResult?>,
 ) {
+    // 本块首行是否接着上一段排：块被硬切在段中间时不能把首行当新段首，
+    // 否则一段正文被切成两截，后半截还会多出一个缩进与一行空行。
+    // 判据是前一块末位那一个字符，所以订阅的是前一块自己的版本号——前块的收尾字符一变，
+    // 本块首行的排法就跟着变（撤销、并段时才可能发生，正常打字只动自己）
+    val prevRevision = viewModel.blockRevision(index - 1)
+    val continuesParagraph = remember(index, prevRevision) {
+        viewModel.blockContinuesParagraph(index)
+    }
     val transformation = remember(
         visuals,
         localMatches,
         localActiveMatch,
         matchColor,
         activeMatchColor,
+        continuesParagraph,
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = visuals.indentChars,
@@ -760,6 +769,7 @@ private fun InactiveBlock(
             // 非当前块整块在专注范围之外：淡化交给正文颜色，句首与对话样式照常放大着色
             dialogueHighlight = visuals.dialogueHighlight && !visuals.focusDimmed,
             dialogueColor = visuals.dialogueColor,
+            continuesParagraph = continuesParagraph,
         )
     }
     // 点击换算用：显示坐标到源坐标要反查一次插入点表。
@@ -790,6 +800,9 @@ private fun InactiveBlock(
     // 拿下标当锚点，上一块刚写完被切开就会点到隔壁那一块。
     // 这里每次都实时读：整章重编号会在文本不变的情况下改掉所有块的 pos，缓存住就会点到错块
     val blockPos = viewModel.posOf(index)
+    // 行间线条只用行的上下沿：单独攒一份行几何，行数行高都没动的按键不换实例，
+    // 画线那一层就不会跟着重绘（原来排版结果每键换一份，一屏的虚线每键重画一遍）
+    val lineGeometry = remember { mutableStateOf<com.Yunmeng.love.core.editor.EditorLineGeometry?>(null) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -825,11 +838,22 @@ private fun InactiveBlock(
             // 换行与裁切都按整段排：块高由排版结果决定，行间线再按布局结果画
             overflow = TextOverflow.Clip,
             softWrap = true,
-            onTextLayout = { result -> layoutState.value = result },
+            onTextLayout = { result ->
+                layoutState.value = result
+                // 只有真的换了行或行高变了才更新几何，行没动就原样留着，
+                // 画线那一层看到同一个实例，不重绘
+                if (lineRuleEnabled) {
+                    lineGeometry.value = com.Yunmeng.love.core.editor.EditorLineGeometry.of(
+                        lineGeometry.value,
+                        result,
+                    )
+                }
+            },
         )
         if (lineRuleEnabled) {
             EditorLineRules(
                 layoutState = layoutState,
+                geometry = lineGeometry,
                 scrollState = remember { ScrollState(0) },
                 color = lineRuleColor,
                 alpha = lineRuleAlpha,
@@ -987,6 +1011,14 @@ private fun ActiveBlock(
     // 固定成同一实例可以让重组只做真正必要的事
     val transparentCursor = remember { SolidColor(Color.Transparent) }
     val multiLineLimits = remember { TextFieldLineLimits.MultiLine() }
+    // 活动块首行是否接着上一段排：块被硬切在段中间时，首行不补缩进、不算句首。
+    // 订阅前一块自己的版本号，前块收尾字符一变（撤销、并段）本块立刻按新关系重排
+    val prevRevision = viewModel.blockRevision(index - 1)
+    val continuesParagraph = remember(index, prevRevision) {
+        viewModel.blockContinuesParagraph(index)
+    }
+    // 行几何缓存：行数、行高都没动的按键不让画线那一层重绘
+    val lineGeometry = remember { mutableStateOf<com.Yunmeng.love.core.editor.EditorLineGeometry?>(null) }
     val transformation = remember(
         visuals,
         localMatches,
@@ -994,6 +1026,7 @@ private fun ActiveBlock(
         matchColor,
         activeMatchColor,
         focusRangeOf,
+        continuesParagraph,
     ) {
         EditorDisplayTransformation(
             firstLineIndentChars = visuals.indentChars,
@@ -1009,6 +1042,7 @@ private fun ActiveBlock(
             focusRangeOf = focusRangeOf,
             dimColor = if (visuals.focusDimmed) visuals.dimColor else Color.Unspecified,
             layoutCache = displayLayoutCache,
+            continuesParagraph = continuesParagraph,
         )
     }
     // 块内滚动容器：活动块高度封顶在一屏以内，超出的部分由它自己滚。
@@ -1044,7 +1078,16 @@ private fun ActiveBlock(
                 inputTransformation = inputTransformation,
                 // 排版完成后取一次结果：行间线条与自绘光标都按这份结果定位
                 onTextLayout = { getResult ->
-                    layoutState.value = getResult()
+                    val result = getResult()
+                    layoutState.value = result
+                    // 行几何只认「行数或行高变了」：一个字落下而各行位置没动时，
+                    // 这份几何保持同一个实例，画线那一层连重绘都不会发生
+                    if (lineRuleEnabled) {
+                        lineGeometry.value = com.Yunmeng.love.core.editor.EditorLineGeometry.of(
+                            lineGeometry.value,
+                            result,
+                        )
+                    }
                 },
             )
         }
@@ -1059,6 +1102,8 @@ private fun ActiveBlock(
                 sourceText = { state.text },
                 indentChars = visuals.indentChars,
                 autoBlankLine = visuals.autoBlankLine,
+                // 续接上一段时首行没有插入缩进，光标换算必须走同一套计划，否则会差一个缩进宽度
+                startsMidParagraph = continuesParagraph,
                 layoutCache = displayLayoutCache,
                 // 块内滚动量：这一层固定盖在可视区上，靠它把光标画到滚动后的真实位置
                 scrollState = blockScrollState,
@@ -1071,6 +1116,7 @@ private fun ActiveBlock(
         if (lineRuleEnabled) {
             EditorLineRules(
                 layoutState = layoutState,
+                geometry = lineGeometry,
                 scrollState = blockScrollState,
                 color = lineRuleColor,
                 alpha = lineRuleAlpha,

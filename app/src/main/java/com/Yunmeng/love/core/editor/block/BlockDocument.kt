@@ -19,14 +19,18 @@ import com.Yunmeng.love.core.text.TextMetrics
  * 5.13.148 再收到 128：逐键路径上剩下的几笔活仍与块长成正比——显示变换要整块扫一遍找段首、
  * 光标图层要按插入点表做一次换算、块模型要算一次前后缀差，减半就是把这几笔一起砍半。
  * 块数随之到七八万，代价只落在旧章首次装载切块那一次，因此同步把整章切块改成一遍重建。
+ * 5.13.158 再收到 96：逐键路径上还在跟块长成正比的几笔活——显示变换整块扫一遍找段首、
+ * 只读块着色、树状数组点更新之后那一串坐标换算——一起再砍四分之一。块被硬切在段中间时
+ * 后一块首行不能当新段首排（见 [BlockDocument.continuesParagraphAt]），
+ * 所以这一版必须连同「续接段首」一起落地，否则切得越碎、越容易在段中凭空多出缩进与空行。
  */
-const val BLOCK_TARGET_CHARS = 128
+const val BLOCK_TARGET_CHARS = 96
 
 /** 单块上限，超过就分裂，保证一次排版、一次保存的成本有上界。 */
-const val BLOCK_MAX_CHARS = 256
+const val BLOCK_MAX_CHARS = 192
 
 /** 块短于这个字数且相邻块装得下就合并，避免逐字编辑把正文碎成几千块。 */
-const val BLOCK_MIN_CHARS = 64
+const val BLOCK_MIN_CHARS = 48
 
 /**
  * 一次整章切块要切的块数超过这个值就走整章重建。
@@ -70,6 +74,19 @@ class DocumentBlock(
     var wordCount: Int,
 ) {
     val revision = mutableIntStateOf(0)
+
+    /**
+     * 上一次标脏时本块是否以换行结尾。
+     *
+     * 后一块「首行是不是接着上一段排」只取决于前一块末尾有没有换行：按段切分时前块以换行
+     * 结尾，后块当然是新段首；块被切在段中间（见 [BlockDocument.cutInside] 的硬切）时前块
+     * 末尾不是换行，后块首行就得接着上一段排，不能再补一次段首缩进与空行。
+     *
+     * 留一份上次的末位状态，标脏时一比对就知道这个「续接」关系有没有翻过来——只有翻转
+     * （段末换行被删掉并段、或在段中敲出换行分段）才需要让后一块重取一次，逐键打字时它
+     * 一直不变，后块一次都不会被牵连。
+     */
+    internal var tailNewline: Boolean = text.isNotEmpty() && text[text.length - 1] == '\n'
 }
 
 /**
@@ -133,6 +150,19 @@ class BlockDocument {
     private fun markDirty(block: DocumentBlock) {
         dirty.add(block)
         block.revision.intValue++
+        // 本块末尾的换行有没有翻过来：翻了就说明它与后一块的段落关系变了
+        val tail = block.text.isNotEmpty() && block.text[block.text.length - 1] == '\n'
+        if (tail == block.tailNewline) return
+        block.tailNewline = tail
+        // 后一块的「首行是否续接本段」跟着变了，得让它自己重取一次，否则并段之后
+        // 后一块会一直带着一个早就不该有的段首缩进与空行，直到别的原因让它重组。
+        // 不标脏：后块正文一个字都没动，不能进保存集合，只推进它的界面版本号。
+        // 按稳定标识取块号：这条只在换行翻转时走，逐键路径上一次都不会碰。
+        // 取不到（还没进列表、正在重编号）就到此为止，绝不能按 -1 反推出第 0 块
+        val at = indexOfPos(block.pos)
+        if (at < 0) return
+        val next = blocks.getOrNull(at + 1) ?: return
+        next.revision.intValue++
     }
 
     /**
@@ -192,6 +222,21 @@ class BlockDocument {
     fun endsWithNewline(index: Int): Boolean {
         val text = blocks.getOrNull(index)?.text ?: return false
         return text.isNotEmpty() && text[text.length - 1] == '\n'
+    }
+
+    /**
+     * 第 [index] 块的首行是否接着上一块的段落排（本块被切在段中间时为真）。
+     *
+     * 块按段切分时首行当然是新段首，但块超长又找不到换行时会被硬切一刀，切出来的后一块
+     * 首行仍在上一段中间：还按段首排，就会凭空多出一个段首缩进和一行段间空行，
+     * 一整段正文被切成两截、后一截顶着缩进另起一段的样子。
+     *
+     * 判据只有一条，不额外存字段：前一块末尾是不是换行。逐键输入时前块末尾的换行几乎
+     * 不变，这条判断只在块首渲染时读一次，不进按键路径。
+     */
+    fun continuesParagraphAt(index: Int): Boolean {
+        if (index <= 0 || index >= blocks.size) return false
+        return !endsWithNewline(index - 1)
     }
 
     /** 第 [index] 块在整章里的起始偏移，越界按最近的边界返回。 */
@@ -753,10 +798,12 @@ class BlockDocument {
         val merged = left.text + right.text
         left.text = merged
         left.wordCount = TextMetrics.countWords(merged)
-        markDirty(left)
-        blocks.removeAt(index)
         dirty.remove(right)
         if (right.id > 0L) deletedIds.add(right.id)
+        // 先把被吞掉的那一块摘出去再标脏左块：标脏会顺着顺序键去找「后一块」，
+        // 摘除之后它才是真正紧挨左块、需要重取「首行是否续接」的那一块
+        blocks.removeAt(index)
+        markDirty(left)
         recompute()
         return true
     }
@@ -891,10 +938,11 @@ class BlockDocument {
                 val left = blocks[cursor]
                 left.text = left.text + right.text
                 left.wordCount = TextMetrics.countWords(left.text)
-                markDirty(left)
                 blocks.removeAt(cursor + 1)
                 dirty.remove(right)
                 if (right.id > 0L) deletedIds.add(right.id)
+                // 摘除后块再标脏：标脏要顺着顺序键找「后一块」，这时找到的才是新的邻居
+                markDirty(left)
             }
         }
     }

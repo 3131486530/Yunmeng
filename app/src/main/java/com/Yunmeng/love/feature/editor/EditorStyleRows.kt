@@ -82,6 +82,7 @@ import com.Yunmeng.love.core.editor.EditorFontCatalog
 import com.Yunmeng.love.core.editor.EditorFontOption
 import com.Yunmeng.love.core.editor.EditorLineRuleColor
 import com.Yunmeng.love.core.editor.EditorLineRuleStyle
+import com.Yunmeng.love.core.editor.EditorLineGeometry
 import com.Yunmeng.love.core.editor.EditorPreferences
 import com.Yunmeng.love.core.editor.EditorQuickAction
 import com.Yunmeng.love.core.editor.EditorStyle
@@ -244,25 +245,50 @@ fun EditorLineRules(
     alpha: Float,
     style: EditorLineRuleStyle,
     modifier: Modifier = Modifier,
+    /**
+     * 行几何缓存：给了它就只认这一份行上下沿，不再读排版结果——一个字落下而各行位置
+     * 都没动时，画线这一层连重绘都不会发生（见 [EditorLineGeometry.of]）。
+     * 阅读页那种整页一次排版的地方照旧传 null，走排版结果原路。
+     */
+    geometry: State<EditorLineGeometry?>? = null,
 ) {
     val strokeWidthPx = rememberLineRuleStrokeWidth()
     val dashEffect = rememberLineRuleDash(strokeWidthPx, style)
     Canvas(modifier.clipToBounds()) {
-        val layout = layoutState.value ?: return@Canvas
+        // 行上下沿先落到两个 IntArray 上：有几何缓存就直接用缓存里那份，
+        // 没有（首帧、阅读页）才去读排版结果。两条路下面是同一份绘制逻辑
+        val cached = geometry?.value
+        val tops: IntArray
+        val bottoms: IntArray
+        if (cached != null) {
+            tops = cached.tops
+            bottoms = cached.bottoms
+        } else {
+            val layout = layoutState.value ?: return@Canvas
+            val count = layout.lineCount
+            tops = IntArray(count)
+            bottoms = IntArray(count)
+            var build = 0
+            while (build < count) {
+                tops[build] = layout.getLineTop(build).toInt()
+                bottoms[build] = layout.getLineBottom(build).toInt()
+                build++
+            }
+        }
         val ruleColor = color.copy(alpha = alpha)
         val strokeWidth = strokeWidthPx
         val scrollTop = scrollState.value
         val visibleBottom = scrollTop + size.height
-        val lineCount = layout.lineCount
+        val lineCount = tops.size
         // 段间空行是显示层插入的零宽占位行，行高极小，跳过不画，避免段间多出一条假线
         val minLineHeight = LINE_RULE_MIN_LINE_HEIGHT.toPx()
         var index = 0
-        while (index < lineCount && layout.getLineBottom(index) <= scrollTop) {
+        while (index < lineCount && bottoms[index] <= scrollTop) {
             index++
         }
         while (index < lineCount) {
-            val top = layout.getLineTop(index)
-            val bottom = layout.getLineBottom(index)
+            val top = tops[index]
+            val bottom = bottoms[index]
             if (bottom > visibleBottom + strokeWidth) break
             if (bottom - top >= minLineHeight) {
                 // 线条落在该行内容底部之内（文字下方），不再压在字形下缘或飘到行外；

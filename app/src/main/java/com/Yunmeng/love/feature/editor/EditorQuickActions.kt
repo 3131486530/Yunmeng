@@ -235,6 +235,8 @@ internal fun EditorCaret(
     sourceText: () -> CharSequence,
     indentChars: Int = 0,
     autoBlankLine: Boolean = false,
+    /** 首行续接上一段：块首没有插入缩进，换算要跟显示变换用同一套计划。 */
+    startsMidParagraph: Boolean = false,
     layoutCache: EditorDisplayLayoutCache? = null,
     scrollState: ScrollState,
     color: Color,
@@ -286,12 +288,15 @@ internal fun EditorCaret(
             caretPosition
         } else {
             // 插入点布局只跟正文与缩进设置有关：显示变换在测量阶段刚为同一段正文扫过一次，
-            // 命中它那份插入点表只花一次逐字比对；命不中就现算一份，正确性不依赖缓存
-            val displayLayout = layoutCache?.layoutFor(source, indentChars, autoBlankLine)
+            // 命中它那份插入点表只花一次逐字比对；命不中就现算一份，正确性不依赖缓存。
+            // 续接上一段的那一块首行没有缩进，缓存与现算都要带上同一个标记
+            val displayLayout = layoutCache
+                ?.layoutFor(source, indentChars, autoBlankLine, startsMidParagraph)
                 ?: EditorDisplayTransformation.displayLayoutOf(
                     source = source,
                     indentChars = indentChars,
                     autoBlankLine = autoBlankLine,
+                    startsMidParagraph = startsMidParagraph,
                 )
             displayLayout.caretMap(caretPosition)
         }
