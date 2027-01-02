@@ -17,11 +17,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.Yunmeng.love.R
 import com.Yunmeng.love.core.translate.TranslateQuotaMonitor
@@ -85,25 +88,42 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
         MaterialTheme.colorScheme.onErrorContainer
     }
     Surface(
-        modifier = modifier.combinedClickable(
-            onClick = {},
-            onLongClickLabel = stringResource(R.string.translate_quota_log_action),
-            onLongClick = {
-                // 长按只复制，不动额度：剪贴板里那一份就是全部证据
-                clipboard.setText(
-                    AnnotatedString(
-                        usageLog(
-                            limit = quota.limit,
-                            used = quota.usedAt(now),
-                            remaining = remaining,
-                            throttled = throttled,
-                            seconds = seconds,
+        modifier = modifier
+            // 宽度不够就整块不占位，绝不出半截字。
+            // 顶栏这一行在轻小说页面本来就紧（返回 + 长书名 + 评论 + 目录），额度牌要是被压着显示，
+            // 裁掉半个「s」或半行中文，看着就是工具栏内部被挤变形了。这里先按无界宽度量一次「一块
+            // 完整小牌需要多宽」，再和实际分到的宽度比：放得下就照常画，放不下就交还全部空间给标题
+            // 与右侧按钮。量两次只为拿一个需求宽度，单行小字，一拍一次，代价可以忽略。
+            .layout { measurable, constraints ->
+                val needed = measurable.measure(
+                    constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0),
+                ).width
+                if (constraints.hasBoundedWidth && constraints.maxWidth < needed) {
+                    layout(0, 0) {}
+                } else {
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+            }
+            .combinedClickable(
+                onClick = {},
+                onLongClickLabel = stringResource(R.string.translate_quota_log_action),
+                onLongClick = {
+                    // 长按只复制，不动额度：剪贴板里那一份就是全部证据
+                    clipboard.setText(
+                        AnnotatedString(
+                            usageLog(
+                                limit = quota.limit,
+                                used = quota.usedAt(now),
+                                remaining = remaining,
+                                throttled = throttled,
+                                seconds = seconds,
+                            ),
                         ),
-                    ),
-                )
-                Toast.makeText(context, R.string.translate_quota_log_copied, Toast.LENGTH_SHORT).show()
-            },
-        ),
+                    )
+                    Toast.makeText(context, R.string.translate_quota_log_copied, Toast.LENGTH_SHORT).show()
+                },
+            ),
         color = container,
         contentColor = contentColor,
         shape = RoundedCornerShape(50),
@@ -113,6 +133,11 @@ internal fun TranslateQuotaChip(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            // 数字按等宽字形排：倒计时从 23s 走到 9s 时只少一位数字，牌子的宽度变化被压到最小，
+            // 标题和右侧按钮不会跟着每秒左右挪。
+            fontFeatureSettings = "tnum",
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }

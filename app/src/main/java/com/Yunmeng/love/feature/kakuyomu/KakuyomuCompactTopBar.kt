@@ -140,8 +140,17 @@ internal fun KakuyomuCompactTopBar(
                             // 额度牌挂在全站统一头部上：翻得慢的时候能直接看到还剩几次、还要等几秒，
                             // 页面的 actions 仍排在其右侧，不改变原有按钮位置。
                             // 书架、章节编辑器与阅读模式传 showQuotaChip = false，这些页面不看额度。
+                            //
+                            // 它是「余量里的客人」，不是「占位的主人」：Row 先量没有权重的 actions，
+                            // 排完之后剩下的宽度才按权重分给它（fill = false，只要自己够用的那一份）。
+                            // 早先它是和 actions 平起平坐的非权重子项，先量先占，轻小说章节页那种
+                            // 「返回 + 标题 + 评论 + 目录」本来就紧的行里，它一出现就把右侧按钮和标题
+                            // 一起往里压，看着像整条工具栏被挤变形；现在宽度不够时只挤它自己，
+                            // 挤到放不下一块完整的小牌，TranslateQuotaChip 会整块让位。
                             if (showQuotaChip) {
-                                TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    TranslateQuotaChip(modifier = Modifier.padding(end = 6.dp))
+                                }
                             }
                             actions()
                         }
