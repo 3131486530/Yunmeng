@@ -425,8 +425,11 @@ internal fun ColumnScope.EditorBodyArea(
                     val isActive = index == activeIndex
                     // 只在块内容真的变了（或从活动态退出）时重读一次文本：
                     // 打字过程中活动块走自己的输入框缓冲，这里不读块模型，避免整列表跟着重组
-                    val blocksVersion = viewModel.blocksVersion.value
-                    val blockText = remember(index, blocksVersion, isActive) { viewModel.textOf(index) }
+                    // 每块只订阅自己那一份内容版本：原来读的是整章共用的版本号，
+                    // 敲一个字就让屏幕上的只读块全体重组——重取正文、重扫样式、重排版，
+                    // 而它们一个字都没变。现在一次按键只牵动真正改过的那一块
+                    val blockRevision = viewModel.blockRevision(index)
+                    val blockText = remember(index, blockRevision, isActive) { viewModel.textOf(index) }
                     EditorBlock(
                         index = index,
                         text = blockText,
@@ -590,9 +593,16 @@ private fun EditorBlock(
     /** 新增换行或光标刚落到块尾时上报：只有它触发章末滚底。 */
     onTailEdit: () -> Unit,
 ) {
-    // 本块在整章里的起点：前缀和是 O(1)，这里直接读而不是缓存，
-    // 前面块的字数一变后面的起点就跟着动，缓存的旧起点会把命中高亮画到别处
-    val blockStart = viewModel.startOfBlock(index)
+    // 本块在整章里的起点，只给查找高亮用：起点取决于前面所有块的长度，
+    // 只有查找面板真的在画命中时才需要它。这时候顺手读一下整章版本号，让所有块一起失效——
+    // 前面插入字后本块起点会动，不失效就会把高亮留在旧位置。不查找的时候这条路一次都不走，
+    // 写作时的每一次按键就不必再牵连整屏块的起点重算与高亮切片
+    val blockStart = if (matches.matches.isNotEmpty() || activeMatch != null) {
+        viewModel.blocksVersion.value
+        viewModel.startOfBlock(index)
+    } else {
+        0
+    }
     // 本块范围内的命中与当前命中：显示变换只认块内坐标，跨块命中按块切开各画各的。
     // 命中表按起点升序且互不重叠，这里用二分找出与本块相交的那一段，
     // 不再对整张命中表逐条判一遍：单字查询两万条命中时，

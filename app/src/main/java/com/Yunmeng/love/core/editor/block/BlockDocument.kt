@@ -1,5 +1,6 @@
 package com.Yunmeng.love.core.editor.block
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.Yunmeng.love.core.database.entity.ChapterBlockEntity
 import com.Yunmeng.love.core.text.TextMetrics
 
@@ -52,13 +53,24 @@ const val BLOCK_POS_STEP = 1L shl 24
  */
 private const val RECONCILE_WINDOW = 4096
 
-/** 正文里的一个块。id 为 0 表示还没落库。 */
+/**
+ * 正文里的一个块。id 为 0 表示还没落库。
+ *
+ * [revision] 是这一块正文自己的版本号。界面上每个只读块只订阅自己这一份，
+ * 于是「敲一个字」只让真正变过的那一块重组，屏幕上其余几十块不再跟着重算样式、
+ * 重新排版——以前它们订阅的是整章共用的一个版本号，别处的改动会全部牵连进来。
+ *
+ * 版本号跟着脏集合一起推进（见 [BlockDocument.markDirty]）：块正文一变就必然标脏，
+ * 否则那一次改动会丢在保存之外，所以「走 markDirty」就是「正文换过了」的完备信号。
+ */
 class DocumentBlock(
     var id: Long,
     var pos: Long,
     var text: String,
     var wordCount: Int,
-)
+) {
+    val revision = mutableIntStateOf(0)
+}
 
 /**
  * 一次落库要写的块与要删的块。
@@ -113,6 +125,17 @@ class BlockDocument {
     private var fullReplace = false
 
     /**
+     * 标脏这一块，并推进它自己的内容版本号。
+     *
+     * 块正文的每一处改写都会走到这里：内容改了却没标脏就会丢字，所以这条路是完备的。
+     * 版本号同时是界面重组信号，见 [DocumentBlock.revision]。
+     */
+    private fun markDirty(block: DocumentBlock) {
+        dirty.add(block)
+        block.revision.intValue++
+    }
+
+    /**
      * 跨块接缝数：相邻两块首尾能接成一个拉丁词时，总字数要把多算的那一个扣掉。
      *
      * 逐键路径只改一块，接缝最多影响左右两条，因此这里单独记一份总数，
@@ -156,6 +179,9 @@ class BlockDocument {
 
     /** 第 [index] 块的纯文本，越界返回空串。 */
     fun textAt(index: Int): String = blocks.getOrNull(index)?.text.orEmpty()
+
+    /** 某一块正文自己的版本号，越界返回 0。只读订阅它就不会被别处的改动牵连。 */
+    fun revisionAt(index: Int): Int = blocks.getOrNull(index)?.revision?.intValue ?: 0
 
     /**
      * 第 [index] 块是否以换行结尾。
@@ -348,7 +374,7 @@ class BlockDocument {
             val piece = text.substring(start, end)
             val block = DocumentBlock(0L, pos, piece, TextMetrics.countWords(piece))
             blocks.add(block)
-            dirty.add(block)
+            markDirty(block)
             pos += BLOCK_POS_STEP
             start = end
         }
@@ -356,7 +382,7 @@ class BlockDocument {
             // 空章也留一个空块，编辑器与保存路径都不必处理 null 态
             val block = DocumentBlock(0L, BLOCK_POS_STEP, "", 0)
             blocks.add(block)
-            dirty.add(block)
+            markDirty(block)
         }
         recompute()
         loaded = true
@@ -379,7 +405,7 @@ class BlockDocument {
             if (text.isEmpty()) return false
             val block = DocumentBlock(0L, BLOCK_POS_STEP, text, TextMetrics.countWords(text))
             blocks.add(block)
-            dirty.add(block)
+            markDirty(block)
             lastInsertedText = if (inserted.length <= 8) text else null
             recompute()
             return true
@@ -416,7 +442,7 @@ class BlockDocument {
             block.text = merged
             // 字数只按改动窗口增量修正：每键整块重扫一次是纯多余扫描
             block.wordCount = oldWords + TextMetrics.wordDelta(head, localStart, localEnd - localStart, inserted)
-            dirty.add(block)
+            markDirty(block)
             val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
             stitchCount += afterStitch - beforeStitch
             totalWords += block.wordCount - oldWords - (afterStitch - beforeStitch)
@@ -438,7 +464,7 @@ class BlockDocument {
         val block = blocks[first]
         block.text = merged
         block.wordCount = TextMetrics.countWords(merged)
-        dirty.add(block)
+        markDirty(block)
         if (normalize) normalizeAt(first)
         lastInsertedText = if (inserted.length <= 8) inserted.toString() else null
         recompute()
@@ -477,7 +503,7 @@ class BlockDocument {
         val oldWords = block.wordCount
         block.text = merged
         block.wordCount = oldWords + TextMetrics.wordDelta(text, localStart, removed, inserted)
-        dirty.add(block)
+        markDirty(block)
         val afterStitch = stitchOf(previous, block) + stitchOf(block, next)
         stitchCount += afterStitch - beforeStitch
         totalWords += block.wordCount - oldWords - (afterStitch - beforeStitch)
@@ -559,7 +585,7 @@ class BlockDocument {
             if (block.text == text) return@forEach
             block.text = text
             block.wordCount = TextMetrics.countWords(text)
-            dirty.add(block)
+            markDirty(block)
             changed++
         }
         if (changed > 0) recompute()
@@ -599,7 +625,7 @@ class BlockDocument {
         batch.writes.forEach { write ->
             if (write.id == 0L && write.assignedId > 0L) write.block.id = write.assignedId
             if (write.block.text !== write.text && blocks.contains(write.block)) {
-                dirty.add(write.block)
+                markDirty(write.block)
                 pending = true
             }
         }
@@ -638,7 +664,7 @@ class BlockDocument {
             // 插入点在章末：造一个空块当右侧槽位，新片统一插在它前面
             val created = DocumentBlock(0L, nextPosAfter(index), "", 0)
             blocks.add(created)
-            dirty.add(created)
+            markDirty(created)
             recompute()
             return blocks.lastIndex
         }
@@ -647,10 +673,10 @@ class BlockDocument {
         val block = blocks[index]
         block.text = head
         block.wordCount = TextMetrics.countWords(head)
-        dirty.add(block)
+        markDirty(block)
         val created = DocumentBlock(0L, nextPosAfter(index), tail, TextMetrics.countWords(tail))
         blocks.add(index + 1, created)
-        dirty.add(created)
+        markDirty(created)
         recompute()
         return index + 1
     }
@@ -689,7 +715,7 @@ class BlockDocument {
         }
         val block = DocumentBlock(0L, pos, text, TextMetrics.countWords(text))
         blocks.add(at, block)
-        dirty.add(block)
+        markDirty(block)
         return at
     }
 
@@ -727,7 +753,7 @@ class BlockDocument {
         val merged = left.text + right.text
         left.text = merged
         left.wordCount = TextMetrics.countWords(merged)
-        dirty.add(left)
+        markDirty(left)
         blocks.removeAt(index)
         dirty.remove(right)
         if (right.id > 0L) deletedIds.add(right.id)
@@ -824,10 +850,10 @@ class BlockDocument {
                     block.wordCount = TextMetrics.countWords(piece)
                     block
                 } else {
-                    DocumentBlock(0L, pos, piece, TextMetrics.countWords(piece)).also { dirty.add(it) }
+                    DocumentBlock(0L, pos, piece, TextMetrics.countWords(piece)).also { markDirty(it) }
                 }
                 target.pos = pos
-                dirty.add(target)
+                markDirty(target)
                 rebuilt.add(target)
                 pos += BLOCK_POS_STEP
                 firstPiece = false
@@ -865,7 +891,7 @@ class BlockDocument {
                 val left = blocks[cursor]
                 left.text = left.text + right.text
                 left.wordCount = TextMetrics.countWords(left.text)
-                dirty.add(left)
+                markDirty(left)
                 blocks.removeAt(cursor + 1)
                 dirty.remove(right)
                 if (right.id > 0L) deletedIds.add(right.id)
@@ -883,7 +909,7 @@ class BlockDocument {
         val tail = text.substring(end)
         block.text = head
         block.wordCount = TextMetrics.countWords(head)
-        dirty.add(block)
+        markDirty(block)
         var pos = block.pos + BLOCK_POS_STEP
         val nextPos = if (index < blocks.lastIndex) blocks[index + 1].pos else block.pos + BLOCK_POS_STEP * 2
         if (pos >= nextPos) {
@@ -892,7 +918,7 @@ class BlockDocument {
         }
         val created = DocumentBlock(0L, pos, tail, TextMetrics.countWords(tail))
         blocks.add(index + 1, created)
-        dirty.add(created)
+        markDirty(created)
         return index + 1
     }
 
@@ -900,7 +926,7 @@ class BlockDocument {
     private fun renumber() {
         blocks.forEachIndexed { index, block ->
             block.pos = (index + 1) * BLOCK_POS_STEP
-            dirty.add(block)
+            markDirty(block)
         }
     }
 

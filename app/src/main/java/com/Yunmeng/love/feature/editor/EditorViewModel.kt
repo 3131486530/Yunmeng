@@ -406,6 +406,13 @@ class EditorViewModel(
     fun textOf(index: Int): String = document.textAt(index)
 
     /**
+     * 某一块正文自己的版本号。
+     *
+     * 只读块订阅这一份就够了：块内容一变它就变，别的块怎么改都不牵动这一块。
+     */
+    fun blockRevision(index: Int): Int = document.revisionAt(index)
+
+    /**
      * 块 [index] 的块尾换行是否要被输入框吃掉。
      *
      * 每块各自排版，末尾换行会多排出一行空行；非末块以换行结尾时，
